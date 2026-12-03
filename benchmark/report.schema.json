@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/benchmark.schema.json",
+  "title": "Cerulean benchmark report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generated_at",
+    "environment",
+    "methodology",
+    "builds",
+    "kernels",
+    "summary"
+  ],
+  "properties": {
+    "schema": { "const": "cerulean.benchmark.v1" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "kernel",
+        "machine",
+        "cpu",
+        "cpus",
+        "affinity",
+        "python",
+        "git",
+        "toolchains",
+        "cerulean_doctor"
+      ],
+      "properties": {
+        "os": { "type": "string" },
+        "kernel": { "type": "string" },
+        "machine": { "type": "string" },
+        "cpu": { "type": "string" },
+        "cpus": { "type": ["integer", "null"] },
+        "affinity": {
+          "type": "array",
+          "items": { "type": "integer" }
+        },
+        "python": { "type": "string" },
+        "git": { "type": ["string", "null"] },
+        "toolchains": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gcc", "g++", "rustc", "llc"],
+          "properties": {
+            "gcc": { "type": ["string", "null"] },
+            "g++": { "type": ["string", "null"] },
+            "rustc": { "type": ["string", "null"] },
+            "llc": { "type": ["string", "null"] }
+          }
+        },
+        "cerulean_doctor": {
+          "type": ["object", "null"]
+        }
+      }
+    },
+    "methodology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suite",
+        "languages",
+        "kernels",
+        "warmups",
+        "repetitions",
+        "startup_repetitions",
+        "build_repetitions",
+        "affinity",
+        "internal_timing",
+        "external_timing",
+        "checksum_validation",
+        "compiler_flags",
+        "source_sha256",
+        "expected_checksums"
+      ],
+      "properties": {
+        "suite": { "const": "cerulean-native-microbenchmarks-v1" },
+        "languages": {
+          "type": "array",
+          "items": { "enum": ["cerulean", "c", "cpp", "rust"] }
+        },
+        "kernels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "warmups": { "type": "integer", "minimum": 0 },
+        "repetitions": { "type": "integer", "minimum": 1 },
+        "startup_repetitions": { "type": "integer", "minimum": 1 },
+        "build_repetitions": { "type": "integer", "minimum": 1 },
+        "affinity": { "type": "string" },
+        "internal_timing": { "type": "string" },
+        "external_timing": { "type": "string" },
+        "checksum_validation": { "type": "string" },
+        "compiler_flags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cerulean", "c", "cpp", "rust"],
+          "properties": {
+            "cerulean": { "type": "string" },
+            "c": { "type": "string" },
+            "cpp": { "type": "string" },
+            "rust": { "type": "string" }
+          }
+        },
+        "source_sha256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cerulean", "c", "cpp", "rust"],
+          "properties": {
+            "cerulean": { "type": "string" },
+            "c": { "type": "string" },
+            "cpp": { "type": "string" },
+            "rust": { "type": "string" }
+          }
+        },
+        "expected_checksums": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        }
+      }
+    },
+    "builds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cerulean": { "$ref": "#/$defs/build" },
+        "c": { "$ref": "#/$defs/build" },
+        "cpp": { "$ref": "#/$defs/build" },
+        "rust": { "$ref": "#/$defs/build" }
+      }
+    },
+    "kernels": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/kernel" }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime_geomean_ratio_vs_best_baseline",
+        "runtime_target_ratio",
+        "runtime_target_met",
+        "startup_ratio",
+        "notes"
+      ],
+      "properties": {
+        "runtime_geomean_ratio_vs_best_baseline": { "type": ["number", "null"] },
+        "runtime_target_ratio": { "const": 1.1 },
+        "runtime_target_met": { "type": "boolean" },
+        "startup_ratio": { "type": ["number", "null"] },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "$defs": {
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "durations_ms", "median_ms", "binary_bytes", "artifact"],
+      "properties": {
+        "command": { "type": "string" },
+        "durations_ms": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "minimum": 0 }
+        },
+        "median_ms": { "type": "number", "minimum": 0 },
+        "binary_bytes": { "type": "integer", "minimum": 1 },
+        "artifact": { "type": "string" }
+      }
+    },
+    "kernel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "category",
+        "description",
+        "internal_timing",
+        "expected_checksum",
+        "checksums",
+        "measurements",
+        "best_baseline_median",
+        "cerulean_ratio"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "internal_timing": { "type": "boolean" },
+        "expected_checksum": { "type": "integer" },
+        "checksums": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cerulean": { "type": "integer" },
+            "c": { "type": "integer" },
+            "cpp": { "type": "integer" },
+            "rust": { "type": "integer" }
+          }
+        },
+        "measurements": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cerulean": { "$ref": "#/$defs/measurement" },
+            "c": { "$ref": "#/$defs/measurement" },
+            "cpp": { "$ref": "#/$defs/measurement" },
+            "rust": { "$ref": "#/$defs/measurement" }
+          }
+        },
+        "best_baseline_median": { "type": ["number", "null"] },
+        "cerulean_ratio": { "type": ["number", "null"] }
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checksum", "external_ms", "affinity"],
+      "properties": {
+        "checksum": { "type": "integer" },
+        "external_ms": { "$ref": "#/$defs/stats" },
+        "affinity": { "type": ["string", "null"] },
+        "internal_ns": { "$ref": "#/$defs/stats" }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["median", "mean", "min", "max", "stdev", "ci95", "samples"],
+      "properties": {
+        "median": { "type": "number" },
+        "mean": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "stdev": { "type": "number", "minimum": 0 },
+        "ci95": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "samples": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number" }
+        }
+      }
+    }
+  }
+}

@@ -252,7 +252,9 @@ These are targets, not pass/fail gates before v1.0:
 - incremental check of a changed function in a 100k-line project: under 150 ms;
 - clean build of a 10k-line project excluding cold foreign compilers: under 2 s;
 - `ceru context` for a symbol: under 50 ms warm;
-- `ceru impact` for a small change: under 100 ms warm.
+- `ceru impact` for a small change: under 100 ms warm;
+- reference runtime benchmark: publish the geometric-mean ratio against C,
+  C++, and Rust for the domains in [`13-evaluation.md`](13-evaluation.md) §13.10.
 
 An implementation that cannot approach these targets does not meet the agent-first goal, even if it is semantically correct.
 

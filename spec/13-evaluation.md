@@ -201,7 +201,63 @@ Stop or redesign if any of these hold after a fair evaluation:
 
 A kill criterion is not a failure of the project; it is a successful experiment.
 
-## 13.10 Reporting template
+## 13.10 Reference runtime benchmark protocol
+
+The `Runtime` row in §13.2 uses a standardized native microbenchmark suite.
+The suite compares the reference Cerulean LLVM backend with C, C++, and Rust
+implementations of the same algorithms. It is a runtime/toolchain measurement,
+not a replacement for CADS.
+
+### 13.10.1 Domains
+
+At minimum, report these domains:
+
+| Domain | Workload |
+|---|---|
+| Startup | process launch, capability construction, argument dispatch, and exit |
+| CPU integer | dependent 64-bit arithmetic and modulo loop |
+| CPU floating point | dependent `f64` arithmetic loop |
+| Memory allocation | allocate, initialize, mutate, and sum an `i64` sequence |
+| Sorting | heap-sort a deterministically generated `i64` sequence |
+| Text/bytes | hash a fixed ASCII byte pattern repeatedly |
+| Associative map | insert/update and lookup integer-keyed entries |
+| Concurrency | join four independent structured-task/thread sums |
+| File I/O | read a fixed deterministic file and hash its bytes |
+| Build latency | clean native build time for the suite source |
+| Binary size | final executable size |
+
+The checked-in implementation uses the constants in
+[`benchmark/README.md`](../benchmark/README.md). Changing a workload constant
+requires rerunning and republishing the suite.
+
+### 13.10.2 Method
+
+- Use identical kernel algorithms, inputs, iteration counts, and output
+  checksums in every language. The associative-map domain is the exception:
+  it measures each language's native map container, and the report must name
+  the implementations.
+- Use the native backend and release optimization for every implementation.
+  The reference Cerulean build uses `llc -O2` and a runtime compiled at `-O2`;
+  baselines use `-O2` (Rust `-C opt-level=2`).
+- Validate every checksum before timing. A mismatch invalidates the run.
+- Measure kernel-internal monotonic time to exclude process startup, and
+  process wall time separately. Report both.
+- Discard warmups. Report the median and a bootstrap 95% confidence interval
+  over repeated runs; single runs are not evidence.
+- Pin single-threaded kernels to one CPU when the host supports affinity; pin
+  the concurrency kernel to the same four-CPU set for every language.
+- Publish compiler versions, CPU/OS, flags, raw samples, build times, binary
+  sizes, failures, and exclusions.
+
+### 13.10.3 Runtime target
+
+The §13.2 runtime hypothesis is the geometric mean of Cerulean median time
+divided by the best C/C++/Rust median for the runtime domains, excluding
+startup and build time. The initial target is `<= 1.10`. If the target is not
+met, report the failure; do not drop slow kernels or substitute a weaker
+baseline.
+
+## 13.11 Reporting template
 
 Every result should report:
 

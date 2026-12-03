@@ -147,6 +147,7 @@ Other known deviations:
 
 ```bash
 python3 -m unittest discover -s compiler/tests -v
+python3 benchmark/run_benchmarks.py --quick
 ```
 
 The suite includes ten-language process interop and the VLC-style media
@@ -164,7 +165,9 @@ checkpoint/restore. The GUI and stdlib tests are skipped when their host
 libraries are unavailable.
 
 `jsonschema` and `referencing` are used by tests when available; they are not
-runtime dependencies.
+runtime dependencies. The standardized Cerulean/C/C++/Rust benchmark suite
+lives under [`../benchmark/`](../benchmark/); its runner validates every
+kernel checksum before timing and publishes schema-validated raw results.
 
 ## Standard library and native backends
 

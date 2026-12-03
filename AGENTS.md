@@ -45,6 +45,7 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app, the `vlc_cerulean/` media player, and process-interop drivers. |
 | `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports; app logic is Cerulean except platform bindings. |
 | `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
+| `benchmark/` | Standardized native Cerulean/C/C++/Rust benchmark kernels, runner, report schema, and checked-in results. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
 ## Development Commands
@@ -62,6 +63,8 @@ The Python reference implementation is run through `./ceru`; it has no build ste
 ./ceru run examples/hello.ceru --native
 ./ceru build examples/gui_studio --out build/gui-studio
 
+python3 benchmark/run_benchmarks.py --quick
+python3 benchmark/run_benchmarks.py --validate-only
 python3 -m unittest discover -s compiler/tests -v
 ```
 
@@ -152,11 +155,12 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 - Documentation is UTF-8 Markdown; machine contracts are JSON Schema 2020-12; grammar is EBNF.
 - Python 3 with `jsonschema` is available for ad-hoc validation but is **not** a pinned project dependency.
 - Git branch is `main`. Commit messages are imperative and scoped (example: `Add initial Cerulean language specification`).
-- The planned reference compiler is Rust (recommended, not mandated) under `compiler/` with `ceru-*` crates; planned additions include `stdlib/`, `conformance/`, and `benchmark/`. Do not scaffold these until implementation starts.
+- The reference compiler is the Python implementation under `compiler/`. A separately compiled Rust implementation with `ceru-*` crates remains a future option, not a requirement.
+- The benchmark suite uses `rustc` directly for the Rust baseline; no Cargo manifest or third-party benchmark dependency is required.
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (132 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (137 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, cross-language benchmark validation and report schema, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 

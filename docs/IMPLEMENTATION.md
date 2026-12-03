@@ -49,7 +49,7 @@ This is a recommendation, not a conformance requirement. An implementation in C+
 │   └── tests/                  compiler unit/integration tests
 ├── stdlib/                     Cerulean standard library source
 ├── conformance/                language conformance suite
-└── benchmark/                  CADS harness and results
+└── benchmark/                  native cross-language benchmarks and results; CADS tracks remain planned
 ```
 
 The existing `spec/` and `examples/` remain at the root. Do not duplicate normative rules into compiler comments; link to the spec.
@@ -377,8 +377,11 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 Current bring-up status: front end, checker, interpreter, LLVM IR/C/WASM
 backends, C/C++ FFI, source standard library, GTK4 desktop example, tests,
 schema-shaped diagnostics/verify reports, manifest/lockfile resolution,
-SMT-style contract proving, native pthread task scopes, and the CLI/agent
-subset exist. Remaining for the definition above: the CADS pilot and the
-broader language/runtime features listed as deviations. LLVM, C, and WASM
-artifacts are tested on the core examples and standard library; LLVM and C
-backends are checked for differential output.
+SMT-style contract proving, native pthread task scopes, a standardized
+Cerulean/C/C++/Rust native benchmark suite, and the CLI/agent subset exist.
+Remaining for the definition above: the CADS pilot and the broader
+language/runtime features listed as deviations. LLVM, C, and WASM artifacts
+are tested on the core examples and standard library; LLVM and C backends are
+checked for differential output. The benchmark report is
+[`../benchmark/results/latest.md`](../benchmark/results/latest.md); it records
+the current runtime-target failure rather than suppressing it.
