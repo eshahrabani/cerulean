@@ -1,0 +1,23 @@
+module ownership;
+
+fn sum(xs: [i64]) -> i64 {
+  var total: i64 = 0;
+  for (x in xs) {
+    total += x;
+  }
+  return total;
+}
+
+fn push_all(xs: inout List[i32], ys: [i32]) {
+  for (y in ys) {
+    xs.push(y);
+  }
+}
+
+fn main(_caps: Caps) {
+  var xs: List[i32] = List.new();
+  push_all(inout xs, [1, 2, 3]);
+
+  let first = &xs[0];
+  print(f"{first} {sum([1i64, 2, 3])}");
+}

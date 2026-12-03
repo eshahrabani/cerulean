@@ -1,0 +1,12 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": true,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [],
+  "summary": {
+    "errors": 0,
+    "warnings": 0,
+    "notes": 0
+  }
+}

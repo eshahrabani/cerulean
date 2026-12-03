@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/verify-v1.json",
+  "title": "Cerulean verification report v1",
+  "description": "Normative outer schema for `ceru verify --json` and `ceru run/test --json`.",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "toolchain",
+    "target",
+    "checks",
+    "diagnostics",
+    "tests"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "cerulean.verify.v1"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "True only when every required check and test passes."
+    },
+    "toolchain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "checks": {
+      "$ref": "#/$defs/checks"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    },
+    "certificate": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/certificate"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": ["ok", "duration_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "required": [
+        "fmt",
+        "parse",
+        "types",
+        "ownership",
+        "caps",
+        "contracts",
+        "tests",
+        "policy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fmt": {
+          "$ref": "#/$defs/check"
+        },
+        "parse": {
+          "$ref": "#/$defs/check"
+        },
+        "names": {
+          "$ref": "#/$defs/check"
+        },
+        "types": {
+          "$ref": "#/$defs/check"
+        },
+        "ownership": {
+          "$ref": "#/$defs/check"
+        },
+        "caps": {
+          "$ref": "#/$defs/check"
+        },
+        "contracts": {
+          "$ref": "#/$defs/check"
+        },
+        "tests": {
+          "$ref": "#/$defs/check"
+        },
+        "policy": {
+          "$ref": "#/$defs/check"
+        },
+        "repro": {
+          "$ref": "#/$defs/check"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": ["name", "status", "duration_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": ["passed", "failed", "skipped"]
+        },
+        "duration_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "seed": {
+          "type": ["integer", "string"]
+        },
+        "message": {
+          "type": "string"
+        },
+        "minimized": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "required": [
+        "source_hash",
+        "artifact_hash",
+        "toolchain",
+        "target",
+        "policy_ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toolchain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "policy_ok": {
+          "type": "boolean"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unsafe": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "foreign": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

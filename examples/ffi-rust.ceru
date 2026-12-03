@@ -1,0 +1,18 @@
+module ffi_rust;
+
+foreign "rust" hashing {
+  pub fn fnv1a(data: *const u8, len: usize) -> u64;
+
+  code Rust
+    #[no_mangle]
+    pub extern "C" fn fnv1a(data: *const u8, len: usize) -> u64 {
+      let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+      let mut h: u64 = 0xcbf29ce484222325;
+      for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+      }
+      h
+    }
+  end Rust
+}

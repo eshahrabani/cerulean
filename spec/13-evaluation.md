@@ -1,0 +1,221 @@
+# 13 — Evaluation: the dominance contract
+
+## 13.1 Purpose
+
+Cerulean’s agent-first claim is empirical. This chapter defines a pre-registered, falsifiable evaluation. It is normative for any claim that Cerulean is agent-dominant. Results that do not follow this protocol may be reported as exploratory, not as evidence for the claim.
+
+The contract is defined in [`00-scope-and-claims.md`](00-scope-and-claims.md): Cerulean is \((\delta,\varepsilon)\)-dominant over a baseline set if it is no worse than \(\delta\) on success and at least \(\varepsilon\) cheaper, or better on success at equal cost.
+
+## 13.2 Metrics
+
+| Metric | Definition | Initial target vs. best baseline |
+|---|---|---|
+| Task success | Hidden tests pass, or human review accepts | Non-inferior: \(-2\) pp maximum |
+| Normalized cost | Tokens + tool calls + wall time + human minutes, weighted | \(\ge 15\%\) lower |
+| Repair turns | Turns from first failing check to green | \(\ge 30\%\) lower |
+| Compile errors | Errors per 1k generated lines | \(\ge 40\%\) lower |
+| Context tokens | Tokens read per task | \(\ge 25\%\) lower |
+| Defects | Correctness/security defects per 1k lines | \(\ge 25\%\) lower |
+| Runtime | Geometric mean vs. Rust/C on a systems benchmark | \(\le 10\%\) slower |
+| Human review | Minutes per accepted change | \(\ge 20\%\) lower |
+
+Targets are hypotheses. Report confidence intervals and failures, not just point estimates.
+
+### 13.2.1 Cost weights
+
+Normalized cost is:
+
+\[
+C = w_t \cdot \text{tokens} + w_c \cdot \text{tool calls} + w_s \cdot \text{wall seconds} + w_h \cdot \text{human minutes}
+\]
+
+The weights are fixed before the run and reported. A secondary analysis reports raw tokens, raw wall time, and raw human minutes so readers can reweight.
+
+## 13.3 Benchmark tracks
+
+| Track | Task shape | Primary measures |
+|---|---|---|
+| Greenfield | CLI tools, parsers, small servers, file utilities | hidden tests, cost, build loops |
+| Repository repair | SWE-bench Verified/Multilingual-style issues | pass@1, edit quality, repair turns |
+| Feature extension | Add a flag, endpoint, type variant, or capability | tests, diff size, regressions |
+| Refactor | Rename, type change, capability propagation | semantic diff, compile errors, context tokens |
+| Porting | C/Rust/TypeScript to Cerulean | tests, review time, unsafe lines |
+| FFI | Wrap C/C++/Rust/asm libraries | correctness, audit findings, overhead |
+| Concurrency | Races, leaks, cancellation, structured tasks | defects, sanitizer results, flake rate |
+| Security | Policy escapes, untrusted foreign code, capability abuse | violations, sandbox escapes |
+| Embedded | `@no_alloc`, `@no_panic`, asm, fixed buffers | static-analysis pass, binary size |
+
+The suite is called the **Cerulean Agent Dominance Suite (CADS)**. It must include both small tasks and repository-scale tasks. A suite that only measures toy programs cannot support the claim.
+
+## 13.4 Baselines
+
+Compare against strong, matched baselines:
+
+- **Rust restricted profile**—the most important baseline. Same harness, no macros where avoidable, standard ownership, `cargo` build. If Cerulean cannot beat restricted Rust, the thesis is weak.
+- **TypeScript strict**—optional types but unsound; same Node runtime.
+- **Go**—fast builds, GC, simple modules.
+- **Python**—cheapest on small tasks; dynamic.
+- **C**—manual memory, C ABI, native performance.
+- **Hylo**—closest ownership prior art, if a usable toolchain exists.
+
+Do not compare only against weak baselines. For each track, the baseline set must include the strongest reasonable alternative for that task.
+
+## 13.5 Ablations
+
+Causal claims require ablations, not just a full-language win:
+
+| Arm | Variation | Question |
+|---|---|---|
+| A0 | Full Cerulean | Does the complete design work? |
+| A1 | No capabilities (ambient I/O) | Do capabilities help security/correctness enough to justify cost? |
+| A2 | Rust-style lifetimes and returned borrows | Does removing lifetime syntax reduce repair turns? |
+| A3 | No contracts | Do contracts improve success or review time? |
+| A4 | Plain-text diagnostics, no fixes | Do structured fixes reduce repair turns? |
+| A5 | `any` and unsound assertions | Does soundness help or hurt agent cost? |
+| A6 | ASI, macros, or re-exports (one at a time) | Do the “no” features matter? |
+| A7 | Token-minimized but less familiar surface | Is familiarity worth the token cost? |
+
+Each ablation isolates one design claim. If removing a feature does not change agent success or cost, the feature is not earning its complexity.
+
+## 13.6 Protocol
+
+### 13.6.1 Pre-registration
+
+Publish before running:
+
+- tasks and task sources;
+- prompts and system messages;
+- model versions and harnesses;
+- budgets and time limits;
+- metrics and weights;
+- baselines and ablations;
+- statistical tests and thresholds;
+- exclusion criteria.
+
+### 13.6.2 Models and harnesses
+
+At least:
+
+- three frontier models from different families;
+- two open-weight models;
+- two agent harnesses (for example, Claude Code/Codex/Gemini CLI and SWE-agent/OpenHands).
+
+Match tools, context budgets, and retry limits. A language comparison that gives one arm a better toolchain is not a language comparison.
+
+### 13.6.3 Runs and seeds
+
+- Multiple seeds per task/model/harness.
+- Report run-to-run variance.
+- Do not compare single runs.
+- If a model/harness cannot run a language at all, report it; do not silently drop the arm.
+
+### 13.6.4 Paired design
+
+Every task is attempted in every language by the same model/harness configuration. Use paired statistics:
+
+- McNemar for paired binary success;
+- Wilcoxon signed-rank for paired continuous cost/quality;
+- bootstrap confidence intervals for effect sizes;
+- Holm correction for multiple comparisons.
+
+Report effect sizes and confidence intervals, not just p-values.
+
+### 13.6.5 Contamination control
+
+- Use tasks created after model cutoffs.
+- Keep a private held-out set.
+- Add canary strings and detect leakage.
+- Do not train on the evaluation set.
+- Report suspected contamination.
+- Use repository snapshots, not current `main`, for repair tasks.
+
+### 13.6.6 Blinded review
+
+Human review samples are labeled by task, not language. Reviewers measure:
+
+- acceptance;
+- time to review;
+- defects found;
+- confidence;
+- whether they would merge.
+
+### 13.6.7 Artifacts
+
+Publish:
+
+- prompts and system messages;
+- full trajectories where licenses permit;
+- patches and diffs;
+- compiler diagnostics;
+- test results;
+- build logs;
+- cost breakdowns;
+- failure classifications.
+
+If the benchmark cannot be reproduced, it is marketing.
+
+## 13.7 Bootstrapping and training data
+
+The largest risk is that Cerulean is absent from model pretraining. The evaluation must measure this, not hide it.
+
+- **Surface familiarity.** Reuse C/Rust/TypeScript tokens: `fn`, `let`, `var`, `struct`, `enum`, `impl`, `match`, `Result`, `Option`, `[]` generics, braces, semicolons.
+- **Small novel surface.** `inout`, `take`, prefix `try`, capability parameters, `unsafe "reason"`, `code LANG ... end LANG`.
+- **Rosetta corpus.** Parallel Cerulean/C/Rust/TypeScript/Python programs, compiler-verified synthetic mutations, diagnostic/repair pairs, and human-reviewed examples.
+- **Machine-readable spec.** The grammar, diagnostics schema/catalog, and examples are sufficient for an agent to learn the language without a book.
+- **Tokenizer study.** Measure tokens per AST node, keyword fragmentation, and identifier fragmentation across major tokenizers. Choose lexemes for stability, not novelty.
+- **Fine-tuning experiment.** Fine-tune a small open model on the corpus. Compare zero-shot, few-shot, and fine-tuned performance. If the language requires massive fine-tuning to be usable, report that cost.
+
+A language that only works after a large proprietary fine-tune is not agent-first; it is a model artifact.
+
+## 13.8 Acceptance and falsification
+
+Cerulean passes the thesis if:
+
+1. The formal properties in [`12-formal-core.md`](12-formal-core.md) hold for the safe core.
+2. On CADS, Cerulean meets the dominance thresholds against restricted Rust, TypeScript strict, Go, and Python on the primary tracks.
+3. No safety or runtime regression exceeds the declared margins.
+4. Ablations show that agent-first features, not novelty or a stronger standard library, drive the result.
+5. The result replicates across at least two model families and two harnesses.
+
+It fails if:
+
+- a baseline beats Cerulean by more than \(\delta\) at lower cost on a primary track;
+- the formal properties do not hold;
+- the advantage disappears under ablations;
+- native foreign code or `unsafe` accounts for most of the measured success;
+- compile latency makes the agent loop more expensive than the token savings.
+
+Falsification is expected to be informative. Publish it.
+
+## 13.9 Kill criteria
+
+Stop or redesign if any of these hold after a fair evaluation:
+
+1. Restricted Rust beats Cerulean on success and cost on repository repair and feature extension.
+2. Capability plumbing increases cost by more than 15% without a measurable security/correctness gain.
+3. Removing lifetime syntax does not reduce ownership repair turns versus Rust.
+4. Structured diagnostics and fixes do not reduce repair turns versus plain diagnostics.
+5. The compiler cannot meet the latency targets on a 100k-line project.
+6. The language requires a large proprietary fine-tune to approach baseline usability.
+7. The only wins are on tasks where Cerulean’s standard library, not the language, is better.
+
+A kill criterion is not a failure of the project; it is a successful experiment.
+
+## 13.10 Reporting template
+
+Every result should report:
+
+- hypothesis and pre-registered threshold;
+- models, harnesses, versions, dates;
+- task suite and contamination controls;
+- per-track success and cost with confidence intervals;
+- repair turns and error categories;
+- safety/audit findings;
+- runtime and binary size;
+- human review results;
+- ablations;
+- failures and exclusions;
+- threats to validity;
+- raw artifact links.
+
+The default is to publish the negative results too.

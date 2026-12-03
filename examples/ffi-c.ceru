@@ -1,0 +1,26 @@
+module ffi_c;
+
+foreign "c" fastmath {
+  include "math.h";
+  link "m";
+
+  pub fn fast_sqrt(x: f64) -> f64;
+
+  code C
+    #include <math.h>
+    double fast_sqrt(double x) { return sqrt(x); }
+  end C
+}
+
+pub fn sqrt(x: f64) -> f64
+  requires x >= 0.0
+  ensures result >= 0.0
+{
+  unsafe "fast_sqrt is total for x >= 0; it reads no pointers and retains no state" {
+    return fastmath.fast_sqrt(x);
+  }
+}
+
+fn main(_caps: Caps) {
+  print(f"{sqrt(9.0)}");
+}

@@ -1,0 +1,76 @@
+# Cerulean specification v0.1
+
+This directory is the normative specification of Cerulean. It is written to be implementable: syntax has a machine-readable grammar, diagnostics have a stable schema and catalog, semantics have explicit ownership and capability rules, and conformance requirements define what an implementation must pass.
+
+## Normative language
+
+- **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as in RFC 2119.
+- A **safe program** is one containing no `unsafe` block, no foreign call, no inline asm, and no `static mut` access.
+- A **conforming implementation** is defined in [`CONFORMANCE.md`](CONFORMANCE.md). An implementation may be partial, but it must not claim conformance for a level it does not pass.
+
+## Reading order
+
+| Chapter | Contents |
+|---|---|
+| [00 — Scope and claims](00-scope-and-claims.md) | What is specified, what is not, and the two-part “provably better” claim |
+| [01 — Evidence](01-evidence.md) | Research findings that drive the design |
+| [02 — Principles](02-principles.md) | P1–P7 and the feature-admission test |
+| [03 — Overview](03-overview.md) | The language in one page |
+| [04 — Lexical and syntax](04-lexical-and-syntax.md) | Lexing, grammar properties, mandatory forms, canonical formatter |
+| [05 — Types](05-types.md) | Optional annotations, nominal types, generics, `unknown`, numeric semantics |
+| [06 — Ownership](06-ownership.md) | Places, moves, `inout`/`take`, scoped views, no lifetimes, unsafe, concurrency |
+| [07 — Errors and contracts](07-errors-contracts.md) | `Result`, `try`, panic policy, contracts, tests, resource analyses |
+| [08 — Capabilities](08-capabilities.md) | Authority as a value, attenuation, policy, sandboxing |
+| [09 — Modules and builds](09-modules-and-builds.md) | One file = one module, imports, manifest, determinism, backends |
+| [10 — Foreign code and assembly](10-foreign-and-asm.md) | C/C++/Rust/asm islands, C ABI, inline asm, trust boundaries |
+| [11 — Agent interface](11-agent-interface.md) | CLI, diagnostics, fixes, context, impact, valid-next, checkpoints |
+| [12 — Formal core](12-formal-core.md) | Judgments, theorems, proof strategy, non-guarantees |
+| [13 — Evaluation](13-evaluation.md) | Dominance contract, benchmarks, baselines, ablations, statistics |
+| [14 — Comparison](14-comparison.md) | Cerulean versus Rust, TypeScript, C/C++, Go, Python, Hylo |
+| [15 — Risks and roadmap](15-risks-and-roadmap.md) | Risks, open questions, phased plan, kill criteria |
+| [Appendix A — Grammar](appendix-a-grammar.md) | How to read the normative grammar and precedence |
+| [Appendix B — Diagnostics](appendix-b-diagnostics.md) | Diagnostic schema, code ranges, fixes |
+| [Appendix C — References](appendix-c-references.md) | Research and prior art |
+
+## Normative artifacts
+
+These files are part of the specification, not generated documentation:
+
+- [`grammar.ebnf`](grammar.ebnf) — the normative grammar. Expression grammar is Pratt-parsed with the precedence table in Appendix A.
+- [`diagnostics.schema.json`](diagnostics.schema.json) — the normative JSON Schema for `ceru check --json` and diagnostics in `ceru verify --json`.
+- [`verify.schema.json`](verify.schema.json) — the normative outer schema for `ceru verify --json`, `ceru run --json`, and `ceru test --json`.
+- [`diagnostics/catalog.md`](diagnostics/catalog.md) — stable diagnostic codes and their meanings.
+- [`fixtures/`](fixtures/) — schema and diagnostic fixtures used by conformance tests.
+- [`CONFORMANCE.md`](CONFORMANCE.md) — conformance levels and required test categories.
+
+## Conventions
+
+- Source files are UTF-8. Identifiers are ASCII-only.
+- Module paths are lowercase `snake_case`, derived from file paths under `src/`.
+- Type names are `UpperCamelCase`; values are `snake_case`; constants are `SCREAMING_SNAKE_CASE`. The formatter/linter enforces these.
+- A **place** is a local binding, parameter, field, array element, slice element, or temporary.
+- A **view** is a second-class shared borrow created by `&place`. Views cannot be named in type syntax, stored in fields, returned, or captured by escaping closures.
+- A **capability** is an unforgeable value that grants authority over an external resource.
+- A **foreign island** is a `foreign` block containing declarations and/or explicitly terminated `code LANG ... end LANG` source.
+- **Canonical form** is the output of `ceru fmt`. `ceru verify` requires canonical form.
+
+## Versioning
+
+- The specification uses semantic versioning. v0.1 is a draft; breaking changes are expected before v1.0.
+- Once v1.0 is declared, an **edition** may add syntax but may not change the meaning of existing code without an edition opt-in.
+- Diagnostic codes are stable. A code may be deprecated but not reused with a different meaning.
+- `diagnostics.schema.json` has a `schema` constant (`cerulean.diagnostics.v1`). A breaking schema change requires a new constant and a new conformance level.
+- The grammar and diagnostic catalog are normative; an implementation that disagrees with them is non-conforming.
+
+## Changing the specification
+
+Every normative change must include:
+
+1. **Problem statement** — what agent or implementation failure it addresses.
+2. **Decision** — the smallest rule that addresses it.
+3. **Evidence** — benchmark, usability, or formal argument; “it feels nicer” is not evidence.
+4. **Artifact updates** — chapter, grammar, diagnostics schema/catalog, conformance fixture, example.
+5. **Compatibility** — whether it introduces a second way to express something, changes an error code, or breaks existing programs.
+6. **Falsification** — how the change could be shown to be wrong.
+
+The default is to reject features that add hidden context, non-local inference, a second syntax for the same meaning, or unchecked escape hatches.

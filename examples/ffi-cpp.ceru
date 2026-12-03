@@ -1,0 +1,19 @@
+module ffi_cpp;
+
+foreign "c++" geometry {
+  pub fn circle_area(r: f64) -> f64;
+
+  code C++
+    extern "C" double circle_area(double r) {
+      return 3.141592653589793 * r * r;
+    }
+  end C++
+}
+
+pub fn area(r: f64) -> f64
+  requires r >= 0.0
+{
+  unsafe "circle_area is pure for r >= 0 and does not retain pointers" {
+    return geometry.circle_area(r);
+  }
+}

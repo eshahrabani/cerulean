@@ -1,0 +1,375 @@
+# Implementation blueprint
+
+This document is an informative plan for building a Cerulean compiler and toolchain. It is not normative. If it conflicts with the specification under `../spec/`, the specification wins.
+
+## 1. Current state
+
+The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, and illustrative examples. No compiler or standard library exists yet.
+
+The first implementation should be a **vertical slice**, not a complete language. The goal is to make a small program parse, format, type-check, ownership-check, compile, run, and produce valid agent JSON. Every later feature attaches to that spine.
+
+## 2. Recommended implementation language
+
+Use Rust for the reference compiler unless there is a strong reason not to:
+
+- ownership and lifetimes are a good fit for a compiler’s arena/IR work;
+- excellent parser, diagnostics, and testing libraries;
+- straightforward C ABI and LLVM/WASM integration;
+- the team can reuse Rust knowledge while designing away Rust’s user-facing lifetime burden.
+
+This is a recommendation, not a conformance requirement. An implementation in C++, Go, OCaml, or a bootstrapped Cerulean is allowed if it passes conformance.
+
+## 3. Future repository layout
+
+```
+.
+├── README.md
+├── spec/                       normative specification (current)
+├── docs/                       informative design and implementation notes
+├── examples/                   illustrative Cerulean programs
+├── compiler/
+│   ├── Cargo.toml              workspace
+│   ├── crates/
+│   │   ├── ceru-syntax/        lexer, CST, parser, formatter
+│   │   ├── ceru-diagnostics/   codes, spans, fixes, JSON emission
+│   │   ├── ceru-hir/           name resolution, module graph, HIR
+│   │   ├── ceru-types/         type checker, inference, interfaces
+│   │   ├── ceru-own/           ownership, moves, borrows, drop
+│   │   ├── ceru-caps/          capability graph, policy
+│   │   ├── ceru-contracts/     contract elaboration, SMT bridge
+│   │   ├── ceru-ir/            typed IR, verifier, serialization
+│   │   ├── ceru-codegen-c/     C backend / bootstrap
+│   │   ├── ceru-codegen-llvm/  LLVM backend
+│   │   ├── ceru-codegen-wasm/  WASM backend
+│   │   ├── ceru-ffi/           foreign manifests, ABI checks, shims
+│   │   ├── ceru-agent/         JSON-RPC, valid_next, context, impact
+│   │   ├── ceru-build/         manifest, lockfile, cache, reproducibility
+│   │   ├── ceru-test/          test runner, generators, shrinking
+│   │   └── ceru-cli/           `ceru` binary
+│   └── tests/                  compiler unit/integration tests
+├── stdlib/                     Cerulean standard library source
+├── conformance/                language conformance suite
+└── benchmark/                  CADS harness and results
+```
+
+The existing `spec/` and `examples/` remain at the root. Do not duplicate normative rules into compiler comments; link to the spec.
+
+## 4. Core data types
+
+Use stable IDs and arenas rather than references across phases.
+
+```text
+FileId, Span, SymbolId, ModuleId, TypeId, DefId, PlaceId, BorrowId,
+CapId, ContractId, ForeignId, AsmId, TestId, CheckpointId
+```
+
+Suggested structures:
+
+```text
+Span { file: FileId, start: u32, end: u32 }
+Diagnostic { code, severity, category, message, primary, labels, expected, found, rule, fixes, docs }
+Fix { title, confidence, semantics_preserving, edits }
+Edit { file, start, end, replacement }
+Place { id, kind, projection, ty, state }
+Borrow { id, place, mode, start, end }
+Capability { id, ty, scope }
+Contract { kind, expr, span, old_bindings }
+ForeignDecl { abi, symbol, params, ret, trust, layout_hash }
+AsmBlock { target, template, operands, clobbers, options, span }
+```
+
+Use interned strings and canonical types. Do not key caches on pointers or mtimes.
+
+## 5. Compiler pipeline
+
+### 5.1 Lexer
+
+- Decode UTF-8 and reject non-ASCII identifiers.
+- Skip whitespace/comments.
+- Recognize keywords, contextual words, literals, operators, and delimiters.
+- Enter raw mode after `code LANG`; emit a `RawCode` token with the full body and terminator span.
+- Record spans as UTF-8 byte offsets.
+- Emit `E000x` diagnostics.
+
+### 5.2 Parser
+
+- Parse `grammar.ebnf` into a lossless CST.
+- Preserve comments, raw blocks, and token spans.
+- Build an AST/HIR with stable IDs and parent links.
+- Use a Pratt parser for expressions with the precedence table in Appendix A.
+- Reject the deliberately absent forms with catalogued errors.
+- Recover locally: insert missing semicolon/delimiter fixes, poison the node, continue.
+
+### 5.3 Formatter
+
+- Work from the CST to preserve comments.
+- Emit canonical form deterministically.
+- Verify idempotence on every test input.
+- `ceru fmt --check` compares canonical output to source.
+- Never reorder declarations; sort imports.
+
+### 5.4 Module graph and name resolution
+
+- Validate module declaration against file path.
+- Resolve imports; reject cycles with the full path.
+- Bind names with explicit visibility.
+- Reject shadowing.
+- Build a symbol table with fully qualified names and source spans.
+- Compute a reverse dependency graph for `impact` and `test --affected`.
+
+### 5.5 Type checker
+
+- Check function bodies against declared signatures.
+- Bidirectional inference for locals, closure params, `if`, `match`, literals, and generic calls.
+- No whole-program inference; no turbofish.
+- Nominal types; interface coherence; object safety.
+- Exhaustive match; definite initialization; all paths return/checked.
+- `unknown` as a closed tagged union; `dyn` as an interface object.
+- Emit `E02xx` with expected/found and a fix where possible.
+
+### 5.6 Ownership checker
+
+This is the hardest phase. Implement it as a dataflow analysis over places.
+
+1. **Place construction**: locals, params, fields, indexes, slice elements, temporaries.
+2. **Mode assignment**: each parameter is shared/`inout`/`take`; each `self` is shared/`inout`/`take`.
+3. **Borrow creation**: `&place`, calls, `for`, `match`, method receivers.
+4. **Borrow extents**: compute last-use regions with a backward liveness pass.
+5. **Exclusivity**: at each point, a place has either one exclusive borrow or any number of shared borrows, not both.
+6. **Moves**: a move invalidates the source place and transfers drop responsibility.
+7. **Initialization**: definite assignment before use.
+8. **Drop**: insert drops at scope exit and early returns; ensure exactly once.
+9. **Escapes**: reject returning a view, storing a view, capturing in an escaping closure, or letting a view outlive its place.
+10. **Diagnostics**: report conflicting borrows with both spans, the place path, and a fix.
+
+Use property-based tests on generated small programs to check the invariants. Differential-test against a reference interpreter.
+
+### 5.7 Capability checker
+
+- Build a `CapGraph` per function from parameters, receivers, captured values, and callees.
+- Treat `dyn` calls and function values conservatively.
+- Propagate capability requirements through generics and closures.
+- Reject a capability operation when the capability is not in scope.
+- Check attenuation: the derived capability’s scope must be a subset of the original.
+- Check policy: denied capabilities fail before code generation.
+- Emit `E05xx` with the missing capability and propagation path.
+
+### 5.8 Contracts and resource analyses
+
+- Elaborate `requires`, `ensures`, `invariant`, `old`, `result`, `implies` into typed IR.
+- Insert entry checks and return checks, including `try` early returns.
+- Restrict contract expressions to `@pure`, allocation-free, panic-free functions.
+- Implement `@no_alloc` as allocation reachability over the call graph.
+- Implement `@no_panic` as panic reachability.
+- Implement `@pure` as the conjunction of no capabilities, unsafe, I/O, mutable globals, allocation, and panic.
+- For `ceru prove`, lower a contract subset to SMT; return proved/counterexample/unknown.
+
+### 5.9 Typed IR
+
+The IR should preserve:
+
+- types and generic instantiations;
+- ownership modes, moves, borrows, drops;
+- capability requirements;
+- contract checks;
+- unsafe/foreign/asm boundaries;
+- source spans and symbol IDs;
+- canonical hashes.
+
+Add an IR verifier that rejects a lowering that drops a safety-relevant node. A backend must not be able to “forget” a capability check.
+
+### 5.10 Backends
+
+Start with a C backend for bring-up:
+
+- lower safe Cerulean to C with explicit ownership/drop calls;
+- emit capability checks at API boundaries;
+- emit contract checks and panic/abort paths;
+- link foreign C objects;
+- preserve debug spans.
+
+Then add LLVM for performance and WASM for sandboxing. Keep the C backend as a portability and differential-testing oracle.
+
+## 6. Diagnostics engine
+
+- Central `DiagnosticSink` with stable ordering and deduplication.
+- Codes from `spec/diagnostics/catalog.md`.
+- Spans from `FileId` + byte offsets.
+- Fixes as data; never format text into an edit.
+- `--max-errors` and cascade suppression.
+- JSON emission validated against `spec/diagnostics.schema.json`.
+- `ceru explain` generated from the catalog.
+- Every diagnostic gets a golden test and, if fixable, a fix test.
+
+## 7. FFI orchestration
+
+- Parse `foreign` declarations into `ForeignDecl` with ABI types.
+- Generate a C header/shim for C++/Rust as needed.
+- Invoke pinned Clang/rustc/assembler with declarative flags.
+- Validate layout/size/alignment and symbol existence.
+- Catch C++ exceptions/Rust panics at the shim; convert to error codes.
+- Map foreign diagnostics to `F0xxx` with both foreign and Cerulean spans.
+- Build a `ForeignManifest` with trust mode and ABI hash.
+- For `trust = "sandbox"`, compile to WASM and generate an import allowlist.
+- Record everything in the build certificate and `ceru audit`.
+
+## 8. Build system
+
+- Parse `cerulean.toml`; resolve dependencies by version + hash.
+- Write a lockfile; never fetch during build.
+- Compute a content-addressed query key per module and foreign unit.
+- Cache parse/type/ownership/caps/contract results separately.
+- Invalidate on source, lockfile, toolchain, target, profile, policy changes.
+- Remap paths; sort outputs; no timestamps.
+- `ceru build --repro` builds twice and compares hashes.
+- `ceru verify` runs fmt/check/tests/policy and emits one report.
+
+## 9. Agent server
+
+`ceru agent` is a JSON-RPC server over stdio. Start with:
+
+- `check` — diagnostics;
+- `context` — token-budgeted symbol packet;
+- `impact` — semantic change set;
+- `valid_next` — grammar/type/borrow state;
+- `verify` — full report;
+- `fix` — dry-run/apply;
+- `checkpoint`/`restore`.
+
+Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic engines. The LSP is a third adapter over the same layer.
+
+## 10. Testing strategy
+
+### Unit and golden tests
+
+- Lexer token streams, including raw blocks.
+- Parser CST/AST for every syntax form.
+- Formatter idempotence and comment preservation.
+- Diagnostic JSON against the schema.
+- Type/ownership/capability fixtures.
+- ABI layout fixtures.
+
+### Property tests
+
+- Generated small programs for ownership invariants: no double drop, no use-after-move, no conflicting borrows accepted.
+- Formatter round-trip: `fmt(parse(fmt(x))) == fmt(x)`.
+- Parser: no panic on arbitrary UTF-8; errors are diagnostics, not crashes.
+- Capability graph: attenuation only shrinks.
+- Deterministic builds: two runs produce identical hashes.
+
+### Differential tests
+
+- Reference interpreter vs. C backend vs. LLVM backend on the same programs.
+- C ABI layouts vs. Clang.
+- Contract checker vs. SMT solver on small formulas.
+- `ceru context` vs. hand-written expected packets.
+
+### Agent tests
+
+- Run a scripted agent through `check`/`fix`/`verify` and assert it reaches green.
+- Validate every JSON output against the schemas.
+- Measure repair turns and token cost on a small CADS pilot.
+
+## 11. Milestones
+
+### M0 — Skeleton
+
+- workspace, CI, spec links;
+- lexer for a small subset;
+- diagnostic sink;
+- parser for `module`, `fn`, `let`, `var`, calls, literals, `return`;
+- formatter;
+- `ceru check` JSON.
+
+### M1 — Types
+
+- structs, enums, interfaces, generics;
+- local inference;
+- `Option`, `Result`, `try`;
+- exhaustive match;
+- `E02xx` diagnostics with fixes.
+
+### M2 — Ownership
+
+- places, moves, `inout`, `take`, `&place`;
+- drop insertion;
+- borrow conflicts;
+- no returned/stored views;
+- `E03xx` diagnostics.
+
+### M3 — Capabilities and contracts
+
+- `Caps`, capability interfaces, attenuation, policy;
+- `requires`/`ensures`/`invariant`;
+- property tests with fakes;
+- `@no_alloc`, `@no_panic`, `@pure`.
+
+### M4 — C backend and FFI
+
+- compile hello world and the ownership examples;
+- C foreign block and safe wrapper;
+- ABI layout checks;
+- `ceru run`, `ceru build`, `ceru verify`.
+
+### M5 — Agent protocol
+
+- `context`, `impact`, `valid_next`;
+- `ceru fix --safe`;
+- checkpoints;
+- JSON-RPC server.
+
+### M6 — C++/Rust/asm and sandbox
+
+- C++/Rust shims;
+- assembly modules and inline asm;
+- WASM trust mode;
+- audit manifest.
+
+### M7 — CADS pilot
+
+- 20–50 tasks across greenfield, repair, FFI, ownership;
+- restricted Rust/TypeScript/Go/Python baselines;
+- ablations A1–A5;
+- publish results and revise.
+
+## 12. First ten implementation tasks
+
+1. Freeze `grammar.ebnf` plus the §4.6.1 disambiguation rules; validate with parser golden tests and an ambiguity checker. A parser generator is optional analysis, not the normative parser.
+2. Implement the lexer with raw `code` blocks and spans.
+3. Implement the CST/parser for module, fn, let/var, expressions, and return.
+4. Implement canonical formatting and idempotence tests.
+5. Implement the diagnostic sink and JSON schema validation.
+6. Implement `ceru check` for parse-only programs.
+7. Implement name resolution and module path validation.
+8. Implement the type checker for primitives, functions, structs, enums, and `Result`.
+9. Implement the ownership checker for locals, moves, and `inout`/`take`.
+10. Implement the C backend for hello world and `ceru verify`.
+
+## 13. Performance plan
+
+- Measure from the first vertical slice, not after the language is complete.
+- Keep the parser and formatter linear in input size.
+- Use arenas and interning; avoid cloning ASTs.
+- Cache query results by content hash.
+- Parallelize independent modules and foreign units.
+- Keep diagnostics streaming but sort only at the end.
+- Profile the agent loop: check + format + test. Optimize the common path.
+
+## 14. Risks
+
+- The ownership checker can become a research project. Start with the restricted model in the spec; do not add lifetimes to “fix” limitations.
+- The type checker can accidentally grow global inference. Keep signatures authoritative.
+- FFI can consume the schedule. Ship C first; C++/Rust/asm after the vertical slice.
+- The agent protocol can drift from the compiler. Use one query layer and schema tests.
+- The language can overfit to one model. Measure across models and keep the spec model-agnostic.
+- Contract proving can become a solver project. Start with runtime checks and a small SMT subset.
+
+## 15. Definition of done for the first public compiler
+
+- A real program using structs, enums, `Result`, ownership, capabilities, and a C FFI wrapper compiles and runs.
+- `ceru check`, `fmt`, `fix`, `test`, `verify`, `context`, and `impact` work.
+- Diagnostics validate against the schema; at least the catalogued common errors have fixes.
+- The C backend and interpreter agree on the example suite.
+- Builds are deterministic; `ceru build --repro` passes.
+- A CADS pilot is published, including failures.
+- The README no longer says “no compiler”; it links to the implementation and conformance results.

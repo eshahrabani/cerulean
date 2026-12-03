@@ -1,0 +1,272 @@
+# Conformance
+
+An implementation may implement a subset of Cerulean, but it may claim only the conformance levels it passes. Conformance is defined by observable behavior and normative artifacts, not by sharing the reference implementation’s code.
+
+## Conformance levels
+
+### Level 0 — Lexical and parser
+
+Required:
+
+- tokenize UTF-8 source with ASCII identifiers, comments, literals, and the `code LANG ... end LANG` raw mode;
+- parse the language defined by `grammar.ebnf` plus the statement/expression disambiguation rules in §4.6.1, with a deterministic parser that produces exactly one CST;
+- build a lossless CST with spans and comments;
+- format deterministically and idempotently;
+- reject the deliberately absent forms with catalogued errors.
+
+Tests:
+
+- parser golden files for every declaration, statement, expression, pattern, type, attribute, and raw block;
+- formatter round-trip and idempotence on all examples;
+- comment preservation;
+- invalid-token fixtures for `E0001`–`E0007`;
+- raw-block terminator edge cases.
+
+### Level 1 — Names and types
+
+Required:
+
+- module path validation and acyclic imports;
+- name resolution and visibility;
+- bidirectional local type inference;
+- mandatory function/field/interface/foreign signatures;
+- nominal types, interfaces, generics, bounds, exhaustive matching;
+- `Option`, `Result`, `unknown`, `dyn`, casts, numeric rules;
+- `E01xx` and `E02xx` diagnostics with expected/found types.
+
+Tests:
+
+- import/module/path fixtures;
+- shadowing and visibility fixtures;
+- type inference fixtures, including ambiguous inference;
+- generic bound and coherence fixtures;
+- exhaustive match fixtures (missing variant, extra arm);
+- `unknown` narrowing and `as?` fixtures;
+- numeric overflow/cast fixtures at the type level.
+
+### Level 2 — Ownership
+
+Required:
+
+- place-based ownership and moves;
+- parameter modes: shared borrow, `inout`, `take`;
+- scoped `&place` views;
+- no returned views, no stored views, no borrowed fields;
+- `Copy`, `Drop`, definite initialization;
+- flow-sensitive borrow extents;
+- unsafe boundary and audit records;
+- `E03xx` diagnostics.
+
+Tests:
+
+- use-after-move, uninitialized use, double drop;
+- mutation while borrowed, conflicting exclusive borrow;
+- view escape and storage attempts;
+- move out of a collection or borrowed field;
+- drop order and early-return cleanup;
+- borrow extent at last use;
+- `inout`/`take` call-site checks;
+- method receiver modes.
+
+### Level 3 — Contracts and capabilities
+
+Required:
+
+- `requires`, `ensures`, `invariant`, `old`, `result`, `implies`;
+- runtime contract checks and `@unchecked` audit;
+- property tests, generators, shrinking, deterministic seeds;
+- `@no_alloc`, `@no_panic`, `@pure` analyses;
+- capability types and attenuation;
+- no ambient fs/net/proc/env/clock/rng/spawn/args/stdin;
+- capability graph and policy checks;
+- `E04xx` and `E05xx` diagnostics.
+
+Tests:
+
+- contract pass/fail/counterexample fixtures;
+- impure or panicking contract rejection;
+- invariant checking at construction and public mutation;
+- property shrinking and seed reproduction;
+- `@no_alloc`/`@no_panic` call-path reporting;
+- capability missing/denied/widening fixtures;
+- fake capabilities in tests;
+- policy denial before code generation.
+
+### Level 4 — FFI and assembly
+
+Required:
+
+- C ABI declarations and layout checks;
+- `foreign "c"` declarations and inline C blocks;
+- C++/Rust shims with `extern "C"`;
+- assembly modules and inline asm;
+- `@repr("C")`, `CStr`, `CString`, raw pointers, callbacks;
+- unsafe-by-default foreign calls;
+- trust mode `native`/`sandbox`;
+- `E06xx` and `F0xxx` diagnostics;
+- audit inventory.
+
+Tests:
+
+- C function call and safe wrapper;
+- C++ shim and exception boundary;
+- Rust shim and panic boundary;
+- assembly symbol and ABI;
+- inline asm operand/clobber/target checks;
+- layout/size/alignment cross-checks;
+- null/length validation wrappers;
+- callbacks with context pointers;
+- sandbox import allowlist;
+- missing toolchain and ABI mismatch fixtures.
+
+### Level 5 — Build and determinism
+
+Required:
+
+- manifest parsing;
+- lockfile and content hashes;
+- acyclic package/module graph;
+- no build scripts;
+- deterministic diagnostics and artifact hashes;
+- `ceru build --repro`;
+- incremental invalidation;
+- target/profile/policy handling;
+- `E08xx` diagnostics.
+
+Tests:
+
+- two builds produce identical hashes;
+- path remapping;
+- locale/timezone/randomness independence;
+- dependency hash mismatch;
+- header/source change invalidation;
+- policy/target/profile invalidation;
+- cyclic import/package fixtures;
+- invalid manifest fixtures.
+
+### Level 6 — Agent protocol
+
+Required:
+
+- `ceru check --json` validates against `diagnostics.schema.json`;
+- `ceru verify --json` validates against `verify.schema.json`;
+- stable codes and deterministic ordering;
+- `ceru context` with token budgets;
+- `ceru impact` with conservative dependency sets;
+- `ceru explain --json`;
+- `ceru fix --dry-run` and `--safe`;
+- `ceru agent` with `check`, `context`, `valid_next`, `verify`;
+- `ceru run` and `ceru test` refuse ill-typed safe code;
+- `ceru checkpoint` only after a green verify.
+
+Tests:
+
+- schema validation of every fixture;
+- golden JSON for representative diagnostics;
+- cascade suppression;
+- fix application and overlap rejection;
+- context token budget and stable ordering;
+- impact inclusion of callers/tests/capability changes;
+- valid-next grammar/type/borrow state;
+- checkpoint/restore refusal on dirty or failed state;
+- one-command verify with per-phase results.
+
+## Required artifacts
+
+A conforming distribution must ship:
+
+- the grammar and parser;
+- the formatter;
+- the type checker;
+- the ownership checker;
+- the capability/policy checker;
+- the diagnostic catalog and schema;
+- the test runner;
+- the build system;
+- the agent CLI/JSON-RPC.
+
+A partial implementation may ship a subset, but must declare the level and the unsupported features.
+
+## Diagnostics conformance
+
+- Every emitted code must be in `diagnostics/catalog.md`.
+- Every code meaning must match the catalog.
+- Every fix must be structured and deterministic.
+- Errors must include a primary span.
+- Foreign diagnostics must include the foreign span and the Cerulean declaration span.
+- The implementation must suppress cascades and sort deterministically.
+- The JSON must validate against the schema with no extra required fields.
+
+## Formatter conformance
+
+- `ceru fmt` is idempotent.
+- It preserves comments and raw blocks.
+- It does not change semantics.
+- It uses the canonical style in `04-lexical-and-syntax.md`.
+- `ceru fmt --check` fails on non-canonical input.
+- Formatting an already formatted file produces no diff.
+
+## Determinism conformance
+
+- No network during build.
+- No wall-clock, random, locale, hostname, or absolute-path inputs.
+- Stable symbol and artifact hashes.
+- Stable diagnostic order.
+- `ceru build --repro` compares two builds.
+- Cache keys use content hashes, not mtimes.
+
+## Performance conformance
+
+These are targets, not pass/fail gates before v1.0:
+
+- incremental check of a changed function in a 100k-line project: under 150 ms;
+- clean build of a 10k-line project excluding cold foreign compilers: under 2 s;
+- `ceru context` for a symbol: under 50 ms warm;
+- `ceru impact` for a small change: under 100 ms warm.
+
+An implementation that cannot approach these targets does not meet the agent-first goal, even if it is semantically correct.
+
+## Claiming conformance
+
+A distribution must publish:
+
+- supported levels;
+- unsupported features;
+- toolchain versions;
+- target triples;
+- conformance test results;
+- known deviations.
+
+It may not claim “Cerulean conformant” without listing levels and deviations. The reference implementation is not privileged; any implementation that passes the tests is conformant.
+
+## Versioning
+
+- Conformance levels are tied to a specification version.
+- Adding a diagnostic code or optional feature does not break existing conformance.
+- Changing a code meaning, grammar production, or safety rule requires a new specification version and a conformance update.
+- Old editions remain supported by the reference toolchain.
+
+## Test suite layout
+
+```
+tests/
+  conformance/
+    lexer/
+    parser/
+    formatter/
+    names/
+    types/
+    ownership/
+    contracts/
+    capabilities/
+    ffi/
+    concurrency/
+    build/
+    agent/
+  golden/
+    diagnostics/
+    verify/
+  fixtures/
+```
+
+Each test directory contains input files, expected diagnostics (validated against the schema), and expected output artifacts. A test that only checks an exit code is not sufficient for a language conformance claim.

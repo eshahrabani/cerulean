@@ -1,0 +1,18 @@
+module capabilities;
+
+fn read_name(fs: Fs, path: Text) -> Result[Text, IoError] {
+  return fs.read_text(path);
+}
+
+fn main(caps: Caps) -> Result[(), dyn Error] {
+  let fs = try caps.fs.scope("config/");
+  let text = try read_name(fs, "app.toml");
+  print(text);
+  return Ok(());
+}
+
+test "read_name is testable with a fake filesystem" {
+  let fs = FakeFs.new();
+  let result = read_name(fs, "missing.toml");
+  assert(result.is_err());
+}

@@ -1,0 +1,79 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": false,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [
+    {
+      "code": "E0305",
+      "severity": "error",
+      "category": "ownership.exclusive",
+      "message": "cannot mutate `names` while it is borrowed",
+      "primary": {
+        "file": "src/main.ceru",
+        "start": 214,
+        "end": 226
+      },
+      "labels": [
+        {
+          "file": "src/main.ceru",
+          "start": 150,
+          "end": 160,
+          "message": "shared borrow starts here"
+        },
+        {
+          "file": "src/main.ceru",
+          "start": 214,
+          "end": 226,
+          "message": "mutation requires exclusive access"
+        }
+      ],
+      "expected": {
+        "borrow": "none"
+      },
+      "found": {
+        "borrow": "shared"
+      },
+      "rule": "ownership.exclusive",
+      "fixes": [
+        {
+          "title": "move the mutation after the last use of `first`",
+          "confidence": 0.97,
+          "semantics_preserving": true,
+          "edits": [
+            {
+              "file": "src/main.ceru",
+              "start": 214,
+              "end": 226,
+              "replacement": ""
+            },
+            {
+              "file": "src/main.ceru",
+              "start": 240,
+              "end": 240,
+              "replacement": "names.push(\"katherine\");\n"
+            }
+          ]
+        },
+        {
+          "title": "clone the borrowed value",
+          "confidence": 0.72,
+          "semantics_preserving": false,
+          "edits": [
+            {
+              "file": "src/main.ceru",
+              "start": 156,
+              "end": 160,
+              "replacement": ".clone()"
+            }
+          ]
+        }
+      ],
+      "docs": "ceru://diagnostics/E0305"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0
+  }
+}

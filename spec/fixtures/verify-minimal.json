@@ -1,0 +1,18 @@
+{
+  "schema": "cerulean.verify.v1",
+  "ok": true,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "checks": {
+    "fmt": { "ok": true, "duration_ms": 1 },
+    "parse": { "ok": true, "duration_ms": 1 },
+    "types": { "ok": true, "duration_ms": 2 },
+    "ownership": { "ok": true, "duration_ms": 2 },
+    "caps": { "ok": true, "duration_ms": 1 },
+    "contracts": { "ok": true, "duration_ms": 1 },
+    "tests": { "ok": true, "duration_ms": 0 },
+    "policy": { "ok": true, "duration_ms": 1 }
+  },
+  "diagnostics": [],
+  "tests": []
+}

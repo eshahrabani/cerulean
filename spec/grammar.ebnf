@@ -1,0 +1,301 @@
+(* Cerulean v0.1 normative grammar.
+
+   Lexical conventions:
+   - ASCII identifiers: [A-Za-z_][A-Za-z0-9_]*
+   - Whitespace and comments are skipped between tokens.
+   - Newline is whitespace. There is no ASI and no indentation sensitivity.
+   - `ident`, `int`, `float`, `string`, `char`, `raw-string`, `f-string`,
+     and `raw-code` are lexical tokens.
+   - `code LANG` enters a raw lexical mode terminated by a line beginning
+     (after spaces) with `end LANG`.
+   - The grammar is a production reference. The reference parser is a
+     hand-written recursive-descent/Pratt parser; statement/expression
+     disambiguation is defined in spec/04-lexical-and-syntax.md §4.6.1.
+     LR(1) is not claimed.
+*)
+
+(* ---------------------------------------------------------------- *)
+(* Program and modules                                              *)
+(* ---------------------------------------------------------------- *)
+
+program          = module-decl, { item } ;
+module-decl      = "module", module-path, ";" ;
+module-path      = ident, { ".", ident } ;
+
+item             = import-decl
+                 | { attribute }, [ "pub" ], item-decl ;
+
+import-decl      = "import", module-path, ";" ;
+
+item-decl        = fn-decl
+                 | struct-decl
+                 | enum-decl
+                 | interface-decl
+                 | impl-decl
+                 | const-decl
+                 | static-decl
+                 | foreign-decl
+                 | test-decl
+                 | property-decl
+                 | type-alias ;
+
+(* ---------------------------------------------------------------- *)
+(* Attributes and visibility                                        *)
+(* ---------------------------------------------------------------- *)
+
+attribute        = "@", ident, [ "(", [ attr-args ], ")" ] ;
+attr-args        = attr-arg, { ",", attr-arg }, [ "," ] ;
+attr-arg         = ident, [ "=", attr-value ]
+                 | string | int | "true" | "false" ;
+attr-value       = string | int | ident | "true" | "false" ;
+
+(* ---------------------------------------------------------------- *)
+(* Functions and contracts                                          *)
+(* ---------------------------------------------------------------- *)
+
+fn-decl          = [ "async" ], [ "unsafe" ], "fn", ident,
+                   [ type-params ], "(", [ params ], ")",
+                   "->", type, { contract }, block ;
+
+fn-sig           = "fn", ident, [ type-params ], "(", [ params ], ")",
+                   "->", type, { contract }, ";" ;
+
+type-params      = "[", type-param, { ",", type-param }, [ "," ], "]" ;
+type-param       = ident, [ ":", bound, { "+", bound } ] ;
+bound            = type-path ;
+
+params           = receiver, [ ",", param-list ]
+                 | param-list
+                 | ;
+param-list       = param, { ",", param }, [ "," ] ;
+receiver         = [ "inout" | "take" ], "self" ;
+param            = ident, ":", [ "inout" | "take" ], type ;
+
+contract         = "requires", expr
+                 | "ensures", expr ;
+
+(* ---------------------------------------------------------------- *)
+(* Structs, enums, interfaces, impls                                *)
+(* ---------------------------------------------------------------- *)
+
+struct-decl      = "struct", ident, [ type-params ], "{",
+                   { field }, [ invariant ], "}" ;
+
+field            = [ "pub" ], ident, ":", type, "," ;
+invariant        = "invariant", expr, "," ;
+
+enum-decl        = "enum", ident, [ type-params ], "{",
+                   { variant }, "}" ;
+
+variant          = ident, [ variant-fields ], "," ;
+variant-fields   = "{" , { field }, "}"
+                 | "(", [ types ], ")" ;
+
+interface-decl   = "interface", ident, [ type-params ], "{",
+                   { fn-sig }, "}" ;
+
+impl-decl        = "impl", type, [ "for", type ], "{",
+                   { [ "pub" ], fn-decl }, "}" ;
+
+type-alias       = "type", ident, "=", type, ";" ;
+
+(* ---------------------------------------------------------------- *)
+(* Constants and statics                                            *)
+(* ---------------------------------------------------------------- *)
+
+const-decl       = "const", ident, ":", type, "=", expr, ";" ;
+static-decl      = "static", [ "mut" ], ident, ":", type, "=", expr, ";" ;
+
+(* ---------------------------------------------------------------- *)
+(* Foreign blocks                                                   *)
+(* ---------------------------------------------------------------- *)
+
+foreign-decl     = "foreign", string, ident, "{",
+                   { foreign-item }, "}" ;
+
+foreign-item     = "include", string, ";"
+                 | "link", string, ";"
+                 | [ "pub" ], fn-sig
+                 | code-block ;
+
+code-block       = "code", lang, raw-code, "end", lang ;
+lang             = "C" | "C++" | "Rust" | "Asm" ;
+
+(* ---------------------------------------------------------------- *)
+(* Tests                                                            *)
+(* ---------------------------------------------------------------- *)
+
+test-decl        = "test", string, block ;
+property-decl    = "property", string, "forall", "(",
+                   [ params ], ")", block ;
+
+(* ---------------------------------------------------------------- *)
+(* Statements                                                       *)
+(* ---------------------------------------------------------------- *)
+
+block            = "{", { statement }, [ expr ], "}" ;
+
+statement        = let-stmt
+                 | var-stmt
+                 | while-stmt
+                 | for-stmt
+                 | loop-stmt
+                 | return-stmt
+                 | break-stmt
+                 | continue-stmt
+                 | block
+                 | if-expr
+                 | match-expr
+                 | unsafe-expr
+                 | expr, ";" ;
+
+let-stmt         = "let", let-pattern, [ ":", type ], [ "=", expr ], ";" ;
+let-pattern      = ident | "_" | tuple-pattern ;
+var-stmt         = "var", ident, [ ":", type ], [ "=", expr ], ";" ;
+
+while-stmt       = "while", "(", expr, ")", block ;
+for-stmt         = "for", "(", pattern, "in", [ "inout" | "take" ],
+                   expr, ")", block ;
+loop-stmt        = "loop", block ;
+
+return-stmt      = "return", [ expr ], ";" ;
+break-stmt       = "break", ";" ;
+continue-stmt    = "continue", ";" ;
+
+(* ---------------------------------------------------------------- *)
+(* Expressions                                                      *)
+(* ---------------------------------------------------------------- *)
+
+expr             = coalesce-expr ;
+
+coalesce-expr    = range-expr, { "??", range-expr } ;
+range-expr       = or-expr, [ ( ".." | "..=" ), or-expr ] ;
+or-expr          = and-expr, { "||", and-expr } ;
+and-expr         = equality-expr, { "&&", equality-expr } ;
+equality-expr    = is-expr, { ( "==" | "!=" ), is-expr } ;
+is-expr          = comparison-expr, [ "is", type ] ;
+comparison-expr  = bitor-expr, { ( "<" | "<=" | ">" | ">=" ), bitor-expr } ;
+bitor-expr       = bitxor-expr, { "|", bitxor-expr } ;
+bitxor-expr      = bitand-expr, { "^", bitand-expr } ;
+bitand-expr      = shift-expr, { "&", shift-expr } ;
+shift-expr       = additive-expr, { ( "<<" | ">>" ), additive-expr } ;
+additive-expr    = multiplicative-expr, { ( "+" | "-" ), multiplicative-expr } ;
+multiplicative-expr = cast-expr, { ( "*" | "/" | "%" ), cast-expr } ;
+cast-expr        = prefix-expr, { ( "as" | "as?" | "as!" ), type } ;
+prefix-expr      = ( "!" | "-" | "&" | "try" | "await" ), prefix-expr
+                 | postfix-expr ;
+
+postfix-expr     = primary, { postfix } ;
+postfix          = "(", [ call-args ], ")"
+                 | "[", expr, "]"
+                 | ".", ident
+                 | "?.", ident
+                 | "{", [ field-inits ], "}" ;
+
+primary          = literal
+                 | "self"
+                 | ident
+                 | "(", ")"
+                 | "(", expr, ")"
+                 | "(", expr, ",", [ args ], ")"
+                 | "[", [ args ], "]"
+                 | if-expr
+                 | match-expr
+                 | block
+                 | unsafe-expr
+                 | asm-expr
+                 | closure ;
+
+field-inits      = field-init, { ",", field-init }, [ "," ] ;
+field-init       = ident, ":", expr ;
+
+call-args        = call-arg, { ",", call-arg }, [ "," ] ;
+call-arg         = [ "inout" | "take" ], expr ;
+
+args             = expr, { ",", expr }, [ "," ] ;
+types            = type, { ",", type }, [ "," ] ;
+
+if-expr          = "if", "(", expr, ")", block,
+                   [ "else", ( if-expr | block ) ] ;
+
+match-expr       = "match", "(", [ "take" ], expr, ")", "{",
+                   { match-arm }, "}" ;
+
+match-arm        = pattern, [ "if", expr ], "=>", expr, "," ;
+
+unsafe-expr      = "unsafe", string, block ;
+
+asm-expr         = "asm", "(", string, { ",", asm-operand },
+                   [ "," ], ")" ;
+
+asm-operand      = "in", "(", string, ")", expr
+                 | "out", "(", string, ")", "->", ident, ":", type
+                 | "inout", "(", string, ")", ident, ":", type
+                 | "const", expr
+                 | "sym", ident, { ".", ident }
+                 | "clobber", "(", string, ")"
+                 | "options", "(", ident, { ",", ident }, ")" ;
+
+closure          = [ "move" ], "||", ( expr | block )
+                 | [ "move" ], "|", closure-params, "|",
+                   ( expr | block ) ;
+
+closure-params   = closure-param, { ",", closure-param }, [ "," ] ;
+closure-param    = ident, [ ":", type ] ;
+
+literal          = int | float | string | raw-string | f-string | char
+                 | "true" | "false" ;
+
+(* ---------------------------------------------------------------- *)
+(* Patterns                                                         *)
+(* ---------------------------------------------------------------- *)
+
+pattern          = "_"
+                 | literal
+                 | range-pattern
+                 | tuple-pattern
+                 | path-pattern ;
+
+range-pattern    = literal, ( ".." | "..=" ), literal ;
+
+tuple-pattern    = "(", [ pattern, { ",", pattern }, [ "," ] ], ")" ;
+
+path-pattern     = ident, { ".", ident }, [ pattern-fields ] ;
+pattern-fields   = "{", [ field-patterns ], "}"
+                 | "(", [ pattern, { ",", pattern }, [ "," ] ], ")" ;
+
+field-patterns   = field-pattern, { ",", field-pattern }, [ "," ] ;
+field-pattern    = ident, [ ":", pattern ] ;
+
+(* ---------------------------------------------------------------- *)
+(* Types                                                            *)
+(* ---------------------------------------------------------------- *)
+
+type             = base-type, [ "?" ] ;
+
+base-type        = tuple-type
+                 | array-type
+                 | fn-type
+                 | extern-fn-type
+                 | dyn-type
+                 | raw-pointer-type
+                 | "unknown"
+                 | "Never"
+                 | type-path ;
+
+tuple-type       = "(", ")"
+                 | "(", type, ",", [ types ], ")" ;
+
+array-type       = "[", type, [ ";", int ], "]" ;
+
+fn-type          = "fn", "(", [ types ], ")", "->", type ;
+
+extern-fn-type   = "extern", string, "fn", "(", [ types ], ")",
+                   "->", type ;
+
+dyn-type         = "dyn", type-path ;
+
+raw-pointer-type = "*", [ "const" | "mut" ], type ;
+
+type-path        = ident, { ".", ident }, [ type-args ] ;
+type-args        = "[", type, { ",", type }, [ "," ], "]" ;

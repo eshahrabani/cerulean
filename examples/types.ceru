@@ -1,0 +1,33 @@
+module types;
+
+fn describe(v: unknown) -> Text {
+  return match (v) {
+    Text(t) => t,
+    Int(n) => f"int {n}",
+    Bool(b) => if (b) { "true" } else { "false" },
+    _ => "other",
+  };
+}
+
+fn parse_port(v: unknown) -> Result[u16, Text] {
+  let n = match (v as? i64) {
+    Some(x) => x,
+    None => { return Err("not an integer"); },
+  };
+  let p = match (n as? u16) {
+    Some(x) => x,
+    None => { return Err("out of range"); },
+  };
+  if (p == 0) {
+    return Err("port must be non-zero");
+  }
+  return Ok(p);
+}
+
+fn main(_caps: Caps) {
+  let n = 1;
+  let ratio: f64 = 0.5;
+  let maybe: Text? = Some("types");
+  let label = maybe ?? "missing";
+  print(f"{n} {ratio} {label} {describe(Bool(true))}");
+}
