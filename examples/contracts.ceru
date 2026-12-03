@@ -1,11 +1,11 @@
 module contracts;
 
 struct Account {
-  balance: u64,
+    balance: u64,
 }
 
 enum BankError {
-  Overdraft { needed: u64 },
+    Overdraft { needed: u64 },
 }
 
 fn withdraw(acct: inout Account, amount: u64) -> Result[(), BankError]
@@ -13,23 +13,23 @@ fn withdraw(acct: inout Account, amount: u64) -> Result[(), BankError]
   ensures result.is_ok() implies acct.balance == old(acct.balance) - amount
   ensures result.is_err() implies acct.balance == old(acct.balance)
 {
-  if (acct.balance < amount) {
-    return Err(BankError.Overdraft { needed: amount - acct.balance });
-  }
-  acct.balance -= amount;
-  return Ok(());
+    if (acct.balance < amount) {
+        return Err(BankError.Overdraft { needed: amount - acct.balance });
+    }
+    acct.balance -= amount;
+    return Ok(());
 }
 
 test "withdraw rejects overdraft" {
-  var acct = Account { balance: 10 };
-  assert(withdraw(inout acct, 20).is_err());
-  assert(acct.balance == 10);
+    var acct = Account { balance: 10 };
+    assert(withdraw(inout acct, 20).is_err());
+    assert(acct.balance == 10);
 }
 
 property "withdraw never underflows" forall (start: u64, amount: u64) {
-  assume start >= amount && amount > 0;
-  var acct = Account { balance: start };
-  let result = withdraw(inout acct, amount);
-  assert(result.is_ok());
-  assert(acct.balance == start - amount);
+    assume start >= amount && amount > 0;
+    var acct = Account { balance: start };
+    let result = withdraw(inout acct, amount);
+    assert(result.is_ok());
+    assert(acct.balance == start - amount);
 }

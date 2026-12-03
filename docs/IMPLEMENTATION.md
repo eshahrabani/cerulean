@@ -4,20 +4,20 @@ This document is an informative plan for building a Cerulean compiler and toolch
 
 ## 1. Current state
 
-The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, and illustrative examples. No compiler or standard library exists yet.
+The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, and a Python reference implementation under `compiler/`.
 
-The first implementation should be a **vertical slice**, not a complete language. The goal is to make a small program parse, format, type-check, ownership-check, compile, run, and produce valid agent JSON. Every later feature attaches to that spine.
+The implementation is a **vertical slice**: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and produce schema-shaped diagnostics/verification JSON. C and C++ foreign blocks compile with the host toolchain. Native C/LLVM/WASM code generation, a manifest/lockfile build system, an SMT prover, and a full agent/LSP surface remain future work. See `compiler/README.md` for the supported subset and deviations.
 
 ## 2. Recommended implementation language
 
-Use Rust for the reference compiler unless there is a strong reason not to:
+The long-term reference compiler should use Rust unless there is a strong reason not to:
 
 - ownership and lifetimes are a good fit for a compiler’s arena/IR work;
 - excellent parser, diagnostics, and testing libraries;
 - straightforward C ABI and LLVM/WASM integration;
 - the team can reuse Rust knowledge while designing away Rust’s user-facing lifetime burden.
 
-This is a recommendation, not a conformance requirement. An implementation in C++, Go, OCaml, or a bootstrapped Cerulean is allowed if it passes conformance.
+This is a recommendation, not a conformance requirement. An implementation in C++, Go, OCaml, or a bootstrapped Cerulean is allowed if it passes conformance. The checked-in bring-up implementation is Python so the front end and semantics can be exercised without a Rust toolchain; it is not the production backend plan.
 
 ## 3. Future repository layout
 
@@ -373,3 +373,8 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - Builds are deterministic; `ceru build --repro` passes.
 - A CADS pilot is published, including failures.
 - The README no longer says “no compiler”; it links to the implementation and conformance results.
+
+Current bring-up status: front end, checker, interpreter, C/C++ FFI, tests,
+schema-shaped diagnostics/verify reports, and the CLI/agent subset exist.
+Remaining for the definition above: native C/LLVM/WASM code generation, the
+full manifest/lockfile build system, an SMT prover, and the CADS pilot.

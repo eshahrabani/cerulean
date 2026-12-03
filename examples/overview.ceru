@@ -1,11 +1,11 @@
 module overview;
 
 struct Account {
-  balance: u64,
+    balance: u64,
 }
 
 enum BankError {
-  Overdraft { needed: u64 },
+    Overdraft { needed: u64 },
 }
 
 fn withdraw(acct: inout Account, amount: u64) -> Result[(), BankError]
@@ -13,16 +13,16 @@ fn withdraw(acct: inout Account, amount: u64) -> Result[(), BankError]
   ensures result.is_ok() implies acct.balance == old(acct.balance) - amount
   ensures result.is_err() implies acct.balance == old(acct.balance)
 {
-  if (acct.balance < amount) {
-    return Err(BankError.Overdraft { needed: amount - acct.balance });
-  }
-  acct.balance -= amount;
-  return Ok(());
+    if (acct.balance < amount) {
+        return Err(BankError.Overdraft { needed: amount - acct.balance });
+    }
+    acct.balance -= amount;
+    return Ok(());
 }
 
 fn main(_caps: Caps) -> Result[(), dyn Error] {
-  var acct = Account { balance: 100 };
-  try withdraw(inout acct, 30);
-  print(f"balance={acct.balance}");
-  return Ok(());
+    var acct = Account { balance: 100 };
+    try withdraw(inout acct, 30);
+    print(f"balance={acct.balance}");
+    return Ok(());
 }

@@ -2,18 +2,13 @@ module inline_asm;
 
 @cfg(target_arch = "x86_64")
 fn read_tsc() -> u64 {
-  unsafe "rdtsc is available on x86_64 and has no memory operands" {
-    let (lo, hi) = asm(
-      "rdtsc",
-      out("eax") -> lo: u32,
-      out("edx") -> hi: u32,
-      options(nostack, nomem),
-    );
-    return ((hi as u64) << 32) | (lo as u64);
-  }
+    unsafe "rdtsc is available on x86_64 and has no memory operands" {
+        let (lo, hi) = asm("rdtsc", out("eax") -> lo: u32, out("edx") -> hi: u32, options(nostack, nomem));
+        return ((hi as u64) << 32) | (lo as u64);
+    }
 }
 
 @cfg(target_arch = "x86_64")
 fn main(_caps: Caps) {
-  print(f"{read_tsc()}");
+    print(f"{read_tsc()}");
 }

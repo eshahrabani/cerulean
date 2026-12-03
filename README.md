@@ -2,7 +2,7 @@
 
 Cerulean is an agent-first systems programming language: C-like on the surface, statically and soundly typed, memory-safe without lifetime annotations, capability-secured, contract-checked, and designed so that the compiler and its machine-readable protocol are the primary interface for AI coding agents.
 
-This repository currently contains the **v0.1 specification and implementation blueprint**. It does not yet contain a compiler. The examples are design examples, not conformance fixtures until a reference implementation exists.
+This repository contains the **v0.1 specification**, the implementation blueprint, and a **reference implementation** under [`compiler/`](compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, and C/C++ foreign-block execution. A native LLVM/C/WASM backend is not implemented yet; `ceru build` emits deterministic typed IR.
 
 ## The claim, precisely
 
@@ -60,6 +60,8 @@ If the dominance contract fails, the design is wrong, not the benchmark.
 │   │   └── catalog.md               initial stable diagnostic codes
 │   └── fixtures/                    schema and diagnostic fixtures
 ├── examples/                         illustrative Cerulean programs
+├── compiler/                         Python reference implementation and tests
+├── ceru                              `ceru` command launcher
 └── docs/
     └── IMPLEMENTATION.md             compiler/toolchain implementation plan
 ```
@@ -75,16 +77,30 @@ If the dominance contract fails, the design is wrong, not the benchmark.
 - **Agent protocol.** Stable diagnostic codes, structured fixes, context packets, semantic diff, impact analysis, valid-next queries, and verified checkpoints.
 - **No macros, preprocessor, build scripts, re-exports, import aliases, exceptions, null, truthiness, implicit conversions, or ASI.**
 
+## Quick start
+
+```bash
+./ceru check examples
+./ceru fmt --check examples
+./ceru run examples/hello.ceru
+./ceru test examples/contracts.ceru
+./ceru verify examples
+```
+
+See [`compiler/README.md`](compiler/README.md) for the implemented subset,
+known deviations, commands, and test instructions.
+
 ## Status and versioning
 
 - Specification version: **0.1.0**.
-- No implementation is claimed conformant yet.
+- The reference implementation supports a declared subset of Levels 0–6; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
+- A native code-generation backend, full manifest/lockfile build system, and SMT contract prover are not implemented.
 - Normative text is under `spec/`; external references and rationale are informative unless explicitly marked normative.
 - Diagnostic codes, the diagnostics schema, and the grammar are versioned artifacts. A change that alters their meaning requires a spec-version bump and a conformance update.
 
 ## Contributing
 
-Until a reference implementation exists, every normative change must:
+Every normative change must:
 
 1. state the problem and the decision;
 2. update the relevant spec chapter;

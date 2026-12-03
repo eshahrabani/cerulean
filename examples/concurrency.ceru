@@ -1,24 +1,24 @@
 module concurrency;
 
 fn sum(xs: [i64]) -> i64 {
-  var total: i64 = 0;
-  for (x in xs) {
-    total += x;
-  }
-  return total;
+    var total: i64 = 0;
+    for (x in xs) {
+        total += x;
+    }
+    return total;
 }
 
 fn parallel_sum(xs: [i64], spawn: Spawn) -> Result[i64, TaskError] {
-  return spawn.scope(|s| {
-    let (left, right) = xs.split_at(xs.len() / 2);
-    let a = s.task(|| sum(left));
-    let b = s.task(|| sum(right));
-    return Ok(try a.join() + try b.join());
-  });
+    return spawn.scope(|s|     {
+        let (left, right) = xs.split_at(xs.len() / 2);
+        let a = s.task(|| sum(left));
+        let b = s.task(|| sum(right));
+        return Ok(try a.join() + try b.join());
+    });
 }
 
 fn main(caps: Caps) -> Result[(), dyn Error] {
-  let total = try parallel_sum([1i64, 2, 3, 4], caps.spawn);
-  print(f"{total}");
-  return Ok(());
+    let total = try parallel_sum([1i64, 2, 3, 4], caps.spawn);
+    print(f"{total}");
+    return Ok(());
 }

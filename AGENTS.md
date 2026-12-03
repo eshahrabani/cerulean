@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Cerulean is a **specification-only** repository: v0.1 of an agent-first systems programming language. There is no compiler, standard library, test runner, or build system. The product is normative design text plus machine-readable contracts. Read `README.md` and `spec/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan, not current code.
+Cerulean is the v0.1 specification of an agent-first systems programming language plus a Python reference implementation under `compiler/`. The product of the specification is normative design text plus machine-readable contracts; the reference implementation is non-normative and declares its supported subset. Read `README.md`, `compiler/README.md`, and `spec/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan.
 
 ## Project Overview
 
@@ -32,7 +32,7 @@ README.md
 
 Diagnostics flow: compiler phase → catalogued code → structured `Diagnostic` → JSON validated against `spec/diagnostics.schema.json` → sorted deterministic output. `ceru verify` aggregates fmt/parse/types/ownership/caps/contracts/tests/policy into one `cerulean.verify.v1` report.
 
-Planned compiler pipeline (not present; see `docs/IMPLEMENTATION.md`): lexer → lossless CST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed IR → LLVM/C/WASM backends. The CLI, JSON-RPC `ceru agent`, and optional LSP are specified as adapters over **one** semantic query layer, not separate engines.
+Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → deterministic typed IR. Native LLVM/C/WASM backends, a lossless CST, and the full LSP remain future work. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
 
 ## Key Directories
 
@@ -42,14 +42,27 @@ Planned compiler pipeline (not present; see `docs/IMPLEMENTATION.md`): lexer →
 | `spec/diagnostics/` | Stable diagnostic code catalog and ranges. |
 | `spec/fixtures/` | Deterministic fixtures for normative JSON schemas. |
 | `docs/` | Informative design/implementation notes. |
-| `examples/` | Illustrative `.ceru` programs; not fixtures until a reference implementation exists. |
+| `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. |
+| `compiler/` | Python reference implementation, launcher, and test suite. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
 ## Development Commands
 
-**None are configured.** There is nothing to build, test, lint, or run. Do not add or invoke `npm`, `bun`, `cargo`, or `make` in this tree unless you are implementing the planned compiler.
+The Python reference implementation is run through `./ceru`; it has no build step and no third-party runtime dependencies.
 
-Useful manual checks:
+```bash
+./ceru check examples
+./ceru fmt --check examples
+./ceru run examples/hello.ceru
+./ceru test examples/contracts.ceru
+./ceru verify examples
+
+python3 -m unittest discover -s compiler/tests -v
+```
+
+Do not add or invoke `npm`, `bun`, `cargo`, or `make` unless a future implementation task requires them.
+
+Useful specification checks:
 
 ```bash
 # Whitespace/conflict sanity
@@ -74,7 +87,7 @@ PY
 
 `spec/verify.schema.json` references the diagnostics schema by absolute `https://cerulean.dev/...` URI. Offline validation may need a preloaded schema registry; `spec/fixtures/README.md` documents this known gap.
 
-The `ceru` commands in `spec/11-agent-interface.md` are specified future behavior, not runnable commands.
+The `ceru` commands in `spec/11-agent-interface.md` are partially runnable through `./ceru`; `compiler/README.md` lists the implemented subset and deviations. Commands absent from that table are not implemented.
 
 ## Code Conventions & Common Patterns
 
@@ -125,7 +138,8 @@ The `ceru` commands in `spec/11-agent-interface.md` are specified future behavio
 
 ## Runtime/Tooling Preferences
 
-- No runtime, package manager, lockfile, CI, or formatter configuration is required or present.
+- The reference implementation requires Python 3.10+ and optionally `gcc`/`g++` for C/C++ foreign blocks.
+- No package manager, lockfile, CI, or formatter configuration is required or present.
 - Documentation is UTF-8 Markdown; machine contracts are JSON Schema 2020-12; grammar is EBNF.
 - Python 3 with `jsonschema` is available for ad-hoc validation but is **not** a pinned project dependency.
 - Git branch is `main`. Commit messages are imperative and scoped (example: `Add initial Cerulean language specification`).
@@ -133,7 +147,9 @@ The `ceru` commands in `spec/11-agent-interface.md` are specified future behavio
 
 ## Testing & QA
 
-There are **no runnable tests**. QA currently means keeping normative artifacts consistent:
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (81+ tests) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green.
+
+Specification QA also means keeping normative artifacts consistent:
 
 - A change to syntax requires matching edits to `spec/grammar.ebnf`, the relevant chapter, and Appendix A.
 - A change to diagnostics requires `spec/diagnostics/catalog.md`, `spec/diagnostics.schema.json` if the shape changes, a fixture, and a conformance test.

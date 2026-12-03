@@ -1,0 +1,121 @@
+# Cerulean reference implementation
+
+This directory contains the v0.1 reference implementation of Cerulean: a
+complete lexer, parser, canonical formatter, name resolver, type checker,
+ownership/borrow checker, capability checker, contract checker, test/property
+runner, and reference interpreter with C/C++ foreign-block execution.
+
+It is a **bring-up implementation**, not a claim of full conformance. It is
+written in Python 3 with no third-party runtime dependencies. The front end
+implements the normative grammar and emits the normative diagnostics JSON.
+Execution uses the typed AST interpreter; a native LLVM/C/WASM backend has not
+been built yet.
+
+## Running
+
+From the repository root:
+
+```bash
+./ceru check examples
+./ceru fmt --check examples
+./ceru run examples/hello.ceru
+./ceru test examples/contracts.ceru
+./ceru verify examples
+```
+
+The launcher adds `compiler/` to `sys.path`; no installation step is needed.
+Python 3.10+ is required (the development environment uses 3.14).
+
+## Layout
+
+```text
+compiler/
+  ceru/
+    source.py       UTF-8 sources and byte spans
+    diag.py         diagnostics, fixes, schema-shaped JSON
+    lexer.py        tokens, comments, raw `code LANG ... end LANG` blocks
+    ast.py          declaration/statement/expression/pattern/type nodes
+    parser.py       recursive descent + Pratt parser and local recovery
+    format.py       deterministic comment-preserving formatter
+    program.py      module loading, path validation, imports, cfg gating
+    builtins.py     prelude types, capability interfaces, builtin methods
+    types.py        canonical type representation and cast rules
+    model.py        resolved program model
+    check.py        names, types, ownership, contracts, capabilities
+    interp.py       typed-AST interpreter, contracts, tests, properties
+    ffi.py          C/C++/asm shared-object FFI through ctypes
+    driver.py       shared analyze/verify report construction
+    cli.py          `ceru` command line and JSON-RPC agent subset
+  tests/            unittest suite and schema validation
+```
+
+## Commands
+
+| Command | Status |
+|---|---|
+| `ceru check [paths] [--json]` | implemented |
+| `ceru fmt [paths] [--check]` | implemented |
+| `ceru run <file>` | implemented through the interpreter; C/C++ foreign blocks compile with the host compiler |
+| `ceru test [paths] [--json] [--filter] [--seed]` | implemented |
+| `ceru verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
+| `ceru fix [--dry-run] [--safe] [--all]` | implemented for structured fixes emitted by the checker |
+| `ceru explain CODE [--json]` | implemented from the normative catalog |
+| `ceru caps [--json]` | implemented |
+| `ceru context --for SYMBOL [--budget N]` | implemented |
+| `ceru impact --since REV` | conservative module/caller/test impact set |
+| `ceru audit [--json]` | implemented inventory |
+| `ceru build [--out FILE] [--repro]` | emits deterministic typed IR and hashes; no native artifact |
+| `ceru checkpoint` / `ceru restore` | implemented over `.ceru/checkpoints` |
+| `ceru agent` | JSON-RPC subset: check, verify, context, type_at, borrow_state, valid_next, capabilities, explain, fix, impact |
+| `ceru doctor` | toolchain/status report |
+
+`ceru verify` performs format, parse, name, type, ownership, capability,
+contract, test, and policy checks. `ceru run` and `ceru test` run the same
+front-end checks before executing anything.
+
+## Supported subset and deviations
+
+The implementation is scoped to a working vertical slice. It declares the
+following observed support, not full conformance:
+
+| Level | Status |
+|---|---|
+| 0 — lexical/parser/formatter | Substantially implemented on all specification examples and the test suite. Comments are preserved by position rather than attached to a lossless CST; formatter line-width wrapping is not complete. |
+| 1 — names/types | Implemented subset: modules/imports/visibility, nominal structs/enums/interfaces, generics with bounds, local inference, exhaustive matching, `Option`/`Result`, `unknown` narrowing and checked casts. |
+| 2 — ownership | Implemented subset: places, moves, `inout`/`take`, `&place` views with last-use extents, definite initialization, borrow conflicts, no returned/stored views. `Drop` execution and full field-granular move tracking are not implemented. |
+| 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. No SMT proving; attenuation widening is not statically checked. |
+| 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
+| 5 — build/determinism | Partial: deterministic typed IR, source/artifact hashes, and reproducible `build --repro` comparisons; no manifest/lockfile, native backend, or incremental cache. |
+| 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic. |
+
+Other known deviations:
+
+- Function return types may be omitted for unit functions, matching the
+  examples rather than the strict `-> type` production.
+- `@derive` does not generate `.clone()`/`Debug` method code; structural
+  equality and `Copy` eligibility are recognized.
+- `Drop` and resource cleanup are checked statically but not executed by the
+  interpreter.
+- Async/task execution is sequential; there is no executor or data-race
+  analysis beyond the explicit `Send`/`Sync` tables.
+- The runtime provides real `Fs`, `Clock`, `Rng`, `Env`, `Args`, and `Stdin`
+  capability handles; `Net` and `Proc` return explicit errors. Tests receive
+  fake handles constructed by test code.
+- Build artifacts are not executables. `ceru run` always re-checks and
+  interprets the source.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s compiler/tests -v
+```
+
+The suite covers lexer/parser spans, raw blocks, formatter idempotence and
+comment preservation, module/import cycles, visibility, type inference,
+ownership and borrow diagnostics, contract/capability checks, interpreter
+execution, property shrinking, C and C++ FFI, CLI JSON, diagnostics/verify
+schema validation, fixing, context, caps, audit, build determinism, agent RPC,
+and checkpoint/restore.
+
+`jsonschema` and `referencing` are used by tests when available; they are not
+runtime dependencies.

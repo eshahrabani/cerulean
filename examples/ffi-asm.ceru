@@ -2,14 +2,13 @@ module ffi_asm;
 
 @cfg(target_arch = "x86_64")
 foreign "asm" cpu {
-  pub fn rdtsc() -> u64;
-
-  code Asm
+    pub fn rdtsc() -> u64;
+    code Asm
     .globl rdtsc
     rdtsc:
       rdtsc
       shl $32, %rdx
       or %rdx, %rax
       ret
-  end Asm
+    end Asm
 }

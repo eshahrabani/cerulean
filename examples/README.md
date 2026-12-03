@@ -1,10 +1,10 @@
 # Examples
 
-These files are illustrative Cerulean programs. They are **not** conformance fixtures yet, because there is no reference parser or compiler. They exist to make the specification concrete and to seed the future example/conformance corpus.
+These files are illustrative Cerulean programs. They are **not** conformance fixtures; they make the specification concrete and seed the future example/conformance corpus. The reference implementation parses, checks, and (where a `main` exists and the host toolchain permits) runs them; `ceru verify examples` is green. They are kept in canonical `ceru fmt` form.
 
 Caveats:
 
-- Module declarations are illustrative; the final module path must match the file path under `src/`.
+- Module declarations are illustrative; a file under a package `src/` must declare the matching module path.
 - Some examples assume prelude types such as `Option`, `Result`, `Text`, `List`, `TaskError`, and `IoError`.
 - `ffi-*.ceru` examples require the corresponding foreign toolchain and are not portable to every target.
 - `inline-asm.ceru` is x86_64-specific.
