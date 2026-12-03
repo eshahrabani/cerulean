@@ -1,0 +1,122 @@
+module driver;
+
+// Module loading and the bootstrap compiler driver.
+import ast;
+import diag;
+import index;
+import parser;
+import std.collections;
+import std.path;
+
+pub struct Loader {
+    pub prog: ast.Program,
+    pub root: Text,
+    pub stdlib: Text,
+    pub active: List[Text],
+}
+
+fn module_file(path: Text) -> Text {
+    let parts = path.split(".");
+    var out = "";
+    var i: usize = 0;
+    while (i < parts.len()) {
+        let part = parts.get(i) ?? "";
+        if (i == 0) {
+            out = part;
+        } else {
+            out = f"{out}/{part}";
+        }
+        i += 1;
+    }
+    return f"{out}.ceru";
+}
+
+fn read_module(caps: Caps, file: Text, ctx: inout diag.Ctx) -> Text {
+    return match (caps.fs.read_text(file)) {
+        Ok(value) => value,
+        Err(error) => {
+            diag.error(inout ctx, "E0101", f"cannot read module `{file}`: {error.message}", file, 0, 0);
+            return "";
+        },
+    };
+}
+
+fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expected: Text) -> Text {
+    if (collections.list_contains_text(l.active, expected)) {
+        diag.error(inout ctx, "E0104", f"import cycle involving `{expected}`", file, 0, 0);
+        return "";
+    }
+    let already = index.module_at(l.prog, expected);
+    if (already >= 0) {
+        return expected;
+    }
+    let source = read_module(caps, file, inout ctx);
+    if (ctx.failed) {
+        return "";
+    }
+    l.active.push(expected);
+    let mod = parser.parse_module(source, file, expected, inout ctx);
+    let name = mod.name;
+    let duplicate = index.module_at(l.prog, name);
+    if (duplicate >= 0) {
+        diag.error(inout ctx, "E0108", f"duplicate module `{name}`", file, 0, 0);
+        l.active.pop();
+        return name;
+    }
+    l.prog.modules.push(mod);
+    let current = l.prog.modules.get(l.prog.modules.len() - 1) ?? ast.new_module(name, file);
+    var imports: List[ast.ImportDecl] = List.new();
+    for (imp in current.imports) {
+        imports.push(imp);
+    }
+    for (imp in imports) {
+        var target = "";
+        if (imp.path == "std" || imp.path.starts_with("std.")) {
+            if (l.stdlib == "") {
+                diag.error(inout ctx, "E0101", f"unknown module `{imp.path}` (no stdlib root)", file, imp.line, imp.col);
+            } else {
+                target = f"{l.stdlib}/src/{module_file(imp.path)}";
+            }
+        } else {
+            target = f"{l.root}/{module_file(imp.path)}";
+        }
+        if (target != "") {
+            let _loaded = load_file(inout l, caps, inout ctx, target, imp.path);
+        }
+    }
+    l.active.pop();
+    return name;
+}
+
+pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.Program {
+    var root = path.dirname(entry);
+    var expected = path.stem(entry);
+    var file = entry;
+    if (!entry.ends_with(".ceru")) {
+        let main_src = f"{entry}/src/main.ceru";
+        let main_alt = f"{entry}/main.ceru";
+        var probe = "";
+        match (caps.fs.read_text(main_src)) {
+            Ok(_) => {
+                probe = main_src;
+            },
+            Err(_) => {
+                probe = main_alt;
+            },
+        }
+        file = probe;
+        if (probe == main_src) {
+            root = f"{entry}/src";
+        } else {
+            root = entry;
+        }
+        expected = "main";
+    }
+    var prog = ast.new_program(expected, stdlib);
+    var loader = Loader { prog: prog, root: root, stdlib: stdlib, active: List.new() };
+    let loaded = load_file(inout loader, caps, inout ctx, file, expected);
+    prog = loader.prog;
+    prog.entry = loaded;
+    prog.stdlib = stdlib;
+    return prog;
+}

@@ -1,0 +1,11 @@
+module err_field;
+
+struct Pair {
+    left: i64,
+    right: i64,
+}
+
+fn main(_caps: Caps) {
+    let pair = Pair { left: 1, right: 2 };
+    print(f"{pair.middle}");
+}

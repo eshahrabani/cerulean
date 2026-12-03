@@ -45,6 +45,7 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app, the `vlc_cerulean/` media player, and process-interop drivers. |
 | `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports; app logic is Cerulean except platform bindings. |
 | `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
+| `bootstrap/` | Self-hosted compiler written in Cerulean for the B0 subset, fixpoint script, positive corpus, and negative checker fixtures. |
 | `benchmark/` | Standardized native Cerulean/C/C++/Rust benchmark kernels, runner, report schema, and checked-in results. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
@@ -62,6 +63,8 @@ The Python reference implementation is run through `./ceru`; it has no build ste
 ./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
 ./ceru run examples/hello.ceru --native
 ./ceru build examples/gui_studio --out build/gui-studio
+bootstrap/bootstrap.sh
+python3 -m unittest discover -s compiler/tests -p 'test_bootstrap.py' -v
 
 python3 benchmark/run_benchmarks.py --quick
 python3 benchmark/run_benchmarks.py --validate-only
@@ -135,7 +138,7 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 |---|---|
 | `README.md` | Project pitch, status, core decisions, contribution checklist. |
 | `spec/README.md` | Normative index, terminology, normative artifacts, versioning, change process. |
-| `spec/CONFORMANCE.md` | Levels 0–7, required artifacts, determinism/performance rules, test-suite layout. |
+| `spec/CONFORMANCE.md` | Levels 0–7 plus the Level 8 self-hosting profile, required artifacts, determinism/performance rules, test-suite layout. |
 | `spec/grammar.ebnf` | Normative grammar; hand-written recursive-descent/Pratt parser, not an LR(1) claim. |
 | `spec/04-lexical-and-syntax.md` | Lexing, §4.6.1 statement/expression disambiguation, canonical formatting. |
 | `spec/06-ownership.md` | Places, moves, borrows, `inout`/`take`, scoped views. |
@@ -143,6 +146,8 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 | `spec/11-agent-interface.md` | CLI, diagnostics JSON, fixes, context, impact, checkpoints, JSON-RPC. |
 | `spec/12-formal-core.md` | Judgments, theorems, proof strategy, non-guarantees. |
 | `spec/13-evaluation.md` | CADS dominance contract, baselines, ablations, kill criteria. |
+| `spec/17-self-hosting.md` | Self-hosting bootstrap profile, fixpoint requirements, declared deviations, falsification. |
+| `bootstrap/README.md` | B0 subset, bootstrap commands, memory/output bounds, and fixpoint evidence. |
 | `spec/diagnostics.schema.json` | `cerulean.diagnostics.v1` contract. |
 | `spec/verify.schema.json` | `cerulean.verify.v1` contract. |
 | `spec/diagnostics/catalog.md` | Codes, severity policy, fix rules, code-addition workflow. |
@@ -160,13 +165,13 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (137 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, cross-language benchmark validation and report schema, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, cross-language benchmark validation and report schema, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, agent subset, and the self-hosted bootstrap fixpoint/checker corpus (skip with `CERULEAN_SKIP_BOOTSTRAP=1`). `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 
 - A change to syntax requires matching edits to `spec/grammar.ebnf`, the relevant chapter, and Appendix A.
 - A change to diagnostics requires `spec/diagnostics/catalog.md`, `spec/diagnostics.schema.json` if the shape changes, a fixture, and a conformance test.
 - A change to a normative type, ownership, capability, or contract rule requires an example update where applicable.
-- Conformance is defined by `spec/CONFORMANCE.md` Levels 0–7. Never claim a level without publishing supported levels, deviations, toolchain versions, targets, and test results.
+- Conformance is defined by `spec/CONFORMANCE.md` Levels 0–7 plus the Level 8 self-hosting profile. Never claim a level without publishing supported levels, deviations, toolchain versions, targets, and test results. Level 8 is a profile, not a cumulative language level; do not treat it as evidence for Levels 0–7.
 - Future test-suite layout is fixed in `spec/CONFORMANCE.md`: `tests/conformance/{lexer,parser,formatter,names,types,ownership,contracts,capabilities,ffi,concurrency,build,agent}`, plus `tests/golden/{diagnostics,verify}` and `tests/fixtures/`.
 - A test that only checks an exit code is insufficient for a language conformance claim; golden files and schema-validated diagnostics are required.

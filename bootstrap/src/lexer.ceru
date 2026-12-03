@@ -1,0 +1,585 @@
+module lexer;
+
+// Bootstrap lexer: UTF-8 bytes in, tokens with byte spans and line/column
+// positions out.  The bootstrap profile accepts the ASCII lexical core plus
+// string, character, interpolated-string, and numeric literals.
+import diag;
+
+pub struct Token {
+    pub kind: Text,
+    pub text: Text,
+    pub line: usize,
+    pub col: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Lexer {
+    pub source: Text,
+    pub bytes: Bytes,
+    pub pos: usize,
+    pub line: usize,
+    pub col: usize,
+    pub toks: List[Token],
+    pub file: Text,
+}
+
+fn byte_at(lx: Lexer, index: usize) -> u8 {
+    if (index >= lx.bytes.len()) {
+        return 0;
+    }
+    return lx.bytes.get(index) ?? 0;
+}
+
+fn bump(lx: inout Lexer) {
+    let value = byte_at(lx, lx.pos);
+    if (value == 10) {
+        lx.line += 1;
+        lx.col = 1;
+    } else {
+        lx.col += 1;
+    }
+    lx.pos += 1;
+}
+
+fn bump_n(lx: inout Lexer, count: usize) {
+    var i: usize = 0;
+    while (i < count) {
+        bump(inout lx);
+        i += 1;
+    }
+}
+
+fn is_alpha(value: u8) -> bool {
+    return (value >= 65 && value <= 90) || (value >= 97 && value <= 122) || value == 95;
+}
+
+fn is_digit(value: u8) -> bool {
+    return value >= 48 && value <= 57;
+}
+
+fn is_alnum(value: u8) -> bool {
+    return is_alpha(value) || is_digit(value);
+}
+
+fn is_hex(value: u8) -> bool {
+    return is_digit(value) || (value >= 65 && value <= 70) || (value >= 97 && value <= 102);
+}
+
+fn is_space(value: u8) -> bool {
+    return value == 32 || value == 9 || value == 10 || value == 13 || value == 11 || value == 12;
+}
+
+fn slice_text(source: Text, start: usize, end: usize) -> Text {
+    let bytes = source.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < bytes.len()) {
+        out.push(bytes.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn token(lx: inout Lexer, kind: Text, start: usize, end: usize, line: usize, col: usize) {
+    let raw = slice_text(lx.source, start, end);
+    lx.toks.push(Token { kind: kind, text: raw, line: line, col: col, start: start, end: end });
+}
+
+fn is_keyword(value: Text) -> bool {
+    return value == "as" || value == "asm" || value == "async" || value == "await" || value == "break" || value == "const" || value == "continue" || value == "dyn" || value == "else" || value == "enum" || value == "extern" || value == "false" || value == "fn" || value == "for" || value == "foreign" || value == "if" || value == "impl" || value == "import" || value == "in" || value == "inout" || value == "interface" || value == "is" || value == "let" || value == "loop" || value == "match" || value == "module" || value == "move" || value == "pub" || value == "requires" || value == "ensures" || value == "invariant" || value == "return" || value == "self" || value == "static" || value == "struct" || value == "take" || value == "test" || value == "property" || value == "forall" || value == "true" || value == "try" || value == "type" || value == "unknown" || value == "unsafe" || value == "var" || value == "while";
+}
+
+fn op_text(a: u8, b: u8, c: u8) -> Text {
+    if (a == 60 && b == 60 && c == 61) {
+        return "<<=";
+    }
+    if (a == 62 && b == 62 && c == 61) {
+        return ">>=";
+    }
+    if (a == 46 && b == 46 && c == 61) {
+        return "..=";
+    }
+    return "";
+}
+
+fn op_text2(a: u8, b: u8) -> Text {
+    if (a == 45 && b == 62) {
+        return "->";
+    }
+    if (a == 61 && b == 62) {
+        return "=>";
+    }
+    if (a == 63 && b == 46) {
+        return "?.";
+    }
+    if (a == 63 && b == 63) {
+        return "??";
+    }
+    if (a == 46 && b == 46) {
+        return "..";
+    }
+    if (a == 61 && b == 61) {
+        return "==";
+    }
+    if (a == 33 && b == 61) {
+        return "!=";
+    }
+    if (a == 60 && b == 61) {
+        return "<=";
+    }
+    if (a == 62 && b == 61) {
+        return ">=";
+    }
+    if (a == 38 && b == 38) {
+        return "&&";
+    }
+    if (a == 124 && b == 124) {
+        return "||";
+    }
+    if (a == 43 && b == 61) {
+        return "+=";
+    }
+    if (a == 45 && b == 61) {
+        return "-=";
+    }
+    if (a == 42 && b == 61) {
+        return "*=";
+    }
+    if (a == 47 && b == 61) {
+        return "/=";
+    }
+    if (a == 37 && b == 61) {
+        return "%=";
+    }
+    if (a == 38 && b == 61) {
+        return "&=";
+    }
+    if (a == 124 && b == 61) {
+        return "|=";
+    }
+    if (a == 94 && b == 61) {
+        return "^=";
+    }
+    if (a == 60 && b == 60) {
+        return "<<";
+    }
+    if (a == 62 && b == 62) {
+        return ">>";
+    }
+    return "";
+}
+
+fn op_char(a: u8) -> Text {
+    if (a == 43) {
+        return "+";
+    }
+    if (a == 45) {
+        return "-";
+    }
+    if (a == 42) {
+        return "*";
+    }
+    if (a == 47) {
+        return "/";
+    }
+    if (a == 37) {
+        return "%";
+    }
+    if (a == 38) {
+        return "&";
+    }
+    if (a == 124) {
+        return "|";
+    }
+    if (a == 94) {
+        return "^";
+    }
+    if (a == 33) {
+        return "!";
+    }
+    if (a == 61) {
+        return "=";
+    }
+    if (a == 60) {
+        return "<";
+    }
+    if (a == 62) {
+        return ">";
+    }
+    if (a == 40) {
+        return "(";
+    }
+    if (a == 41) {
+        return ")";
+    }
+    if (a == 91) {
+        return "[";
+    }
+    if (a == 93) {
+        return "]";
+    }
+    if (a == 123) {
+        return "{";
+    }
+    if (a == 125) {
+        return "}";
+    }
+    if (a == 44) {
+        return ",";
+    }
+    if (a == 59) {
+        return ";";
+    }
+    if (a == 58) {
+        return ":";
+    }
+    if (a == 46) {
+        return ".";
+    }
+    if (a == 63) {
+        return "?";
+    }
+    if (a == 64) {
+        return "@";
+    }
+    if (a == 36) {
+        return "$";
+    }
+    if (a == 126) {
+        return "~";
+    }
+    return "";
+}
+
+fn scan_line_comment(lx: inout Lexer) {
+    bump(inout lx);
+    bump(inout lx);
+    while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+        bump(inout lx);
+    }
+}
+
+fn scan_block_comment(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    bump(inout lx);
+    while (lx.pos < lx.bytes.len()) {
+        let a = byte_at(lx, lx.pos);
+        let b = byte_at(lx, lx.pos + 1);
+        bump(inout lx);
+        if (a == 42 && b == 47) {
+            bump(inout lx);
+            return;
+        }
+    }
+    diag.error(inout ctx, "E0001", "unterminated block comment", lx.file, line, col);
+}
+
+fn scan_ident(lx: inout Lexer) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    while (lx.pos < lx.bytes.len() && is_alnum(byte_at(lx, lx.pos))) {
+        bump(inout lx);
+    }
+    let value = slice_text(lx.source, start, lx.pos);
+    if (is_keyword(value)) {
+        let end = lx.pos;
+        token(inout lx, "kw", start, end, line, col);
+    } else {
+        let end = lx.pos;
+        token(inout lx, "ident", start, end, line, col);
+    }
+}
+
+fn scan_number(lx: inout Lexer) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    var is_float = false;
+    let first = byte_at(lx, lx.pos);
+    let second = byte_at(lx, lx.pos + 1);
+    if (first == 48 && (second == 120 || second == 88)) {
+        bump(inout lx);
+        bump(inout lx);
+        while (lx.pos < lx.bytes.len() && (is_hex(byte_at(lx, lx.pos)) || byte_at(lx, lx.pos) == 95)) {
+            bump(inout lx);
+        }
+    } else if (first == 48 && (second == 98 || second == 66)) {
+        bump(inout lx);
+        bump(inout lx);
+        while (lx.pos < lx.bytes.len() && (byte_at(lx, lx.pos) == 48 || byte_at(lx, lx.pos) == 49 || byte_at(lx, lx.pos) == 95)) {
+            bump(inout lx);
+        }
+    } else if (first == 48 && (second == 111 || second == 79)) {
+        bump(inout lx);
+        bump(inout lx);
+        while (lx.pos < lx.bytes.len() && ((byte_at(lx, lx.pos) >= 48 && byte_at(lx, lx.pos) <= 55) || byte_at(lx, lx.pos) == 95)) {
+            bump(inout lx);
+        }
+    } else {
+        while (lx.pos < lx.bytes.len() && (is_digit(byte_at(lx, lx.pos)) || byte_at(lx, lx.pos) == 95)) {
+            bump(inout lx);
+        }
+        let dot = byte_at(lx, lx.pos);
+        let after_dot = byte_at(lx, lx.pos + 1);
+        if (dot == 46 && is_digit(after_dot)) {
+            is_float = true;
+            bump(inout lx);
+            while (lx.pos < lx.bytes.len() && (is_digit(byte_at(lx, lx.pos)) || byte_at(lx, lx.pos) == 95)) {
+                bump(inout lx);
+            }
+        }
+        let exp = byte_at(lx, lx.pos);
+        if (exp == 101 || exp == 69) {
+            let sign = byte_at(lx, lx.pos + 1);
+            let digit = byte_at(lx, lx.pos + 2);
+            if (is_digit(sign) || ((sign == 43 || sign == 45) && is_digit(digit))) {
+                is_float = true;
+                bump(inout lx);
+                if (byte_at(lx, lx.pos) == 43 || byte_at(lx, lx.pos) == 45) {
+                    bump(inout lx);
+                }
+                while (lx.pos < lx.bytes.len() && is_digit(byte_at(lx, lx.pos))) {
+                    bump(inout lx);
+                }
+            }
+        }
+    }
+    while (lx.pos < lx.bytes.len() && is_alnum(byte_at(lx, lx.pos))) {
+        bump(inout lx);
+    }
+    if (is_float) {
+        let end = lx.pos;
+        token(inout lx, "float", start, end, line, col);
+    } else {
+        let end = lx.pos;
+        token(inout lx, "int", start, end, line, col);
+    }
+}
+
+fn scan_string(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    let body_start = lx.pos;
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        if (value == 34) {
+            let body_end = lx.pos;
+            bump(inout lx);
+            let raw = slice_text(lx.source, body_start, body_end);
+            lx.toks.push(Token { kind: "str", text: raw, line: line, col: col, start: start, end: lx.pos });
+            return;
+        }
+        if (value == 10) {
+            break;
+        }
+        if (value == 92) {
+            bump(inout lx);
+            if (lx.pos < lx.bytes.len()) {
+                bump(inout lx);
+            }
+            continue;
+        }
+        bump(inout lx);
+    }
+    diag.error(inout ctx, "E0004", "unterminated string literal", lx.file, line, col);
+}
+
+fn scan_char(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    let body_start = lx.pos;
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        if (value == 39) {
+            let body_end = lx.pos;
+            bump(inout lx);
+            let raw = slice_text(lx.source, body_start, body_end);
+            lx.toks.push(Token { kind: "char", text: raw, line: line, col: col, start: start, end: lx.pos });
+            return;
+        }
+        if (value == 10) {
+            break;
+        }
+        if (value == 92) {
+            bump(inout lx);
+            if (lx.pos < lx.bytes.len()) {
+                bump(inout lx);
+            }
+            continue;
+        }
+        bump(inout lx);
+    }
+    diag.error(inout ctx, "E0004", "unterminated character literal", lx.file, line, col);
+}
+
+fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    bump(inout lx);
+    let body_start = lx.pos;
+    var depth: i64 = 0;
+    var in_string = false;
+    var escaped = false;
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        let next = byte_at(lx, lx.pos + 1);
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (value == 92) {
+                escaped = true;
+            } else if (value == 34) {
+                in_string = false;
+            }
+            bump(inout lx);
+            continue;
+        }
+        if (value == 34 && depth == 0) {
+            let body_end = lx.pos;
+            bump(inout lx);
+            let raw = slice_text(lx.source, body_start, body_end);
+            lx.toks.push(Token { kind: "fstr", text: raw, line: line, col: col, start: start, end: lx.pos });
+            return;
+        }
+        if (value == 92 && depth == 0) {
+            bump(inout lx);
+            if (lx.pos < lx.bytes.len()) {
+                bump(inout lx);
+            }
+            continue;
+        }
+        if (value == 123) {
+            if (next == 123 && depth == 0) {
+                bump(inout lx);
+                bump(inout lx);
+                continue;
+            }
+            depth += 1;
+            bump(inout lx);
+            continue;
+        }
+        if (value == 125) {
+            if (next == 125 && depth == 0) {
+                bump(inout lx);
+                bump(inout lx);
+                continue;
+            }
+            if (depth > 0) {
+                depth -= 1;
+            }
+            bump(inout lx);
+            continue;
+        }
+        if (value == 34 && depth > 0) {
+            in_string = true;
+            bump(inout lx);
+            continue;
+        }
+        if (value == 10) {
+            break;
+        }
+        bump(inout lx);
+    }
+    diag.error(inout ctx, "E0004", "unterminated interpolated string", lx.file, line, col);
+}
+
+fn scan_op(lx: inout Lexer) -> bool {
+    let a = byte_at(lx, lx.pos);
+    let b = byte_at(lx, lx.pos + 1);
+    let c = byte_at(lx, lx.pos + 2);
+    let three = op_text(a, b, c);
+    if (three != "") {
+        let start = lx.pos;
+        let line = lx.line;
+        let col = lx.col;
+        bump_n(inout lx, 3);
+        let end = lx.pos;
+        token(inout lx, "op", start, end, line, col);
+        return true;
+    }
+    let two = op_text2(a, b);
+    if (two != "") {
+        let start = lx.pos;
+        let line = lx.line;
+        let col = lx.col;
+        bump_n(inout lx, 2);
+        let end = lx.pos;
+        token(inout lx, "op", start, end, line, col);
+        return true;
+    }
+    let one = op_char(a);
+    if (one != "") {
+        let start = lx.pos;
+        let line = lx.line;
+        let col = lx.col;
+        bump(inout lx);
+        let end = lx.pos;
+        token(inout lx, "op", start, end, line, col);
+        return true;
+    }
+    return false;
+}
+
+pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
+    var lx = Lexer { source: source, bytes: source.bytes(), pos: 0, line: 1, col: 1, toks: List.new(), file: file };
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        if (is_space(value)) {
+            bump(inout lx);
+            continue;
+        }
+        let next = byte_at(lx, lx.pos + 1);
+        if (value == 47 && next == 47) {
+            scan_line_comment(inout lx);
+            continue;
+        }
+        if (value == 47 && next == 42) {
+            scan_block_comment(inout lx, inout ctx);
+            continue;
+        }
+        if (value == 34) {
+            scan_string(inout lx, inout ctx);
+            continue;
+        }
+        if (value == 102 && next == 34) {
+            scan_fstring(inout lx, inout ctx);
+            continue;
+        }
+        if (value == 39) {
+            scan_char(inout lx, inout ctx);
+            continue;
+        }
+        if (is_digit(value)) {
+            scan_number(inout lx);
+            continue;
+        }
+        if (is_alpha(value)) {
+            scan_ident(inout lx);
+            continue;
+        }
+        if (scan_op(inout lx)) {
+            continue;
+        }
+        let line = lx.line;
+        let col = lx.col;
+        diag.error(inout ctx, "E0001", "unexpected character in source", lx.file, line, col);
+        bump(inout lx);
+    }
+    let line = lx.line;
+    let col = lx.col;
+    lx.toks.push(Token { kind: "eof", text: "", line: line, col: col, start: lx.pos, end: lx.pos });
+    return lx.toks;
+}

@@ -114,3 +114,23 @@ pub fn fill_i64(count: usize, value: i64) -> List[i64] {
 pub fn map_text_i64(values: Map[Text, i64]) -> List[Text] {
     return values.keys();
 }
+
+pub fn list_contains_text(values: List[Text], needle: Text) -> bool {
+    for (value in values) {
+        if (value == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn list_index_of_text(values: List[Text], needle: Text) -> Option[usize] {
+    var i: usize = 0;
+    while (i < values.len()) {
+        if ((values.get(i) ?? "") == needle) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    return None;
+}

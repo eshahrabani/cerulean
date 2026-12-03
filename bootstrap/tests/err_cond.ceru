@@ -1,0 +1,7 @@
+module err_cond;
+
+fn main(_caps: Caps) {
+    if (42) {
+        print("bad");
+    }
+}

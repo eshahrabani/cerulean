@@ -1,0 +1,10 @@
+module ok_hello;
+
+fn greet(name: Text) -> Text {
+    return f"hello, {name}";
+}
+
+fn main(_caps: Caps) -> Result[(), ParseError] {
+    print(greet("cerulean"));
+    return Ok(());
+}

@@ -143,6 +143,29 @@ Other known deviations:
   GUI bindings. `examples/gui_studio/` is a native GTK4 dashboard written in
   Cerulean and built through the same LLVM pipeline.
 
+## Self-hosting bootstrap
+
+`bootstrap/` contains a compiler for the declared B0 subset written in
+Cerulean itself: lexer, recursive-descent/Pratt parser, name/arity/mutability/
+basic-type checker, module loader, and a C emitter over the checked-in dynamic
+runtime. It compiles its own sources plus `std.path` and `std.text`.
+
+```bash
+bootstrap/bootstrap.sh
+```
+
+The script builds stage 0 with this Python implementation, builds stage 1 with
+itself, builds stage 2 from the same sources, verifies `stage1.c` and
+`stage2.c` are byte-identical, runs the feature fixture with stage 2, and
+asserts the negative checker fixtures fail with catalogued codes. Level 8 is a
+self-hosting profile, not full conformance; the supported subset and
+unchecked semantic areas are in [`../bootstrap/README.md`](../bootstrap/README.md)
+and [`../spec/17-self-hosting.md`](../spec/17-self-hosting.md).
+
+The runtime's checked-cast and byte-buffer growth paths were corrected as part
+of bootstrapping: 64-bit signed casts no longer overflow the fit check, and
+`Bytes.push` grows geometrically instead of reallocating per byte.
+
 ## Tests
 
 ```bash
@@ -158,6 +181,8 @@ application on both native backends.
 
 The suite covers lexer/parser spans, raw blocks, formatter idempotence and
 comment preservation, module/import cycles, visibility, type inference,
+self-hosted bootstrap fixpoint and checker fixtures, checked-cast/byte-growth
+runtime regressions,
 ownership and borrow diagnostics, contract/capability checks, interpreter
 execution, property shrinking, C and C++ FFI, LLVM and C native executable build/run,
 CLI JSON, diagnostics/verify schema validation, fixing, context, caps, audit,

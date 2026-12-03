@@ -1,0 +1,1306 @@
+module cgen;
+
+// Bootstrap C emitter.  Values use the checked-in Cerulean C runtime
+// (compiler/ceru/runtime); generated functions are direct C functions over
+// CrValue, so generic functions are erased and interfaces dispatch through
+// the runtime.
+import ast;
+import diag;
+import index;
+
+pub struct Binding {
+    pub name: Text,
+    pub cname: Text,
+    pub ptr: bool,
+    pub ty: Text,
+}
+
+pub struct Emitter {
+    pub lines: List[Text],
+    pub tmp: usize,
+    pub label: usize,
+    pub bindings: List[Binding],
+    pub ret_var: Text,
+    pub end_label: Text,
+    pub const_stack: List[Text],
+}
+
+pub fn new_gen() -> Emitter {
+    return Emitter { lines: List.new(), tmp: 0, label: 0, bindings: List.new(), ret_var: "cr_ret", end_label: "cr_end", const_stack: List.new() };
+}
+
+fn fresh(g: inout Emitter, prefix: Text) -> Text {
+    g.tmp += 1;
+    return f"{prefix}{g.tmp}";
+}
+
+fn fresh_label(g: inout Emitter, prefix: Text) -> Text {
+    g.label += 1;
+    return f"{prefix}{g.label}";
+}
+
+fn push(g: inout Emitter, line: Text) {
+    g.lines.push(line);
+}
+
+fn sanitize(text: Text) -> Text {
+    var out = Bytes.new();
+    let data = text.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let b = data.get(i) ?? 0;
+        if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95) {
+            out.push(b);
+        } else {
+            out.push(95);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn fn_cname(key: Text) -> Text {
+    return f"ceru_fn_{sanitize(key)}";
+}
+
+fn drop_last(text: Text) -> Text {
+    let data = text.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i + 1 < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn symbol_short_name(key: Text) -> Text {
+    let parts = key.split(".");
+    if (parts.is_empty()) {
+        return key;
+    }
+    return parts.get(parts.len() - 1) ?? key;
+}
+
+fn find_fn_decl(decls: List[ast.FnDecl], name: Text) -> i64 {
+    var i: usize = 0;
+    while (i < decls.len()) {
+        let decl = decls.get(i) ?? ast.new_fn("", 0, 0);
+        if (decl.name == name) {
+            return i as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn quote(text: Text) -> Text {
+    return f"\"{text}\"";
+}
+
+fn join_lines(lines: List[Text]) -> Text {
+    var out = Bytes.new();
+    for (line in lines) {
+        let bytes = line.bytes();
+        var i: usize = 0;
+        while (i < bytes.len()) {
+            out.push(bytes.get(i) ?? 0);
+            i += 1;
+        }
+        out.push(10);
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn capture_start(g: Emitter) -> usize {
+    return g.lines.len();
+}
+
+fn capture_end(g: inout Emitter, start: usize) -> Text {
+    var body: List[Text] = List.new();
+    var i = start;
+    while (i < g.lines.len()) {
+        body.push(g.lines.get(i) ?? "");
+        i += 1;
+    }
+    while (g.lines.len() > start) {
+        g.lines.pop();
+    }
+    return join_lines(body);
+}
+
+fn lookup_binding(g: Emitter, name: Text) -> usize {
+    var i = g.bindings.len();
+    while (i > 0) {
+        i -= 1;
+        let item = g.bindings.get(i) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+        if (item.name == name) {
+            return i;
+        }
+    }
+    return g.bindings.len();
+}
+
+fn binding_value(g: Emitter, at: usize) -> Text {
+    let item = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+    if (item.ptr) {
+        return f"(*{item.cname})";
+    }
+    return item.cname;
+}
+
+fn push_binding(g: inout Emitter, name: Text, cname: Text, ptr: bool, ty: Text) {
+    g.bindings.push(Binding { name: name, cname: cname, ptr: ptr, ty: ty });
+}
+
+fn pop_to(g: inout Emitter, mark: usize) {
+    while (g.bindings.len() > mark) {
+        g.bindings.pop();
+    }
+}
+
+fn push_utf8(out: inout Bytes, codepoint: i64) {
+    let cp = codepoint as? u32 ?? 0u32;
+    if (cp <= 127u32) {
+        out.push(cp as? u8 ?? 0u8);
+    } else if (cp <= 2047u32) {
+        out.push((192u32 + (cp >> 6)) as? u8 ?? 0u8);
+        out.push((128u32 + (cp & 63u32)) as? u8 ?? 0u8);
+    } else if (cp <= 65535u32) {
+        out.push((224u32 + (cp >> 12)) as? u8 ?? 0u8);
+        out.push((128u32 + ((cp >> 6) & 63u32)) as? u8 ?? 0u8);
+        out.push((128u32 + (cp & 63u32)) as? u8 ?? 0u8);
+    } else {
+        out.push((240u32 + (cp >> 18)) as? u8 ?? 0u8);
+        out.push((128u32 + ((cp >> 12) & 63u32)) as? u8 ?? 0u8);
+        out.push((128u32 + ((cp >> 6) & 63u32)) as? u8 ?? 0u8);
+        out.push((128u32 + (cp & 63u32)) as? u8 ?? 0u8);
+    }
+}
+
+fn hex_digit(value: u8) -> i64 {
+    if (value >= 48 && value <= 57) {
+        return (value as i64) - 48;
+    }
+    if (value >= 65 && value <= 70) {
+        return (value as i64) - 55;
+    }
+    if (value >= 97 && value <= 102) {
+        return (value as i64) - 87;
+    }
+    return -1;
+}
+
+fn decode_escapes(raw: Text) -> Bytes {
+    let bytes = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let value = bytes.get(i) ?? 0;
+        if (value != 92) {
+            out.push(value);
+            i += 1;
+            continue;
+        }
+        if (i + 1 >= bytes.len()) {
+            out.push(value);
+            break;
+        }
+        let esc = bytes.get(i + 1) ?? 0;
+        if (esc == 110) {
+            out.push(10);
+            i += 2;
+        } else if (esc == 116) {
+            out.push(9);
+            i += 2;
+        } else if (esc == 114) {
+            out.push(13);
+            i += 2;
+        } else if (esc == 92) {
+            out.push(92);
+            i += 2;
+        } else if (esc == 34) {
+            out.push(34);
+            i += 2;
+        } else if (esc == 39) {
+            out.push(39);
+            i += 2;
+        } else if (esc == 48) {
+            out.push(0);
+            i += 2;
+        } else if (esc == 117 && i + 2 < bytes.len() && (bytes.get(i + 2) ?? 0) == 123) {
+            var j = i + 3;
+            var cp: i64 = 0;
+            while (j < bytes.len() && (bytes.get(j) ?? 0) != 125) {
+                let digit = hex_digit(bytes.get(j) ?? 0);
+                if (digit < 0) {
+                    break;
+                }
+                cp = cp * 16 + digit;
+                j += 1;
+            }
+            if (j < bytes.len() && (bytes.get(j) ?? 0) == 125) {
+                push_utf8(inout out, cp);
+                i = j + 1;
+            } else {
+                out.push(esc);
+                i += 2;
+            }
+        } else {
+            out.push(esc);
+            i += 2;
+        }
+    }
+    return out;
+}
+
+fn octal_text(data: Bytes) -> Text {
+    var out = Bytes.new();
+    out.push(34);
+    var i: usize = 0;
+    while (i < data.len()) {
+        let b = data.get(i) ?? 0;
+        out.push(92);
+        let d2 = (b as i64) / 64;
+        let d1 = ((b as i64) / 8) % 8;
+        let d0 = (b as i64) % 8;
+        out.push((48i64 + d2) as? u8 ?? 0u8);
+        out.push((48i64 + d1) as? u8 ?? 0u8);
+        out.push((48i64 + d0) as? u8 ?? 0u8);
+        i += 1;
+    }
+    out.push(34);
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "\"\"",
+    };
+}
+
+fn text_literal(raw: Text) -> Text {
+    let data = decode_escapes(raw);
+    let escaped = octal_text(data);
+    return f"cr_text_len({escaped}, {data.len()})";
+}
+
+fn char_value(raw: Text) -> i64 {
+    let data = decode_escapes(raw);
+    if (data.len() == 0) {
+        return 0;
+    }
+    let first = data.get(0) ?? 0;
+    if (first < 128) {
+        return first as i64;
+    }
+    if (first >= 240) {
+        let b1 = data.get(1) ?? 0;
+        let b2 = data.get(2) ?? 0;
+        let b3 = data.get(3) ?? 0;
+        return ((first as i64) & 7) * 262144 + ((b1 as i64) & 63) * 4096 + ((b2 as i64) & 63) * 64 + ((b3 as i64) & 63);
+    }
+    if (first >= 224) {
+        let b1 = data.get(1) ?? 0;
+        let b2 = data.get(2) ?? 0;
+        return ((first as i64) & 15) * 4096 + ((b1 as i64) & 63) * 64 + ((b2 as i64) & 63);
+    }
+    let b1 = data.get(1) ?? 0;
+    return ((first as i64) & 31) * 64 + ((b1 as i64) & 63);
+}
+
+fn float_text(raw: Text) -> Text {
+    let bytes = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    var has_dot = false;
+    while (i < bytes.len()) {
+        let c = bytes.get(i) ?? 0;
+        if ((c >= 48 && c <= 57) || c == 46 || c == 101 || c == 69 || c == 43 || c == 45) {
+            if (c == 46 || c == 101 || c == 69) {
+                has_dot = true;
+            }
+            out.push(c);
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if (!has_dot) {
+        out.push(46);
+        out.push(48);
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "0.0",
+    };
+}
+
+fn resolve_key(_prog: ast.Program, _idx: index.Index, mod: ast.Module, names: List[Text], table: List[index.Sym]) -> i64 {
+    let raw = index.expand(mod, names);
+    let direct = index.find(table, raw);
+    if (direct >= 0) {
+        return direct;
+    }
+    let prefixed = f"{mod.name}.{raw}";
+    return index.find(table, prefixed);
+}
+
+fn sym_type_name(prog: ast.Program, sym: index.Sym, is_variant: bool) -> Text {
+    let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    if (is_variant) {
+        let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        return f"{mod.name}.{decl.name}";
+    }
+    let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+    return f"{mod.name}.{decl.name}";
+}
+
+fn struct_type_name(prog: ast.Program, sym: index.Sym) -> Text {
+    let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    let decl = mod.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+    return f"{mod.name}.{decl.name}";
+}
+
+fn args_array(values: List[Text]) -> Text {
+    if (values.is_empty()) {
+        return "NULL";
+    }
+    var out = "(CrValue[]){";
+    var i: usize = 0;
+    while (i < values.len()) {
+        let value = values.get(i) ?? "cr_unit()";
+        if (i == 0) {
+            out = f"{out}{value}";
+        } else {
+            out = f"{out}, {value}";
+        }
+        i += 1;
+    }
+    return f"{out}}}";
+}
+
+fn names_array(values: List[Text]) -> Text {
+    if (values.is_empty()) {
+        return "NULL";
+    }
+    var out = "(const char*[]){";
+    var i: usize = 0;
+    while (i < values.len()) {
+        let value = values.get(i) ?? "";
+        if (i == 0) {
+            out = f"{out}{quote(value)}";
+        } else {
+            out = f"{out}, {quote(value)}";
+        }
+        i += 1;
+    }
+    return f"{out}}}";
+}
+
+fn emit_const(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, sym: index.Sym) -> Text {
+    for (key in g.const_stack) {
+        if (key == sym.key) {
+            diag.error(inout ctx, "E0809", f"constant cycle involving `{sym.key}`", mod.path, 0, 0);
+            return "cr_unit()";
+        }
+    }
+    let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    let decl = target.consts.get(sym.si) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0), 0, 0);
+    g.const_stack.push(sym.key);
+    let value = emit_expr(inout g, target, prog, idx, inout ctx, decl.value);
+    g.const_stack.pop();
+    return value;
+}
+
+fn emit_path(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    if (e.names.is_empty()) {
+        return "cr_unit()";
+    }
+    let first = e.names.get(0) ?? "";
+    let local = lookup_binding(g, first);
+    if (local < g.bindings.len()) {
+        var value = binding_value(g, local);
+        var i: usize = 1;
+        while (i < e.names.len()) {
+            let name = e.names.get(i) ?? "";
+            value = f"cr_field({value}, {quote(name)})";
+            i += 1;
+        }
+        return value;
+    }
+    if (first == "None") {
+        return "cr_none()";
+    }
+    if (first == "unknown" || first == "Never") {
+        return "cr_unit()";
+    }
+    let const_at = resolve_key(prog, idx, mod, e.names, idx.consts);
+    if (const_at >= 0) {
+        return emit_const(inout g, mod, prog, idx, inout ctx, index.get(idx.consts, const_at));
+    }
+    let variant_at = resolve_key(prog, idx, mod, e.names, idx.variants);
+    if (variant_at >= 0) {
+        let sym = index.get(idx.variants, variant_at);
+        let type_name = sym_type_name(prog, sym, true);
+        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, 0, NULL, NULL)";
+    }
+    let joined = index.expand(mod, e.names);
+    diag.error(inout ctx, "E0102", f"unknown name `{joined}`", mod.path, e.line, e.col);
+    return "cr_unit()";
+}
+
+fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    if (e.kind == "paren" && e.kids.len() > 0) {
+        return lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    }
+    if (e.kind == "path") {
+        if (e.names.is_empty()) {
+            diag.error(inout ctx, "E0308", "assignment target is empty", mod.path, e.line, e.col);
+            return "NULL";
+        }
+        let first = e.names.get(0) ?? "";
+        let local = lookup_binding(g, first);
+        if (local >= g.bindings.len()) {
+            diag.error(inout ctx, "E0308", f"assignment target `{first}` is not a local variable", mod.path, e.line, e.col);
+            return "NULL";
+        }
+        let item = g.bindings.get(local) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+        var ptr = "NULL";
+        if (item.ptr) {
+            ptr = item.cname;
+        } else {
+            ptr = f"&{item.cname}";
+        }
+        var i: usize = 1;
+        while (i < e.names.len()) {
+            let name = e.names.get(i) ?? "";
+            ptr = f"cr_field_ptr({ptr}, {quote(name)})";
+            i += 1;
+        }
+        return ptr;
+    }
+    if (e.kind == "field") {
+        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return f"cr_field_ptr({base}, {quote(e.op)})";
+    }
+    if (e.kind == "index") {
+        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        return f"cr_index_ptr({base}, {pos})";
+    }
+    diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, e.line, e.col);
+    return "NULL";
+}
+
+fn emit_method_receiver(g: inout Emitter, _mod: ast.Module, _prog: ast.Program, _idx: index.Index, _ctx: inout diag.Ctx, callee: ast.Ex) -> Text {
+    let first = callee.names.get(0) ?? "";
+    let local = lookup_binding(g, first);
+    if (local >= g.bindings.len()) {
+        return "";
+    }
+    var value = binding_value(g, local);
+    var i: usize = 1;
+    while (i + 1 < callee.names.len()) {
+        let name = callee.names.get(i) ?? "";
+        value = f"cr_field({value}, {quote(name)})";
+        i += 1;
+    }
+    return value;
+}
+
+fn emit_user_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, sym: index.Sym, call: ast.Ex) -> Text {
+    let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    let at = find_fn_decl(target.fns, symbol_short_name(sym.key));
+    if (at < 0) {
+        diag.error(inout ctx, "E0102", f"unknown function `{sym.key}`", mod.path, call.line, call.col);
+        return "cr_unit()";
+    }
+    let decl = target.fns.get(at as? usize ?? 0) ?? ast.new_fn("", 0, 0);
+    if (decl.params.len() != call.args.len()) {
+        diag.error(inout ctx, "E0208", f"function `{sym.key}` expects {decl.params.len()} arguments, found {call.args.len()}", mod.path, call.line, call.col);
+        return "cr_unit()";
+    }
+    var values: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < call.args.len()) {
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", call.line, call.col);
+        if (param.mode == "inout") {
+            values.push(lvalue_ptr(inout g, mod, prog, idx, inout ctx, arg));
+        } else {
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+        }
+        i += 1;
+    }
+    return f"{fn_cname(sym.key)}({args_values(values)})";
+}
+
+fn args_values(values: List[Text]) -> Text {
+    if (values.is_empty()) {
+        return "";
+    }
+    var out = "";
+    var i: usize = 0;
+    while (i < values.len()) {
+        let value = values.get(i) ?? "";
+        if (i == 0) {
+            out = value;
+        } else {
+            out = f"{out}, {value}";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn emit_method_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, callee: ast.Ex) -> Text {
+    let receiver = emit_method_receiver(inout g, mod, prog, idx, inout ctx, callee);
+    if (receiver == "") {
+        diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call.line, call.col);
+        return "cr_unit()";
+    }
+    let method = callee.names.get(callee.names.len() - 1) ?? "";
+    var values: List[Text] = List.new();
+    var modes: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < call.args.len()) {
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+        modes.push("");
+        i += 1;
+    }
+    return f"cr_call_method({receiver}, {quote(method)}, {args_array(values)}, {values.len()})";
+}
+
+fn is_builtin_call(name: Text) -> bool {
+    return name == "print" || name == "eprint" || name == "panic" || name == "assert" || name == "assume" || name == "Some" || name == "Ok" || name == "Err" || name == "None";
+}
+
+fn emit_builtin_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, name: Text) -> Text {
+    var values: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < call.args.len()) {
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+        i += 1;
+    }
+    return f"cr_call_builtin({quote(name)}, {args_array(values)}, {values.len()})";
+}
+
+fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex) -> Text {
+    let callee = call.kids.get(0) ?? ast.new_ex("unit", call.line, call.col);
+    if (callee.kind == "field") {
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", call.line, call.col));
+        var values: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < call.args.len()) {
+            let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+            i += 1;
+        }
+        if (callee.aux == "optional") {
+            return f"cr_optional_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
+        }
+        return f"cr_call_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
+    }
+    if (callee.kind != "path" || callee.names.is_empty()) {
+        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, call.line, call.col);
+        return "cr_unit()";
+    }
+    let first = callee.names.get(0) ?? "";
+    if (lookup_binding(g, first) < g.bindings.len()) {
+        return emit_method_call(inout g, mod, prog, idx, inout ctx, call, callee);
+    }
+    if (callee.names.len() == 1) {
+        if (is_builtin_call(first)) {
+            return emit_builtin_call(inout g, mod, prog, idx, inout ctx, call, first);
+        }
+        let sym_at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+        if (sym_at >= 0) {
+            return emit_user_call(inout g, mod, prog, idx, inout ctx, index.get(idx.fns, sym_at), call);
+        }
+        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, call.line, call.col);
+        return "cr_unit()";
+    }
+    let fn_at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+    if (fn_at >= 0) {
+        return emit_user_call(inout g, mod, prog, idx, inout ctx, index.get(idx.fns, fn_at), call);
+    }
+    let variant_at = resolve_key(prog, idx, mod, callee.names, idx.variants);
+    if (variant_at >= 0) {
+        let sym = index.get(idx.variants, variant_at);
+        let type_name = sym_type_name(prog, sym, true);
+        var values: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < call.args.len()) {
+            let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+            i += 1;
+        }
+        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, {values.len()}, NULL, {args_array(values)})";
+    }
+    let type_name = callee.names.get(callee.names.len() - 2) ?? "";
+    let method = callee.names.get(callee.names.len() - 1) ?? "";
+    var values: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < call.args.len()) {
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+        i += 1;
+    }
+    return f"cr_call_static({quote(type_name)}, {quote(method)}, {args_array(values)}, {values.len()})";
+}
+
+fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    var values: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < e.args.len()) {
+        let value = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, value));
+        i += 1;
+    }
+    let raw = index.expand(mod, e.names);
+    let variant_at = resolve_key(prog, idx, mod, e.names, idx.variants);
+    if (variant_at >= 0) {
+        let sym = index.get(idx.variants, variant_at);
+        let type_name = sym_type_name(prog, sym, true);
+        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+    }
+    let struct_at = resolve_key(prog, idx, mod, e.names, idx.structs);
+    var type_name = raw;
+    if (struct_at >= 0) {
+        type_name = struct_type_name(prog, index.get(idx.structs, struct_at));
+    } else if (!raw.starts_with(mod.name)) {
+        type_name = raw;
+    }
+    return f"cr_obj_new({quote(type_name)}, NULL, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+}
+
+fn pattern_variant(pat: ast.Pat) -> Text {
+    if (pat.kind == "path") {
+        if (pat.names.is_empty()) {
+            return "";
+        }
+        return pat.names.get(pat.names.len() - 1) ?? "";
+    }
+    return "";
+}
+
+fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text) -> Text {
+    if (pat.kind == "wild" || pat.kind == "bind") {
+        return "1";
+    }
+    if (pat.kind == "lit") {
+        let lit = emit_expr(inout g, mod, prog, idx, inout ctx, pat.value);
+        return f"cr_equal({value}, {lit})";
+    }
+    if (pat.kind == "tuple") {
+        return f"cr_len({value}) == {pat.subs.len()}";
+    }
+    if (pat.kind == "path") {
+        let variant = pattern_variant(pat);
+        if (variant == "" || variant == "None" && pat.fields.is_empty() && pat.subs.is_empty()) {
+            if (variant == "None") {
+                return f"cr_is_variant({value}, \"None\")";
+            }
+            return "1";
+        }
+        return f"cr_is_variant({value}, {quote(variant)})";
+    }
+    return "1";
+}
+
+fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text) {
+    if (pat.kind == "wild" || pat.kind == "lit") {
+        push(inout g, f"(void)({value});");
+        return;
+    }
+    if (pat.kind == "bind") {
+        let cname = fresh(inout g, f"v_{sanitize(pat.text)}_");
+        push(inout g, f"CrValue {cname} = {value};");
+        push_binding(inout g, pat.text, cname, false, "");
+        return;
+    }
+    if (pat.kind == "tuple") {
+        let tmp = fresh(inout g, "tup");
+        push(inout g, f"CrValue {tmp} = {value};");
+        var i: usize = 0;
+        while (i < pat.subs.len()) {
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {i})");
+            i += 1;
+        }
+        return;
+    }
+    if (pat.kind == "path") {
+        let tmp = fresh(inout g, "pat");
+        push(inout g, f"CrValue {tmp} = {value};");
+        var i: usize = 0;
+        while (i < pat.fields.len()) {
+            let field = pat.fields.get(i) ?? "";
+            let sub = pat.subs.get(i) ?? ast.new_pat("bind", pat.line, pat.col);
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_field({tmp}, {quote(field)})");
+            i += 1;
+        }
+        var base: usize = 0;
+        if (pat.subs.len() > pat.fields.len()) {
+            base = pat.fields.len();
+        }
+        var j: usize = base;
+        while (j < pat.subs.len()) {
+            let sub = pat.subs.get(j) ?? ast.new_pat("wild", pat.line, pat.col);
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {j - base})");
+            j += 1;
+        }
+        return;
+    }
+}
+
+fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St]) -> Text {
+    let out = fresh(inout g, "blk");
+    let saved = capture_start(g);
+    push(inout g, f"CrValue {out} = cr_unit();");
+    var i: usize = 0;
+    while (i < stmts.len()) {
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        if (stmt.kind == "tail") {
+            let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
+            push(inout g, f"{out} = {value};");
+        } else {
+            emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
+        }
+        i += 1;
+    }
+    let body = capture_end(inout g, saved);
+    return f"({{ {body}\n{out}; }})";
+}
+
+fn emit_if(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    let cond = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.line, e.col);
+    let then_value = emit_block_value(inout g, mod, prog, idx, inout ctx, then_ex.stmts);
+    var other = "cr_unit()";
+    if (e.kids.len() > 2) {
+        let else_saved = capture_start(g);
+        let else_value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.line, e.col));
+        let else_body = capture_end(inout g, else_saved);
+        other = f"({{ {else_body}\n{else_value}; }})";
+    }
+    let out = fresh(inout g, "ifv");
+    return f"({{ CrValue {out} = cr_unit(); if (cr_truth({cond})) {{ {out} = {then_value}; }} else {{ {out} = {other}; }} {out}; }})";
+}
+
+fn emit_match(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    let scrut = fresh(inout g, "scrut");
+    let out = fresh(inout g, "matchv");
+    let done = fresh_label(inout g, "match_done_");
+    let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    let saved = capture_start(g);
+    push(inout g, f"CrValue {scrut} = {value};");
+    push(inout g, f"CrValue {out} = cr_unit();");
+    var i: usize = 0;
+    while (i < e.arms.len()) {
+        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.line, e.col), guard: ast.new_ex("unit", e.line, e.col), body: ast.new_ex("unit", e.line, e.col) };
+        let mark = g.bindings.len();
+        let cond = pattern_cond(inout g, mod, prog, idx, inout ctx, arm.pat, scrut);
+        let arm_saved = capture_start(g);
+        bind_pattern(inout g, mod, prog, idx, inout ctx, arm.pat, scrut);
+        var guard = "cr_bool(1)";
+        if (arm.guard.kind != "unit") {
+            guard = emit_expr(inout g, mod, prog, idx, inout ctx, arm.guard);
+        }
+        let body = emit_expr(inout g, mod, prog, idx, inout ctx, arm.body);
+        push(inout g, f"if (cr_truth({guard})) {{ {out} = {body}; goto {done}; }}");
+        let arm_text = capture_end(inout g, arm_saved);
+        push(inout g, f"if ({cond}) {{ {arm_text} }}");
+        pop_to(inout g, mark);
+        i += 1;
+    }
+    push(inout g, "cr_fail(\"R0007\", \"non-exhaustive match reached at runtime\");");
+    push(inout g, f"{done}: ;");
+    let body = capture_end(inout g, saved);
+    return f"({{ {body}\n{out}; }})";
+}
+
+fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    if (e.kind == "unit") {
+        return "cr_unit()";
+    }
+    if (e.kind == "int") {
+        return f"cr_int({e.value}LL)";
+    }
+    if (e.kind == "float") {
+        return f"cr_float({float_text(e.text)})";
+    }
+    if (e.kind == "text") {
+        return text_literal(e.text);
+    }
+    if (e.kind == "char") {
+        return f"cr_char({char_value(e.text)}U)";
+    }
+    if (e.kind == "bool") {
+        if (e.value == 1) {
+            return "cr_bool(1)";
+        }
+        return "cr_bool(0)";
+    }
+    if (e.kind == "fstring") {
+        let out = fresh(inout g, "fstr");
+        push(inout g, f"CrValue {out} = cr_text(\"\");");
+        var i: usize = 0;
+        while (i < e.holes.len()) {
+            let part = if (i < e.parts.len()) {
+                e.parts.get(i) ?? ""
+            } else {
+                ""
+            };
+            if (part != "") {
+                push(inout g, f"{out} = cr_concat({out}, {text_literal(part)});");
+            }
+            let hole = e.holes.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            let value = emit_expr(inout g, mod, prog, idx, inout ctx, hole);
+            push(inout g, f"{out} = cr_concat({out}, {value});");
+            i += 1;
+        }
+        if (e.parts.len() > e.holes.len()) {
+            let tail_part = e.parts.get(e.parts.len() - 1) ?? "";
+            if (tail_part != "") {
+                push(inout g, f"{out} = cr_concat({out}, {text_literal(tail_part)});");
+            }
+        }
+        return out;
+    }
+    if (e.kind == "path") {
+        return emit_path(inout g, mod, prog, idx, inout ctx, e);
+    }
+    if (e.kind == "field") {
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.aux == "optional") {
+            return f"cr_optional_field({base}, {quote(e.op)})";
+        }
+        return f"cr_field({base}, {quote(e.op)})";
+    }
+    if (e.kind == "index") {
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        return f"cr_index({base}, {pos})";
+    }
+    if (e.kind == "call") {
+        return emit_call(inout g, mod, prog, idx, inout ctx, e);
+    }
+    if (e.kind == "struct_init") {
+        return emit_struct_init(inout g, mod, prog, idx, inout ctx, e);
+    }
+    if (e.kind == "cast") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "as?") {
+            return f"cr_cast_checked({value}, {quote(e.text)})";
+        }
+        if (e.op == "as!") {
+            return f"cr_cast_force({value}, {quote(e.text)})";
+        }
+        return f"cr_cast({value}, {quote(e.text)})";
+    }
+    if (e.kind == "is") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return f"cr_is({value}, {quote(e.text)})";
+    }
+    if (e.kind == "unary") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "!") {
+            return f"cr_not({value})";
+        }
+        if (e.op == "-") {
+            return f"cr_neg({value})";
+        }
+        if (e.op == "&") {
+            let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+            return f"(*{ptr})";
+        }
+        if (e.op == "try") {
+            let tmp = fresh(inout g, "tryv");
+            let end = g.end_label;
+            return f"({{ CrValue {tmp} = {value}; if ({tmp}.tag == CR_OBJ && strcmp({tmp}.u.obj->type, \"Result\") == 0 && strcmp({tmp}.u.obj->variant, \"Err\") == 0) {{ {g.ret_var} = {tmp}; goto {end}; }} {tmp}.u.obj->fields[0]; }})";
+        }
+        diag.error(inout ctx, "E0809", f"unsupported unary operator `{e.op}`", mod.path, e.line, e.col);
+        return "cr_unit()";
+    }
+    if (e.kind == "binary") {
+        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "&&") {
+            let tmp = fresh(inout g, "and");
+            return f"({{ int {tmp} = cr_truth({left}); cr_bool({tmp} && cr_truth({right})); }})";
+        }
+        if (e.op == "||") {
+            let tmp = fresh(inout g, "or");
+            return f"({{ int {tmp} = cr_truth({left}); cr_bool({tmp} || cr_truth({right})); }})";
+        }
+        if (e.op == "??") {
+            let tmp = fresh(inout g, "coal");
+            return f"({{ CrValue {tmp} = {left}; ({tmp}.tag == CR_OBJ && strcmp({tmp}.u.obj->type, \"Option\") == 0 && strcmp({tmp}.u.obj->variant, \"Some\") == 0 && {tmp}.u.obj->len) ? {tmp}.u.obj->fields[0] : ({right}); }})";
+        }
+        if (e.op == "implies") {
+            let tmp = fresh(inout g, "impl");
+            return f"({{ int {tmp} = cr_truth({left}); cr_bool(!{tmp} || cr_truth({right})); }})";
+        }
+        return f"cr_binary({quote(e.op)}, {left}, {right})";
+    }
+    if (e.kind == "range") {
+        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let inclusive = if (e.op == "..=") {
+            1
+        } else {
+            0
+        };
+        return f"cr_range({left}, {right}, {inclusive})";
+    }
+    if (e.kind == "if") {
+        return emit_if(inout g, mod, prog, idx, inout ctx, e);
+    }
+    if (e.kind == "match") {
+        return emit_match(inout g, mod, prog, idx, inout ctx, e);
+    }
+    if (e.kind == "block") {
+        return emit_block_value(inout g, mod, prog, idx, inout ctx, e.stmts);
+    }
+    if (e.kind == "paren") {
+        return emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    }
+    if (e.kind == "array") {
+        var values: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let item = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, item));
+            i += 1;
+        }
+        return f"cr_seq_from({values.len()}, {args_array(values)})";
+    }
+    if (e.kind == "tuple") {
+        var values: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let item = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, item));
+            i += 1;
+        }
+        return f"cr_tuple_new({values.len()}, {args_array(values)})";
+    }
+    diag.error(inout ctx, "E0809", f"unsupported expression kind `{e.kind}`", mod.path, e.line, e.col);
+    return "cr_unit()";
+}
+
+fn emit_stmt(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmt: ast.St) {
+    if (stmt.kind == "let") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.init);
+        bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, value);
+        return;
+    }
+    if (stmt.kind == "var") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.init);
+        let cname = fresh(inout g, f"v_{sanitize(stmt.name)}_");
+        push(inout g, f"CrValue {cname} = {value};");
+        push_binding(inout g, stmt.name, cname, false, stmt.ty);
+        return;
+    }
+    if (stmt.kind == "assign") {
+        let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, stmt.target);
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
+        let place = fresh(inout g, "place");
+        let val = fresh(inout g, "value");
+        push(inout g, f"CrValue *{place} = {ptr};");
+        push(inout g, f"CrValue {val} = {value};");
+        if (stmt.op == "=") {
+            push(inout g, f"*{place} = {val};");
+        } else {
+            let op = drop_last(stmt.op);
+            push(inout g, f"*{place} = cr_binary({quote(op)}, *{place}, {val});");
+        }
+        return;
+    }
+    if (stmt.kind == "expr") {
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
+        push(inout g, f"{value};");
+        return;
+    }
+    if (stmt.kind == "while") {
+        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.cond);
+        push(inout g, f"while (cr_truth({cond})) {{");
+        let mark = g.bindings.len();
+        emit_stmts(inout g, mod, prog, idx, inout ctx, stmt.body);
+        pop_to(inout g, mark);
+        push(inout g, "}");
+        return;
+    }
+    if (stmt.kind == "for") {
+        let iter = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.iter);
+        let it = fresh(inout g, "iter");
+        let n = fresh(inout g, "n");
+        let i = fresh(inout g, "i");
+        push(inout g, f"CrValue {it} = {iter};");
+        push(inout g, f"size_t {n} = cr_iter_len({it});");
+        push(inout g, f"for (size_t {i} = 0; {i} < {n}; {i}++) {{");
+        let mark = g.bindings.len();
+        if (stmt.mode == "inout") {
+            let ptr = fresh(inout g, "itemp");
+            push(inout g, f"CrValue *{ptr} = cr_iter_ptr({it}, {i});");
+            if (stmt.pat.kind == "bind") {
+                let cname = fresh(inout g, f"v_{sanitize(stmt.pat.text)}_");
+                push(inout g, f"CrValue *{cname} = {ptr};");
+                push_binding(inout g, stmt.pat.text, cname, true, "");
+            }
+        } else {
+            let item = fresh(inout g, "item");
+            push(inout g, f"CrValue {item} = cr_iter_get({it}, {i});");
+            bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, item);
+        }
+        emit_stmts(inout g, mod, prog, idx, inout ctx, stmt.body);
+        pop_to(inout g, mark);
+        push(inout g, "}");
+        return;
+    }
+    if (stmt.kind == "loop") {
+        push(inout g, "for (;;) {");
+        let mark = g.bindings.len();
+        emit_stmts(inout g, mod, prog, idx, inout ctx, stmt.body);
+        pop_to(inout g, mark);
+        push(inout g, "}");
+        return;
+    }
+    if (stmt.kind == "return") {
+        var value = "cr_unit()";
+        if (stmt.value.kind != "unit") {
+            value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
+        }
+        push(inout g, f"{g.ret_var} = {value};");
+        push(inout g, f"goto {g.end_label};");
+        return;
+    }
+    if (stmt.kind == "break") {
+        push(inout g, "break;");
+        return;
+    }
+    if (stmt.kind == "continue") {
+        push(inout g, "continue;");
+        return;
+    }
+    if (stmt.kind == "assume") {
+        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.cond);
+        push(inout g, f"cr_assume({cond});");
+        return;
+    }
+    if (stmt.kind == "tail") {
+        return;
+    }
+    diag.error(inout ctx, "E0809", f"unsupported statement kind `{stmt.kind}`", mod.path, stmt.line, stmt.col);
+}
+
+fn emit_stmts(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St]) {
+    var i: usize = 0;
+    while (i < stmts.len()) {
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        if (stmt.kind == "tail") {
+            let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
+            push(inout g, f"{value};");
+        } else {
+            emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
+        }
+        i += 1;
+    }
+}
+
+fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, key: Text, decl: ast.FnDecl) {
+    let saved_ret = g.ret_var;
+    let saved_end = g.end_label;
+    let bind_mark = g.bindings.len();
+    g.ret_var = "cr_ret";
+    g.end_label = fresh_label(inout g, "fn_end_");
+    var params = "";
+    var i: usize = 0;
+    while (i < decl.params.len()) {
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let pname = f"p{i}_{sanitize(param.name)}";
+        if (param.mode == "inout") {
+            params = f"{params}CrValue *{pname}";
+        } else {
+            params = f"{params}CrValue {pname}";
+        }
+        if (i + 1 < decl.params.len()) {
+            params = f"{params}, ";
+        }
+        i += 1;
+    }
+    if (params == "") {
+        params = "void";
+    }
+    push(inout g, f"static CrValue {fn_cname(key)}({params}) {{");
+    push(inout g, "  CrValue cr_ret = cr_unit();");
+    i = 0;
+    while (i < decl.params.len()) {
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let pname = f"p{i}_{sanitize(param.name)}";
+        push(inout g, f"  (void){pname};");
+        push_binding(inout g, param.name, pname, param.mode == "inout", param.ty);
+        i += 1;
+    }
+    i = 0;
+    while (i < decl.requires_exprs.len()) {
+        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.requires_exprs.get(i) ?? ast.new_ex("unit", 0, 0));
+        push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: requires in {sanitize(key)}\");");
+        i += 1;
+    }
+    var j: usize = 0;
+    while (j < decl.body.len()) {
+        let stmt = decl.body.get(j) ?? ast.new_st("expr", 0, 0);
+        if (stmt.kind == "tail") {
+            let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
+            push(inout g, f"  cr_ret = {value};");
+            push(inout g, f"  goto {g.end_label};");
+        } else {
+            emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
+        }
+        j += 1;
+    }
+    push(inout g, f"  {g.end_label}: ;");
+    push(inout g, "  return cr_ret;");
+    push(inout g, "}");
+    push(inout g, "");
+    pop_to(inout g, bind_mark);
+    g.ret_var = saved_ret;
+    g.end_label = saved_end;
+}
+
+fn param_types(decl: ast.FnDecl) -> Text {
+    if (decl.params.is_empty()) {
+        return "void";
+    }
+    var out = "";
+    var i: usize = 0;
+    while (i < decl.params.len()) {
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        if (i > 0) {
+            out = f"{out}, ";
+        }
+        if (param.mode == "inout") {
+            out = f"{out}CrValue *";
+        } else {
+            out = f"{out}CrValue";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn strip_runtime_include(text: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let lines = text.split("\n");
+    for (line in lines) {
+        if (line != "#include \"cruntime.h\"") {
+            out.push(line);
+        }
+    }
+    return out;
+}
+
+fn read_runtime(caps: Caps, runtime_dir: Text, name: Text, ctx: inout diag.Ctx) -> Text {
+    let path = f"{runtime_dir}/{name}";
+    return match (caps.fs.read_text(path)) {
+        Ok(value) => value,
+        Err(error) => {
+            diag.error(inout ctx, "E0803", f"cannot read runtime `{path}`: {error.message}", path, 0, 0);
+            return "";
+        },
+    };
+}
+
+pub fn generate(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout diag.Ctx) -> Text {
+    let idx = index.build(prog);
+    var g = new_gen();
+    let header = read_runtime(caps, runtime_dir, "cruntime.h", inout ctx);
+    let runtime_impl = read_runtime(caps, runtime_dir, "cruntime.c", inout ctx);
+    if (ctx.failed) {
+        return "";
+    }
+    push(inout g, "/* generated by the Cerulean bootstrap compiler; do not edit */");
+    for (line in header.split("\n")) {
+        push(inout g, line);
+    }
+    for (line in strip_runtime_include(runtime_impl)) {
+        push(inout g, line);
+    }
+    push(inout g, "#include <string.h>");
+    push(inout g, "#include <stdio.h>");
+    push(inout g, "");
+    var mi: usize = 0;
+    while (mi < prog.modules.len()) {
+        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
+        var fi: usize = 0;
+        while (fi < mod.fns.len()) {
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            let key = f"{mod.name}.{decl.name}";
+            push(inout g, f"static CrValue {fn_cname(key)}({param_types(decl)});");
+            fi += 1;
+        }
+        mi += 1;
+    }
+    push(inout g, "");
+    mi = 0;
+    while (mi < prog.modules.len()) {
+        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
+        var fi: usize = 0;
+        while (fi < mod.fns.len()) {
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            emit_function(inout g, mod, prog, idx, inout ctx, f"{mod.name}.{decl.name}", decl);
+            fi += 1;
+        }
+        mi += 1;
+    }
+    let entry_at = index.module_at(prog, prog.entry);
+    if (entry_at < 0) {
+        diag.error(inout ctx, "E0101", f"entry module `{prog.entry}` is missing", prog.entry, 0, 0);
+        return "";
+    }
+    let entry_mod = prog.modules.get(entry_at as? usize ?? 0) ?? ast.new_module(prog.entry, "");
+    let main_at = find_fn_decl(entry_mod.fns, "main");
+    if (main_at < 0) {
+        diag.error(inout ctx, "E0101", "no `main` function in the entry module", entry_mod.path, 0, 0);
+        return "";
+    }
+    let main_decl = entry_mod.fns.get(main_at as? usize ?? 0) ?? ast.new_fn("main", 0, 0);
+    var call_args = "";
+    var i: usize = 0;
+    while (i < main_decl.params.len()) {
+        let param = main_decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        if (i > 0) {
+            call_args = f"{call_args}, ";
+        }
+        if (param.ty == "Caps") {
+            call_args = f"{call_args}cr_caps()";
+        } else {
+            call_args = f"{call_args}cr_unit()";
+        }
+        i += 1;
+    }
+    push(inout g, "int main(int argc, char **argv) {");
+    push(inout g, "    cr_set_args(argc > 0 ? argc - 1 : 0, argc > 0 ? argv + 1 : argv);");
+    let main_key = f"{entry_mod.name}.main";
+    push(inout g, f"    CrValue cr_main_result = {fn_cname(main_key)}({call_args});");
+    push(inout g, "    if (cr_main_result.tag == CR_OBJ && strcmp(cr_main_result.u.obj->type, \"Result\") == 0) {");
+    push(inout g, "        if (strcmp(cr_main_result.u.obj->variant, \"Ok\") == 0) return 0;");
+    push(inout g, "        CrStr *cr_main_error = cr_render(cr_main_result.u.obj->len ? cr_main_result.u.obj->fields[0] : cr_unit());");
+    push(inout g, "        fprintf(stderr, \"\\nerror: %s\\n\", cr_main_error->data);");
+    push(inout g, "        return 1;");
+    push(inout g, "    }");
+    push(inout g, "    return 0;");
+    push(inout g, "}");
+    return join_lines(g.lines);
+}

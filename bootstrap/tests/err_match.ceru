@@ -1,0 +1,18 @@
+module err_match;
+
+enum Mode {
+    A,
+    B,
+    C,
+}
+
+fn label(mode: Mode) -> Text {
+    return match (mode) {
+        Mode.A => "a",
+        Mode.B => "b",
+    };
+}
+
+fn main(_caps: Caps) {
+    print(label(Mode.C));
+}

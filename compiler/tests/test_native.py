@@ -110,6 +110,36 @@ class NativeBackendTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(run.stdout, "12.566370614359172\n")
 
+    def test_checked_wide_cast_and_byte_growth(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "wide.ceru"
+            exe = Path(td) / "wide"
+            path.write_text(
+                'module wide;\n'
+                'fn main(_caps: Caps) -> Result[(), ParseError] {\n'
+                '    let zero: usize = 0;\n'
+                '    let widened = match (zero as? i64) {\n'
+                '        Some(value) => value,\n'
+                '        None => {\n'
+                '            return Err(ParseError { message: "wide cast failed" });\n'
+                '        },\n'
+                '    };\n'
+                '    var bytes = Bytes.new();\n'
+                '    var i: usize = 0;\n'
+                '    while (i < 1000) {\n'
+                '        bytes.push(65u8);\n'
+                '        i += 1;\n'
+                '    }\n'
+                '    print(f"{widened} {bytes.len()}");\n'
+                '    return Ok(());\n'
+                '}\n'
+            )
+            proc = run_cli("build", str(path), "--out", str(exe))
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+            run = self.run_exe(exe)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout, "0 1000\n")
+
     def test_emit_c_is_deterministic(self):
         with tempfile.TemporaryDirectory() as td:
             out1 = Path(td) / "one.c"

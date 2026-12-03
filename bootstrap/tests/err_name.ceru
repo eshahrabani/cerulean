@@ -1,0 +1,5 @@
+module err_name;
+
+fn main(_caps: Caps) {
+    print(missing_value);
+}

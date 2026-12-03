@@ -1,0 +1,25 @@
+module ok_casts;
+
+fn main(_caps: Caps) -> Result[(), ParseError] {
+    let zero: usize = 0;
+    let widened = match (zero as? i64) {
+        Some(value) => value,
+        None => {
+            return Err(ParseError { message: "usize as? i64 failed" });
+        },
+    };
+    assert(widened == 0);
+    var bytes = Bytes.new();
+    var i: usize = 0;
+    while (i < 1000) {
+        bytes.push(65u8);
+        i += 1;
+    }
+    assert(bytes.len() == 1000);
+    let forced = unsafe "the checked cast above already bounds this value" {
+        1 as! u8
+    };
+    assert(forced == 1u8);
+    print("casts ok");
+    return Ok(());
+}

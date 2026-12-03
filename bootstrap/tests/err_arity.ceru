@@ -1,0 +1,9 @@
+module err_arity;
+
+fn add(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+fn main(_caps: Caps) {
+    print(f"{add(1)}");
+}

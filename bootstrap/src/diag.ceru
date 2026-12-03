@@ -1,0 +1,58 @@
+module diag;
+
+// Diagnostics shared by the bootstrap lexer, parser, checker, and driver.
+pub struct Diag {
+    pub code: Text,
+    pub message: Text,
+    pub file: Text,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Ctx {
+    pub diags: List[Diag],
+    pub failed: bool,
+}
+
+pub fn new_ctx() -> Ctx {
+    return Ctx { diags: List.new(), failed: false };
+}
+
+pub fn emit(ctx: inout Ctx, code: Text, message: Text, file: Text, line: usize, col: usize) {
+    if (ctx.diags.len() >= 200) {
+        ctx.failed = true;
+        return;
+    }
+    ctx.diags.push(Diag { code: code, message: message, file: file, line: line, col: col });
+    ctx.failed = true;
+}
+
+pub fn error(ctx: inout Ctx, code: Text, message: Text, file: Text, line: usize, col: usize) {
+    emit(inout ctx, code, message, file, line, col);
+}
+
+pub fn note(ctx: inout Ctx, message: Text, file: Text, line: usize, col: usize) {
+    ctx.diags.push(Diag { code: "N0001", message: message, file: file, line: line, col: col });
+}
+
+pub fn render(ctx: Ctx) -> Text {
+    var out = "";
+    for (item in ctx.diags) {
+        out = f"{out}{item.file}:{item.line}:{item.col}: {item.code}: {item.message}\n";
+    }
+    return out;
+}
+
+pub fn count(ctx: Ctx) -> usize {
+    return ctx.diags.len();
+}
+
+pub fn error_count(ctx: Ctx) -> usize {
+    var total: usize = 0;
+    for (item in ctx.diags) {
+        if (item.code != "N0001") {
+            total += 1;
+        }
+    }
+    return total;
+}

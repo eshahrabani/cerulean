@@ -355,6 +355,34 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - Keep diagnostics streaming but sort only at the end.
 - Profile the agent loop: check + format + test. Optimize the common path.
 
+## 13a. Self-hosting bring-up
+
+A self-hosted bootstrap compiler now lives under `bootstrap/`. It implements a
+front end (lexer, recursive-descent/Pratt parser), conservative checks (names,
+duplicates, arity, immutability, conditions, fields, match exhaustiveness,
+basic primitive types), module loading, and a C emitter over the dynamic
+runtime. Stage 0 is built by the Python reference implementation; stage 1
+builds itself; stage 1 and stage 2 generated C are byte-identical. The module
+graph includes `std.collections`, `std.path`, and `std.text`, so standard
+library source is part of the fixpoint.
+
+Remaining work before the bootstrap compiler could replace the Python front
+end:
+
+- ownership, capability, contract-purity, and interface conformance checking;
+- evaluation of `ensures`/`old`/`result` (only `requires` is emitted today);
+- interfaces/`impl`, closures, async, foreign blocks, and inline assembly;
+- a formatter, test runner, JSON diagnostics/verify reports, and the agent
+  protocol;
+- lower memory use and incremental caching (the current self-build peaks near
+  0.6 GiB and re-parses the module graph from source);
+- a plan for the checked-in runtime ABI, which remains the trust base.
+
+The bootstrap profile is defined in [`../spec/17-self-hosting.md`](../spec/17-self-hosting.md);
+its declared subset and memory/output bounds are in
+[`../bootstrap/README.md`](../bootstrap/README.md). Level 8 is a self-hosting
+profile, not evidence for Levels 0–7.
+
 ## 14. Risks
 
 - The ownership checker can become a research project. Start with the restricted model in the spec; do not add lifetimes to “fix” limitations.
@@ -363,6 +391,13 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - The agent protocol can drift from the compiler. Use one query layer and schema tests.
 - The language can overfit to one model. Measure across models and keep the spec model-agnostic.
 - Contract proving can become a solver project. Start with runtime checks and a small SMT subset.
+- A dynamic-value bootstrap backend can hide type and ownership bugs that the
+  static language promises to catch. Keep the bootstrap checker's unchecked
+  areas declared, and keep the reference checker authoritative until the
+  self-hosted checker proves the same invariants.
+- The bootstrap runtime leaks allocations by design and peaks near 0.6 GiB for
+  the self-build. Bound diagnostics, keep parser progress checks, and treat
+  memory as a bring-up constraint rather than a production performance claim.
 
 ## 15. Definition of done for the first public compiler
 
@@ -378,7 +413,9 @@ Current bring-up status: front end, checker, interpreter, LLVM IR/C/WASM
 backends, C/C++ FFI, source standard library, GTK4 desktop example, tests,
 schema-shaped diagnostics/verify reports, manifest/lockfile resolution,
 SMT-style contract proving, native pthread task scopes, a standardized
-Cerulean/C/C++/Rust native benchmark suite, and the CLI/agent subset exist.
+Cerulean/C/C++/Rust native benchmark suite, the CLI/agent subset, and a
+self-hosted bootstrap compiler with a verified stage-0 → stage-1 → stage-2
+fixpoint exist.
 Remaining for the definition above: the CADS pilot and the broader
 language/runtime features listed as deviations. LLVM, C, and WASM artifacts
 are tested on the core examples and standard library; LLVM and C backends are

@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, run_cli
+
+BOOTSTRAP = ROOT / "bootstrap"
+ENTRY = BOOTSTRAP / "src/main.ceru"
+TESTS = BOOTSTRAP / "tests"
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - non-POSIX
+    resource = None
+
+
+def rel(path: Path | str) -> str:
+    return str(Path(path).resolve().relative_to(ROOT))
+
+
+def _limit_memory() -> None:
+    if resource is not None:
+        limit = 2 * 1024 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+
+def run_binary(binary: Path, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(binary), *args],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+        preexec_fn=_limit_memory,
+    )
+
+
+@unittest.skipIf(os.environ.get("CERULEAN_SKIP_BOOTSTRAP") == "1", "bootstrap tests disabled")
+@unittest.skipUnless(shutil.which("cc") or shutil.which("gcc") or shutil.which("clang"), "no C compiler")
+class BootstrapTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = Path(tempfile.mkdtemp(prefix="bootstrap-", dir=str(ROOT / "build")))
+        cls.stage0 = cls.out / "ceru-self0"
+        proc = run_cli("build", rel(ENTRY), "--backend", "c", "--out", rel(cls.stage0))
+        if proc.returncode != 0:
+            raise AssertionError(f"stage 0 build failed:\n{proc.stdout}\n{proc.stderr}")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.out, ignore_errors=True)
+
+    def test_stage0_checks_itself_and_negatives(self):
+        proc = run_binary(self.stage0, "check", rel(ENTRY))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("check: ok", proc.stdout)
+
+        expected = {
+            "err_arity.ceru": "E0208",
+            "err_builtin_arity.ceru": "E0208",
+            "err_cast.ceru": "E0601",
+            "err_cond.ceru": "E0201",
+            "err_field.ceru": "E0203",
+            "err_match.ceru": "E0204",
+            "err_mut.ceru": "E0308",
+            "err_name.ceru": "E0102",
+        }
+        for name, code in expected.items():
+            proc = run_binary(self.stage0, "check", rel(TESTS / name))
+            self.assertNotEqual(proc.returncode, 0, name)
+            self.assertIn(code, proc.stderr, name)
+
+    def test_fixpoint_and_stage2_execution(self):
+        stage1 = self.out / "stage1"
+        proc = run_binary(self.stage0, "build", rel(ENTRY), "--out", rel(stage1))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        proc = run_binary(stage1, "check", rel(ENTRY))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        stage2 = self.out / "stage2"
+        proc = run_binary(stage1, "build", rel(ENTRY), "--out", rel(stage2))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        stage1_c = Path(str(stage1) + ".c").read_bytes()
+        stage2_c = Path(str(stage2) + ".c").read_bytes()
+        self.assertEqual(stage1_c, stage2_c, "bootstrap fixpoint failed: generated C differs")
+
+        hello = self.out / "ok_hello"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_hello.ceru"), "--out", rel(hello))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(hello)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "hello, cerulean")
+
+        feature = self.out / "ok_features"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_features.ceru"), "--out", rel(feature))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(feature)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines(), ["3,4;1,2; total=10 area=15 a=1", "positive"])
+
+        casts = self.out / "ok_casts"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_casts.ceru"), "--out", rel(casts))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(casts)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "casts ok")
+
+    def test_stage0_rejects_unsupported_foreign(self):
+        proc = run_binary(self.stage0, "check", rel(ROOT / "examples/ffi-c.ceru"))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("E0809", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

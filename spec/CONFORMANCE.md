@@ -201,6 +201,43 @@ A Level 7 claim MUST publish the host toolchain, codec engine, fixture
 formats, and any skipped language or media path. Exit code alone is not
 sufficient evidence.
 
+### Level 8 — Self-hosting bootstrap (profile)
+
+Level 8 is a self-hosting **profile**, not a cumulative language level. A
+Level 8 claim does not assert Levels 0–7; it asserts that the implementation
+contains a compiler written in Cerulean for a declared bootstrap subset, and
+that the subset is closed under compilation of that compiler. An
+implementation MUST publish the lower levels it actually passes alongside a
+Level 8 claim.
+
+Required:
+
+- satisfy [`17-self-hosting.md`](17-self-hosting.md) §17.3;
+- stage 0 builds the self-hosted compiler from its published sources; stage 1
+  builds stage 2 from the same sources; and stage 1 and stage 2 generated
+  C/IR text are byte-identical;
+- the stage-2 compiler compiles and runs the published positive corpus;
+- negative corpus programs fail with catalogued codes and meanings;
+- the declaration of unsupported constructs, unchecked semantic areas, host
+  toolchain, runtime dependency, and measured memory/output bounds;
+- diagnostics are bounded and parser loops are progress-checked.
+
+Tests:
+
+- a script that performs the stage 0 → stage 1 → stage 2 fixpoint;
+- byte comparison of generated C/IR for stage 1 and stage 2;
+- module/import, struct, enum-payload, match, collection, f-string, `inout`,
+  and standard-library corpus programs compiled by stage 2 and compared on
+  output;
+- negative fixtures for unknown names, arity, immutability, conditions,
+  fields, and match exhaustiveness;
+- malformed-input tests that terminate with bounded diagnostics.
+
+A Level 8 claim MUST publish the bootstrap subset, stage commands, runtime and
+toolchain inputs, fixpoint artifacts (or hashes), corpus outputs, and known
+deviations. A one-way port that cannot be rebuilt by its own output does not
+qualify.
+
 ## Required artifacts
 
 A conforming distribution must ship:
@@ -298,6 +335,7 @@ tests/
     agent/
     ecosystem/
     media/
+    selfhost/
     wasm/
     manifest/
     prove/

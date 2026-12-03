@@ -1,0 +1,1462 @@
+module check;
+
+// Bootstrap semantic checks.  The bootstrap profile is deliberately
+// conservative and lenient: it rejects definite errors (unknown names,
+// wrong arity, assignment to a `let`, non-boolean conditions, missing enum
+// variants in a match, obviously incompatible primitive types) while
+// leaving ownership, capabilities, contracts, and interface conformance to
+// the reference implementation.
+import ast;
+import diag;
+import index;
+
+struct Local {
+    pub name: Text,
+    pub ty: Text,
+    pub mutable: bool,
+}
+
+struct State {
+    pub locals: List[Local],
+    pub loop_depth: usize,
+    pub unsafe_depth: usize,
+    pub ret_ty: Text,
+    pub type_params: List[Text],
+}
+
+fn new_state(ret_ty: Text, type_params: List[Text]) -> State {
+    return State { locals: List.new(), loop_depth: 0, unsafe_depth: 0, ret_ty: ret_ty, type_params: type_params };
+}
+
+fn slice_text(text: Text, start: usize, end: usize) -> Text {
+    let data = text.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn drop_last(text: Text) -> Text {
+    if (text.len() == 0) {
+        return text;
+    }
+    return slice_text(text, 0, text.len() - 1);
+}
+
+fn local_index(st: State, name: Text) -> usize {
+    var i = st.locals.len();
+    while (i > 0) {
+        i -= 1;
+        let item = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false };
+        if (item.name == name) {
+            return i;
+        }
+    }
+    return st.locals.len();
+}
+
+fn local_type(st: State, name: Text) -> Text {
+    let at = local_index(st, name);
+    if (at < st.locals.len()) {
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false }).ty;
+    }
+    return "";
+}
+
+fn local_mutable(st: State, name: Text) -> bool {
+    let at = local_index(st, name);
+    if (at < st.locals.len()) {
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false }).mutable;
+    }
+    return false;
+}
+
+fn push_local(st: inout State, name: Text, ty: Text, mutable: bool) {
+    if (name == "" || name == "_") {
+        return;
+    }
+    st.locals.push(Local { name: name, ty: ty, mutable: mutable });
+}
+
+fn pop_to(st: inout State, mark: usize) {
+    while (st.locals.len() > mark) {
+        st.locals.pop();
+    }
+}
+
+fn is_integer(ty: Text) -> bool {
+    return ty == "i8" || ty == "i16" || ty == "i32" || ty == "i64" || ty == "isize" || ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize";
+}
+
+fn is_float(ty: Text) -> bool {
+    return ty == "f32" || ty == "f64";
+}
+
+fn is_numeric(ty: Text) -> bool {
+    return is_integer(ty) || is_float(ty);
+}
+
+fn is_type_var(ty: Text) -> bool {
+    if (ty.len() == 0 || ty.len() > 4) {
+        return false;
+    }
+    let first = ty.bytes().get(0) ?? 0;
+    return first >= 65 && first <= 90 && !is_integer(ty) && !is_float(ty) && ty != "Text" && ty != "Bytes" && ty != "Caps" && ty != "Never" && ty != "Option" && ty != "Result" && ty != "List" && ty != "Map" && ty != "Set";
+}
+
+fn option_inner(ty: Text) -> Text {
+    if (ty.ends_with("?") && ty.len() > 1) {
+        return drop_last(ty);
+    }
+    if (ty.starts_with("Option[") && ty.ends_with("]") && ty.len() > 7) {
+        return slice_text(ty, 7, ty.len() - 1);
+    }
+    return "";
+}
+
+fn list_elem(ty: Text) -> Text {
+    if (ty.starts_with("List[") && ty.ends_with("]") && ty.len() > 6) {
+        return slice_text(ty, 5, ty.len() - 1);
+    }
+    if (ty.starts_with("[") && ty.ends_with("]") && ty.len() > 2) {
+        let inner = slice_text(ty, 1, ty.len() - 1);
+        let semis = inner.split(";");
+        if (semis.len() > 0) {
+            return semis.get(0) ?? inner;
+        }
+        return inner;
+    }
+    return "";
+}
+
+fn split_top(text: Text, sep: u8) -> List[Text] {
+    var out: List[Text] = List.new();
+    let data = text.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    var depth: i64 = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 91 || c == 40) {
+            depth += 1;
+        } else if (c == 93 || c == 41) {
+            if (depth > 0) {
+                depth -= 1;
+            }
+        } else if (c == sep && depth == 0) {
+            out.push(slice_text(text, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out.push(slice_text(text, start, data.len()));
+    return out;
+}
+
+fn result_ok(ty: Text) -> Text {
+    if (ty.starts_with("Result[") && ty.ends_with("]") && ty.len() > 8) {
+        let parts = split_top(slice_text(ty, 7, ty.len() - 1), 44);
+        if (parts.len() > 0) {
+            return parts.get(0) ?? "";
+        }
+    }
+    return "";
+}
+
+fn result_err(ty: Text) -> Text {
+    if (ty.starts_with("Result[") && ty.ends_with("]") && ty.len() > 8) {
+        let parts = split_top(slice_text(ty, 7, ty.len() - 1), 44);
+        if (parts.len() > 1) {
+            return parts.get(1) ?? "";
+        }
+    }
+    return "";
+}
+
+fn map_key(ty: Text) -> Text {
+    if (ty.starts_with("Map[") && ty.ends_with("]") && ty.len() > 5) {
+        let parts = split_top(slice_text(ty, 4, ty.len() - 1), 44);
+        if (parts.len() > 0) {
+            return parts.get(0) ?? "";
+        }
+    }
+    return "";
+}
+
+fn map_value(ty: Text) -> Text {
+    if (ty.starts_with("Map[") && ty.ends_with("]") && ty.len() > 5) {
+        let parts = split_top(slice_text(ty, 4, ty.len() - 1), 44);
+        if (parts.len() > 1) {
+            return parts.get(1) ?? "";
+        }
+    }
+    return "";
+}
+
+fn kind(ty: Text) -> Text {
+    if (ty == "" || ty == "unknown") {
+        return "unknown";
+    }
+    if (ty == "()") {
+        return "unit";
+    }
+    if (is_integer(ty)) {
+        return "int";
+    }
+    if (is_float(ty)) {
+        return "float";
+    }
+    if (ty == "bool") {
+        return "bool";
+    }
+    if (ty == "char") {
+        return "char";
+    }
+    if (ty == "Text") {
+        return "text";
+    }
+    if (ty == "Bytes") {
+        return "bytes";
+    }
+    if (ty.starts_with("List[") || ty.starts_with("[")) {
+        return "list";
+    }
+    if (ty.starts_with("Map[")) {
+        return "map";
+    }
+    if (ty.starts_with("Set[")) {
+        return "set";
+    }
+    if (ty.starts_with("Result[")) {
+        return "result";
+    }
+    if (ty.ends_with("?") || ty.starts_with("Option[")) {
+        return "option";
+    }
+    return "other";
+}
+
+fn definitely_bad(expected: Text, actual: Text) -> bool {
+    let want = kind(expected);
+    let got = kind(actual);
+    if (want == "unknown" || got == "unknown" || want == "other" || got == "other") {
+        return false;
+    }
+    if (want == got) {
+        return false;
+    }
+    if ((want == "int" && got == "float") || (want == "float" && got == "int")) {
+        return false;
+    }
+    return true;
+}
+
+fn compatible(st: State, expected: Text, actual: Text) -> bool {
+    if (expected == "" || expected == "unknown" || actual == "" || actual == "unknown") {
+        return true;
+    }
+    if (expected == actual) {
+        return true;
+    }
+    if (is_type_var(expected)) {
+        return true;
+    }
+    for (param in st.type_params) {
+        if (param == expected) {
+            return true;
+        }
+    }
+    if (expected == "dyn Error") {
+        return kind(actual) == "other";
+    }
+    let opt = option_inner(expected);
+    if (opt != "") {
+        if (actual == "None") {
+            return true;
+        }
+        let inner = option_inner(actual);
+        if (inner != "") {
+            return compatible(st, opt, inner);
+        }
+        return compatible(st, opt, actual);
+    }
+    let elem = list_elem(expected);
+    if (elem != "") {
+        let other = list_elem(actual);
+        if (other != "") {
+            return compatible(st, elem, other);
+        }
+    }
+    if (expected.starts_with("Result[") && actual.starts_with("Result[")) {
+        return true;
+    }
+    if (expected.starts_with("Map[") && actual.starts_with("Map[")) {
+        return true;
+    }
+    return !definitely_bad(expected, actual);
+}
+
+fn check_compatible(st: State, ctx: inout diag.Ctx, expected: Text, actual: Text, file: Text, line: usize, col: usize, what: Text) {
+    if (!compatible(st, expected, actual)) {
+        diag.error(inout ctx, "E0201", f"type mismatch in {what}: expected `{expected}`, found `{actual}`", file, line, col);
+    }
+}
+
+fn check_condition(_st: State, ctx: inout diag.Ctx, ty: Text, file: Text, line: usize, col: usize) {
+    let k = kind(ty);
+    if (k != "bool" && k != "unknown" && k != "other") {
+        diag.error(inout ctx, "E0201", f"condition must be `bool`, found `{ty}`", file, line, col);
+    }
+}
+
+fn find_type(_prog: ast.Program, _idx: index.Index, mod: ast.Module, name: Text, table: List[index.Sym]) -> index.Sym {
+    if (name == "") {
+        return index.new_sym("", 0, 0, "");
+    }
+    let direct = index.find(table, name);
+    if (direct >= 0) {
+        return index.get(table, direct);
+    }
+    let prefixed = f"{mod.name}.{name}";
+    let second = index.find(table, prefixed);
+    if (second >= 0) {
+        return index.get(table, second);
+    }
+    var i: usize = 0;
+    while (i < table.len()) {
+        let item = table.get(i) ?? index.new_sym("", 0, 0, "");
+        if (item.key.ends_with(f".{name}")) {
+            return item;
+        }
+        i += 1;
+    }
+    return index.new_sym("", 0, 0, "");
+}
+
+fn field_type(prog: ast.Program, idx: index.Index, mod: ast.Module, ty: Text, name: Text) -> Text {
+    if (ty == "Caps") {
+        if (name == "fs") {
+            return "Fs";
+        }
+        if (name == "net") {
+            return "Net";
+        }
+        if (name == "clock") {
+            return "Clock";
+        }
+        if (name == "rng") {
+            return "Rng";
+        }
+        if (name == "env") {
+            return "Env";
+        }
+        if (name == "proc") {
+            return "Proc";
+        }
+        if (name == "spawn") {
+            return "Spawn";
+        }
+        if (name == "args") {
+            return "Args";
+        }
+        if (name == "stdin") {
+            return "Stdin";
+        }
+        return "!missing";
+    }
+    if (ty == "Output") {
+        if (name == "status") {
+            return "i64";
+        }
+        if (name == "stdout" || name == "stderr") {
+            return "Text";
+        }
+        return "!missing";
+    }
+    if (ty == "IoError" || ty == "ParseError" || ty == "ProcError" || ty == "NetError") {
+        if (name == "message") {
+            return "Text";
+        }
+        return "!missing";
+    }
+    if (ty == "Instant") {
+        return "i64";
+    }
+    let sym = find_type(prog, idx, mod, ty, idx.structs);
+    if (sym.key != "") {
+        let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+        for (f in decl.fields) {
+            if (f.name == name) {
+                return f.ty;
+            }
+        }
+        return "!missing";
+    }
+    let esym = find_type(prog, idx, mod, ty, idx.enums);
+    if (esym.key != "") {
+        let target = prog.modules.get(esym.mi) ?? ast.new_module("", "");
+        let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0);
+        for (v in decl.variants) {
+            for (f in v.fields) {
+                if (f.name == name) {
+                    return f.ty;
+                }
+            }
+        }
+        return "!missing";
+    }
+    return "";
+}
+
+fn method_type(ty: Text, name: Text) -> Text {
+    if (ty == "Text") {
+        if (name == "len" || name == "byte_len") {
+            return "usize";
+        }
+        if (name == "is_empty" || name == "contains" || name == "starts_with" || name == "ends_with") {
+            return "bool";
+        }
+        if (name == "to_upper" || name == "to_lower" || name == "clone") {
+            return "Text";
+        }
+        if (name == "bytes" || name == "as_bytes") {
+            return "Bytes";
+        }
+        if (name == "chars" || name == "split") {
+            return "List[Text]";
+        }
+        return "";
+    }
+    let elem = list_elem(ty);
+    if (elem != "") {
+        if (name == "len") {
+            return "usize";
+        }
+        if (name == "is_empty" || name == "contains") {
+            return "bool";
+        }
+        if (name == "get" || name == "pop") {
+            return f"Option[{elem}]";
+        }
+        if (name == "remove") {
+            return elem;
+        }
+        if (name == "clone") {
+            return ty;
+        }
+        if (name == "push" || name == "set" || name == "insert" || name == "clear") {
+            return "()";
+        }
+        return "";
+    }
+    if (ty.starts_with("Map[")) {
+        let key = map_key(ty);
+        let value = map_value(ty);
+        if (name == "len") {
+            return "usize";
+        }
+        if (name == "contains_key") {
+            return "bool";
+        }
+        if (name == "get" || name == "remove") {
+            return f"Option[{value}]";
+        }
+        if (name == "insert") {
+            return f"Option[{value}]";
+        }
+        if (name == "keys") {
+            return f"List[{key}]";
+        }
+        if (name == "values") {
+            return f"List[{value}]";
+        }
+        if (name == "clone") {
+            return ty;
+        }
+        return "";
+    }
+    if (ty == "Bytes") {
+        if (name == "len") {
+            return "usize";
+        }
+        if (name == "is_empty") {
+            return "bool";
+        }
+        if (name == "get") {
+            return "Option[u8]";
+        }
+        if (name == "clone") {
+            return "Bytes";
+        }
+        if (name == "to_text") {
+            return "Result[Text, IoError]";
+        }
+        if (name == "push") {
+            return "()";
+        }
+        return "";
+    }
+    let inner = option_inner(ty);
+    if (inner != "") {
+        if (name == "is_some" || name == "is_none") {
+            return "bool";
+        }
+        if (name == "unwrap" || name == "expect") {
+            return inner;
+        }
+        if (name == "unwrap_or") {
+            return inner;
+        }
+        return "";
+    }
+    if (ty.starts_with("Result[")) {
+        if (name == "is_ok" || name == "is_err") {
+            return "bool";
+        }
+        if (name == "unwrap" || name == "expect") {
+            return result_ok(ty);
+        }
+        if (name == "unwrap_err") {
+            return result_err(ty);
+        }
+        return "";
+    }
+    if (ty == "Fs") {
+        if (name == "read_text") {
+            return "Result[Text, IoError]";
+        }
+        if (name == "write_text") {
+            return "Result[(), IoError]";
+        }
+        if (name == "scope") {
+            return "Result[Fs, IoError]";
+        }
+        return "";
+    }
+    if (ty == "Proc") {
+        if (name == "run") {
+            return "Result[Output, ProcError]";
+        }
+        if (name == "scope") {
+            return "Proc";
+        }
+        return "";
+    }
+    if (ty == "Args") {
+        if (name == "values") {
+            return "[Text]";
+        }
+        return "";
+    }
+    if (ty == "Stdin") {
+        if (name == "read_line") {
+            return "Result[Text, IoError]";
+        }
+        if (name == "read_all") {
+            return "Result[Bytes, IoError]";
+        }
+        return "";
+    }
+    return "";
+}
+
+fn static_type(type_name: Text, method: Text) -> Text {
+    if (type_name == "List") {
+        if (method == "new" || method == "with_capacity" || method == "filled") {
+            return "List[unknown]";
+        }
+    }
+    if (type_name == "Map") {
+        if (method == "new" || method == "with_capacity") {
+            return "Map[unknown, unknown]";
+        }
+    }
+    if (type_name == "Set" && method == "new") {
+        return "Set[unknown]";
+    }
+    if (type_name == "Bytes") {
+        if (method == "new" || method == "from_utf8") {
+            return "Bytes";
+        }
+    }
+    if (type_name == "Text" && method == "from_utf8") {
+        return "Result[Text, IoError]";
+    }
+    return "";
+}
+
+fn bind_pattern(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, pat: ast.Pat, ty: Text, mutable: bool) {
+    if (pat.kind == "wild" || pat.kind == "lit") {
+        return;
+    }
+    if (pat.kind == "bind") {
+        push_local(inout st, pat.text, ty, mutable);
+        return;
+    }
+    if (pat.kind == "tuple") {
+        var types: List[Text] = List.new();
+        if (ty.starts_with("(") && ty.ends_with(")")) {
+            types = split_top(slice_text(ty, 1, ty.len() - 1), 44);
+        }
+        var i: usize = 0;
+        while (i < pat.subs.len()) {
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            var sub_ty = "";
+            if (i < types.len()) {
+                sub_ty = types.get(i) ?? "";
+            }
+            bind_pattern(prog, idx, mod, inout st, inout ctx, sub, sub_ty, mutable);
+            i += 1;
+        }
+        return;
+    }
+    if (pat.kind == "path") {
+        var field_types: List[Text] = List.new();
+        if (ty.starts_with("Result[")) {
+            if (pat.names.len() > 0 && (pat.names.get(pat.names.len() - 1) ?? "") == "Ok") {
+                field_types.push(result_ok(ty));
+            } else {
+                field_types.push(result_err(ty));
+            }
+        } else if (ty.ends_with("?") || ty.starts_with("Option[")) {
+            field_types.push(option_inner(ty));
+        } else {
+            let esym = find_type(prog, idx, mod, ty, idx.enums);
+            if (esym.key != "") {
+                let target = prog.modules.get(esym.mi) ?? ast.new_module("", "");
+                let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0);
+                for (v in decl.variants) {
+                    if (v.name == (pat.names.get(pat.names.len() - 1) ?? "")) {
+                        for (f in v.fields) {
+                            field_types.push(f.ty);
+                        }
+                    }
+                }
+            }
+        }
+        var i: usize = 0;
+        while (i < pat.subs.len()) {
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            var sub_ty = "";
+            if (i < field_types.len()) {
+                sub_ty = field_types.get(i) ?? "";
+            }
+            bind_pattern(prog, idx, mod, inout st, inout ctx, sub, sub_ty, mutable);
+            i += 1;
+        }
+        return;
+    }
+}
+
+fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    if (e.names.is_empty()) {
+        return "";
+    }
+    let first = e.names.get(0) ?? "";
+    let at = local_index(st, first);
+    if (at < st.locals.len()) {
+        var ty = local_type(st, first);
+        var i: usize = 1;
+        while (i < e.names.len()) {
+            let name = e.names.get(i) ?? "";
+            ty = field_type(prog, idx, mod, ty, name);
+            if (ty == "!missing") {
+                diag.error(inout ctx, "E0203", f"field `{name}` does not exist on `{local_type(st, first)}`", mod.path, e.line, e.col);
+                return "";
+            }
+            i += 1;
+        }
+        return ty;
+    }
+    if (first == "None") {
+        return "Option[unknown]";
+    }
+    if (first == "unknown" || first == "Never") {
+        return first;
+    }
+    if (first == "result") {
+        return st.ret_ty;
+    }
+    let const_at = index.find(idx.consts, index.expand(mod, e.names));
+    var const_pos = const_at;
+    if (const_pos < 0) {
+        const_pos = index.find(idx.consts, f"{mod.name}.{index.expand(mod, e.names)}");
+    }
+    if (const_pos >= 0) {
+        let sym = index.get(idx.consts, const_pos);
+        let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        let decl = target.consts.get(sym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0), 0, 0);
+        return decl.ty;
+    }
+    let raw = index.expand(mod, e.names);
+    var variant_pos = index.find(idx.variants, raw);
+    if (variant_pos < 0) {
+        variant_pos = index.find(idx.variants, f"{mod.name}.{raw}");
+    }
+    if (variant_pos >= 0) {
+        let sym = index.get(idx.variants, variant_pos);
+        let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        return decl.name;
+    }
+    diag.error(inout ctx, "E0102", f"unknown name `{raw}`", mod.path, e.line, e.col);
+    return "";
+}
+
+fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+    if (callee.kind == "field") {
+        let recv = infer(prog, idx, mod, inout st, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            i += 1;
+        }
+        return method_type(recv, callee.op);
+    }
+    if (callee.kind != "path" || callee.names.is_empty()) {
+        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, e.line, e.col);
+        return "";
+    }
+    let first = callee.names.get(0) ?? "";
+    let local = local_index(st, first);
+    if (local < st.locals.len()) {
+        var recv = local_type(st, first);
+        var i: usize = 1;
+        while (i + 1 < callee.names.len()) {
+            recv = field_type(prog, idx, mod, recv, callee.names.get(i) ?? "");
+            i += 1;
+        }
+        var j: usize = 0;
+        while (j < e.args.len()) {
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(j) ?? ast.new_ex("unit", e.line, e.col));
+            j += 1;
+        }
+        let method = callee.names.get(callee.names.len() - 1) ?? "";
+        let result = method_type(recv, method);
+        if (result == "" && kind(recv) != "unknown" && kind(recv) != "other") {
+            diag.error(inout ctx, "E0102", f"`{recv}` has no method `{method}`", mod.path, e.line, e.col);
+        }
+        return result;
+    }
+    if (callee.names.len() == 1 && first != "") {
+        if (first == "print" || first == "eprint" || first == "panic" || first == "assert" || first == "assume" || first == "Some" || first == "Ok" || first == "Err") {
+            if (first == "assert") {
+                if (e.args.len() < 1 || e.args.len() > 2) {
+                    diag.error(inout ctx, "E0208", f"`assert` expects 1 or 2 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                }
+            } else if (e.args.len() != 1) {
+                diag.error(inout ctx, "E0208", f"`{first}` expects 1 argument, found {e.args.len()}", mod.path, e.line, e.col);
+            }
+            var arg_ty = "";
+            var i: usize = 0;
+            while (i < e.args.len()) {
+                arg_ty = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                i += 1;
+            }
+            if (first == "Some") {
+                return f"Option[{arg_ty}]";
+            }
+            if (first == "Ok") {
+                return f"Result[{arg_ty}, unknown]";
+            }
+            if (first == "Err") {
+                return f"Result[unknown, {arg_ty}]";
+            }
+            return "()";
+        }
+        let fn_at = index.find(idx.fns, first);
+        var fn_pos = fn_at;
+        if (fn_pos < 0) {
+            fn_pos = index.find(idx.fns, f"{mod.name}.{first}");
+        }
+        if (fn_pos >= 0) {
+            return check_user_call(prog, idx, mod, inout st, inout ctx, e, index.get(idx.fns, fn_pos));
+        }
+        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, e.line, e.col);
+        return "";
+    }
+    let raw = index.expand(mod, callee.names);
+    var fn_pos = index.find(idx.fns, raw);
+    if (fn_pos < 0) {
+        fn_pos = index.find(idx.fns, f"{mod.name}.{raw}");
+    }
+    if (fn_pos >= 0) {
+        return check_user_call(prog, idx, mod, inout st, inout ctx, e, index.get(idx.fns, fn_pos));
+    }
+    var variant_pos = index.find(idx.variants, raw);
+    if (variant_pos < 0) {
+        variant_pos = index.find(idx.variants, f"{mod.name}.{raw}");
+    }
+    if (variant_pos >= 0) {
+        let sym = index.get(idx.variants, variant_pos);
+        let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        for (v in decl.variants) {
+            if (v.name == sym.variant) {
+                if (e.args.len() != v.fields.len()) {
+                    diag.error(inout ctx, "E0208", f"variant `{sym.key}` expects {v.fields.len()} values, found {e.args.len()}", mod.path, e.line, e.col);
+                }
+            }
+        }
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            i += 1;
+        }
+        return decl.name;
+    }
+    let type_name = callee.names.get(callee.names.len() - 2) ?? "";
+    let method = callee.names.get(callee.names.len() - 1) ?? "";
+    var i: usize = 0;
+    while (i < e.args.len()) {
+        let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+        i += 1;
+    }
+    let result = static_type(type_name, method);
+    if (result == "") {
+        diag.error(inout ctx, "E0102", f"unknown static `{type_name}.{method}`", mod.path, e.line, e.col);
+    }
+    return result;
+}
+
+fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex, sym: index.Sym) -> Text {
+    let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    let key_parts = sym.key.split(".");
+    var short_name = sym.key;
+    if (!key_parts.is_empty()) {
+        short_name = key_parts.get(key_parts.len() - 1) ?? sym.key;
+    }
+    var found: i64 = -1;
+    var fi: usize = 0;
+    while (fi < target.fns.len()) {
+        let item = target.fns.get(fi) ?? ast.new_fn("", 0, 0);
+        if (item.name == short_name) {
+            found = fi as? i64 ?? -1;
+        }
+        fi += 1;
+    }
+    if (found < 0) {
+        return "unknown";
+    }
+    let decl = target.fns.get(found as? usize ?? 0) ?? ast.new_fn("", 0, 0);
+    if (decl.params.len() != e.args.len()) {
+        diag.error(inout ctx, "E0208", f"`{sym.key}` expects {decl.params.len()} arguments, found {e.args.len()}", mod.path, e.line, e.col);
+        return decl.ret;
+    }
+    var i: usize = 0;
+    while (i < e.args.len()) {
+        let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+        let actual = infer(prog, idx, mod, inout st, inout ctx, arg);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.line, e.col);
+        check_compatible(st, inout ctx, param.ty, actual, mod.path, arg.line, arg.col, f"argument {i + 1} of `{sym.key}`");
+        i += 1;
+    }
+    if (is_type_var(decl.ret) && decl.params.len() > 0) {
+        let param = decl.params.get(0) ?? ast.new_param("", "", "", 0, 0);
+        if (param.ty == decl.ret && e.args.len() > 0) {
+            let arg = e.args.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            return infer(prog, idx, mod, inout st, inout ctx, arg);
+        }
+    }
+    return decl.ret;
+}
+
+fn unify(a: Text, b: Text) -> Text {
+    if (a == "") {
+        return b;
+    }
+    if (b == "") {
+        return a;
+    }
+    if (a == b) {
+        return a;
+    }
+    if (a == "unknown") {
+        return b;
+    }
+    if (b == "unknown") {
+        return a;
+    }
+    if (a == "()") {
+        return b;
+    }
+    if (b == "()") {
+        return a;
+    }
+    return "unknown";
+}
+
+fn infer_block(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmts: List[ast.St]) -> Text {
+    var result = "()";
+    var i: usize = 0;
+    while (i < stmts.len()) {
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        if (stmt.kind == "tail") {
+            result = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
+        } else {
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt);
+        }
+        i += 1;
+    }
+    return result;
+}
+
+fn pattern_variant(pat: ast.Pat) -> Text {
+    if (pat.kind == "path" && pat.names.len() > 0) {
+        return pat.names.get(pat.names.len() - 1) ?? "";
+    }
+    return "";
+}
+
+fn pattern_wild(pat: ast.Pat) -> bool {
+    return pat.kind == "wild" || pat.kind == "bind";
+}
+
+fn check_match(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    let scrut_ty = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    var result = "";
+    var covered: List[Text] = List.new();
+    var has_wild = false;
+    var bool_true = false;
+    var bool_false = false;
+    var i: usize = 0;
+    while (i < e.arms.len()) {
+        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.line, e.col), guard: ast.new_ex("unit", e.line, e.col), body: ast.new_ex("unit", e.line, e.col) };
+        let mark = st.locals.len();
+        bind_pattern(prog, idx, mod, inout st, inout ctx, arm.pat, scrut_ty, false);
+        if (arm.guard.kind != "unit") {
+            let guard_ty = infer(prog, idx, mod, inout st, inout ctx, arm.guard);
+            check_condition(st, inout ctx, guard_ty, mod.path, arm.guard.line, arm.guard.col);
+        }
+        let body_ty = infer(prog, idx, mod, inout st, inout ctx, arm.body);
+        result = unify(result, body_ty);
+        if (arm.guard.kind == "unit") {
+            if (pattern_wild(arm.pat)) {
+                has_wild = true;
+            } else {
+                let v = pattern_variant(arm.pat);
+                if (v != "") {
+                    covered.push(v);
+                }
+                if (arm.pat.kind == "lit") {
+                    if (arm.pat.value.kind == "bool") {
+                        if (arm.pat.value.value == 1) {
+                            bool_true = true;
+                        } else {
+                            bool_false = true;
+                        }
+                    }
+                }
+            }
+        }
+        pop_to(inout st, mark);
+        i += 1;
+    }
+    if (!has_wild && e.arms.len() > 0) {
+        if (bool_true && bool_false) {
+            return unify(result, "bool");
+        }
+        var names: List[Text] = List.new();
+        if (scrut_ty.starts_with("Result[")) {
+            names.push("Ok");
+            names.push("Err");
+        } else if (option_inner(scrut_ty) != "") {
+            names.push("Some");
+            names.push("None");
+        } else {
+            let sym = find_type(prog, idx, mod, scrut_ty, idx.enums);
+            if (sym.key != "") {
+                let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+                for (v in decl.variants) {
+                    names.push(v.name);
+                }
+            }
+        }
+        var missing: List[Text] = List.new();
+        for (name in names) {
+            var found = false;
+            for (item in covered) {
+                if (item == name) {
+                    found = true;
+                }
+            }
+            if (!found) {
+                missing.push(name);
+            }
+        }
+        if (missing.len() > 0) {
+            var text = "";
+            for (name in missing) {
+                if (text == "") {
+                    text = name;
+                } else {
+                    text = f"{text}, {name}";
+                }
+            }
+            diag.error(inout ctx, "E0204", f"non-exhaustive match: missing {text}", mod.path, e.line, e.col);
+        }
+    }
+    return result;
+}
+
+fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    if (e.kind == "unit") {
+        return "()";
+    }
+    if (e.kind == "int") {
+        return "i64";
+    }
+    if (e.kind == "float") {
+        return "f64";
+    }
+    if (e.kind == "text") {
+        return "Text";
+    }
+    if (e.kind == "char") {
+        return "char";
+    }
+    if (e.kind == "bool") {
+        return "bool";
+    }
+    if (e.kind == "fstring") {
+        var i: usize = 0;
+        while (i < e.holes.len()) {
+            let _value = infer(prog, idx, mod, inout st, inout ctx, e.holes.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            i += 1;
+        }
+        return "Text";
+    }
+    if (e.kind == "path") {
+        return infer_path(prog, idx, mod, inout st, inout ctx, e);
+    }
+    if (e.kind == "field") {
+        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let ty = field_type(prog, idx, mod, base, e.op);
+        if (ty == "!missing" && e.aux != "optional") {
+            diag.error(inout ctx, "E0203", f"`{base}` has no field `{e.op}`", mod.path, e.line, e.col);
+            return "";
+        }
+        if (ty == "!missing") {
+            return "";
+        }
+        return ty;
+    }
+    if (e.kind == "index") {
+        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let _pos = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let elem = list_elem(base);
+        return elem;
+    }
+    if (e.kind == "call") {
+        return infer_call(prog, idx, mod, inout st, inout ctx, e);
+    }
+    if (e.kind == "struct_init") {
+        let raw = index.expand(mod, e.names);
+        var variant_pos = index.find(idx.variants, raw);
+        if (variant_pos < 0) {
+            variant_pos = index.find(idx.variants, f"{mod.name}.{raw}");
+        }
+        if (variant_pos >= 0) {
+            let sym = index.get(idx.variants, variant_pos);
+            let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+            let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+            for (v in decl.variants) {
+                if (v.name == sym.variant) {
+                    var i: usize = 0;
+                    while (i < e.args.len()) {
+                        let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                        i += 1;
+                    }
+                    var j: usize = 0;
+                    while (j < e.parts.len()) {
+                        let field_name = e.parts.get(j) ?? "";
+                        var found = false;
+                        for (f in v.fields) {
+                            if (f.name == field_name) {
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            diag.error(inout ctx, "E0203", f"enum variant `{sym.key}` has no field `{field_name}`", mod.path, e.line, e.col);
+                        }
+                        j += 1;
+                    }
+                }
+            }
+            return decl.name;
+        }
+        var struct_pos = index.find(idx.structs, raw);
+        if (struct_pos < 0) {
+            struct_pos = index.find(idx.structs, f"{mod.name}.{raw}");
+        }
+        if (struct_pos < 0) {
+            let sym = find_type(prog, idx, mod, raw, idx.structs);
+            if (sym.key != "") {
+                struct_pos = index.find(idx.structs, sym.key);
+            }
+        }
+        if (struct_pos >= 0) {
+            let sym = index.get(idx.structs, struct_pos);
+            let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+            let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+            var i: usize = 0;
+            while (i < e.args.len()) {
+                let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                i += 1;
+            }
+            var j: usize = 0;
+            while (j < e.parts.len()) {
+                let field_name = e.parts.get(j) ?? "";
+                var found = false;
+                for (f in decl.fields) {
+                    if (f.name == field_name) {
+                        found = true;
+                    }
+                }
+                if (!found) {
+                    diag.error(inout ctx, "E0203", f"struct `{sym.key}` has no field `{field_name}`", mod.path, e.line, e.col);
+                }
+                j += 1;
+            }
+            return decl.name;
+        }
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            i += 1;
+        }
+        return raw;
+    }
+    if (e.kind == "cast") {
+        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "as!" && st.unsafe_depth == 0) {
+            diag.error(inout ctx, "E0601", "unchecked cast `as!` requires an `unsafe` block", mod.path, e.line, e.col);
+        }
+        return e.text;
+    }
+    if (e.kind == "is") {
+        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return "bool";
+    }
+    if (e.kind == "unary") {
+        let inner = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "!") {
+            check_condition(st, inout ctx, inner, mod.path, e.line, e.col);
+            return "bool";
+        }
+        if (e.op == "-") {
+            return inner;
+        }
+        if (e.op == "&") {
+            return "";
+        }
+        if (e.op == "try") {
+            let ok = result_ok(inner);
+            return ok;
+        }
+        return inner;
+    }
+    if (e.kind == "binary") {
+        let left = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let right = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        if (e.op == "&&" || e.op == "||" || e.op == "implies") {
+            check_condition(st, inout ctx, left, mod.path, e.line, e.col);
+            check_condition(st, inout ctx, right, mod.path, e.line, e.col);
+            return "bool";
+        }
+        if (e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=") {
+            return "bool";
+        }
+        if (e.op == ".." || e.op == "..=") {
+            return "";
+        }
+        if (e.op == "??") {
+            let inner = option_inner(left);
+            if (inner != "") {
+                return unify(inner, right);
+            }
+            return unify(left, right);
+        }
+        if (e.op == "+" && (left == "Text" || right == "Text")) {
+            return "Text";
+        }
+        if (is_numeric(left) && is_numeric(right)) {
+            if (is_float(left) || is_float(right)) {
+                return "f64";
+            }
+            return left;
+        }
+        return "unknown";
+    }
+    if (e.kind == "range") {
+        let _left = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let _right = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        return "";
+    }
+    if (e.kind == "if") {
+        let cond = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        check_condition(st, inout ctx, cond, mod.path, e.line, e.col);
+        let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.line, e.col);
+        let then_ty = infer_block(prog, idx, mod, inout st, inout ctx, then_ex.stmts);
+        var other = "()";
+        if (e.kids.len() > 2) {
+            other = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.line, e.col));
+        }
+        return unify(then_ty, other);
+    }
+    if (e.kind == "match") {
+        return check_match(prog, idx, mod, inout st, inout ctx, e);
+    }
+    if (e.kind == "block") {
+        if (e.aux == "unsafe") {
+            st.unsafe_depth += 1;
+            let result = infer_block(prog, idx, mod, inout st, inout ctx, e.stmts);
+            st.unsafe_depth -= 1;
+            return result;
+        }
+        return infer_block(prog, idx, mod, inout st, inout ctx, e.stmts);
+    }
+    if (e.kind == "paren") {
+        return infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    }
+    if (e.kind == "array") {
+        var elem = "";
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            elem = unify(elem, infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col)));
+            i += 1;
+        }
+        return f"[{elem}]";
+    }
+    if (e.kind == "tuple") {
+        var out = "(";
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let item = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            if (i == 0) {
+                out = f"{out}{item}";
+            } else {
+                out = f"{out}, {item}";
+            }
+            i += 1;
+        }
+        if (e.args.len() == 1) {
+            out = f"{out},";
+        }
+        return f"{out})";
+    }
+    return "unknown";
+}
+
+fn root_name(e: ast.Ex) -> Text {
+    if (e.kind == "path" && e.names.len() > 0) {
+        return e.names.get(0) ?? "";
+    }
+    if (e.kind == "field" || e.kind == "index") {
+        return root_name(e.kids.get(0) ?? ast.new_ex("unit", 0, 0));
+    }
+    return "";
+}
+
+fn check_assign(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
+    let root = root_name(stmt.target);
+    if (root == "") {
+        diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, stmt.line, stmt.col);
+        return;
+    }
+    let at = local_index(st, root);
+    if (at >= st.locals.len()) {
+        diag.error(inout ctx, "E0102", f"assignment target `{root}` is not a local variable", mod.path, stmt.line, stmt.col);
+    } else if (!local_mutable(st, root)) {
+        diag.error(inout ctx, "E0308", f"cannot assign to immutable binding `{root}`", mod.path, stmt.line, stmt.col);
+    }
+    let target_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
+    let value_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.value);
+    if (stmt.op == "=") {
+        check_compatible(st, inout ctx, target_ty, value_ty, mod.path, stmt.line, stmt.col, "assignment");
+    }
+}
+
+fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
+    if (stmt.kind == "let") {
+        var ty = stmt.ty;
+        if (ty == "") {
+            ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+        } else {
+            let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+            check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "let binding");
+        }
+        bind_pattern(prog, idx, mod, inout st, inout ctx, stmt.pat, ty, false);
+        return;
+    }
+    if (stmt.kind == "var") {
+        var ty = stmt.ty;
+        if (ty == "") {
+            ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+        } else {
+            let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+            check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "var binding");
+        }
+        push_local(inout st, stmt.name, ty, true);
+        return;
+    }
+    if (stmt.kind == "assign") {
+        check_assign(prog, idx, mod, inout st, inout ctx, stmt);
+        return;
+    }
+    if (stmt.kind == "expr") {
+        let _value = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
+        return;
+    }
+    if (stmt.kind == "while") {
+        let cond = infer(prog, idx, mod, inout st, inout ctx, stmt.cond);
+        check_condition(st, inout ctx, cond, mod.path, stmt.line, stmt.col);
+        let mark = st.locals.len();
+        st.loop_depth += 1;
+        var i: usize = 0;
+        while (i < stmt.body.len()) {
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            i += 1;
+        }
+        st.loop_depth -= 1;
+        pop_to(inout st, mark);
+        return;
+    }
+    if (stmt.kind == "for") {
+        let iter_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.iter);
+        var elem = list_elem(iter_ty);
+        if (elem == "") {
+            elem = iter_ty;
+        }
+        let mark = st.locals.len();
+        bind_pattern(prog, idx, mod, inout st, inout ctx, stmt.pat, elem, stmt.mode == "inout");
+        st.loop_depth += 1;
+        var i: usize = 0;
+        while (i < stmt.body.len()) {
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            i += 1;
+        }
+        st.loop_depth -= 1;
+        pop_to(inout st, mark);
+        return;
+    }
+    if (stmt.kind == "loop") {
+        let mark = st.locals.len();
+        st.loop_depth += 1;
+        var i: usize = 0;
+        while (i < stmt.body.len()) {
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            i += 1;
+        }
+        st.loop_depth -= 1;
+        pop_to(inout st, mark);
+        return;
+    }
+    if (stmt.kind == "return") {
+        if (stmt.value.kind == "unit") {
+            if (st.ret_ty != "()" && st.ret_ty != "Result[(), dyn Error]") {
+                diag.error(inout ctx, "E0201", f"return without a value in a function returning `{st.ret_ty}`", mod.path, stmt.line, stmt.col);
+            }
+        } else {
+            let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.value);
+            check_compatible(st, inout ctx, st.ret_ty, actual, mod.path, stmt.line, stmt.col, "return");
+        }
+        return;
+    }
+    if (stmt.kind == "break" || stmt.kind == "continue") {
+        if (st.loop_depth == 0) {
+            diag.error(inout ctx, "E0001", f"`{stmt.kind}` outside a loop", mod.path, stmt.line, stmt.col);
+        }
+        return;
+    }
+    if (stmt.kind == "assume") {
+        let cond = infer(prog, idx, mod, inout st, inout ctx, stmt.cond);
+        check_condition(st, inout ctx, cond, mod.path, stmt.line, stmt.col);
+        return;
+    }
+    if (stmt.kind == "tail") {
+        let _value = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
+        return;
+    }
+}
+
+fn check_fn(prog: ast.Program, idx: index.Index, mod: ast.Module, decl: ast.FnDecl, ctx: inout diag.Ctx) {
+    var st = new_state(decl.ret, decl.type_params);
+    var i: usize = 0;
+    while (i < decl.params.len()) {
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+        push_local(inout st, param.name, param.ty, param.mode == "inout");
+        i += 1;
+    }
+    i = 0;
+    while (i < decl.body.len()) {
+        check_stmt(prog, idx, mod, inout st, inout ctx, decl.body.get(i) ?? ast.new_st("expr", 0, 0));
+        i += 1;
+    }
+}
+
+fn declare_unique(items: inout List[Text], name: Text, ctx: inout diag.Ctx, file: Text, line: usize, col: usize) {
+    for (item in items) {
+        if (item == name) {
+            diag.error(inout ctx, "E0108", f"duplicate definition `{name}`", file, line, col);
+            return;
+        }
+    }
+    items.push(name);
+}
+
+pub fn program(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx) {
+    var mi: usize = 0;
+    while (mi < prog.modules.len()) {
+        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
+        var value_names: List[Text] = List.new();
+        var type_names: List[Text] = List.new();
+        var import_names: List[Text] = List.new();
+        var vi: usize = 0;
+        while (vi < mod.fns.len()) {
+            let decl = mod.fns.get(vi) ?? ast.new_fn("", 0, 0);
+            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            vi += 1;
+        }
+        vi = 0;
+        while (vi < mod.consts.len()) {
+            let decl = mod.consts.get(vi) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0), 0, 0);
+            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            vi += 1;
+        }
+        vi = 0;
+        while (vi < mod.structs.len()) {
+            let decl = mod.structs.get(vi) ?? ast.new_struct("", 0, 0);
+            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            vi += 1;
+        }
+        vi = 0;
+        while (vi < mod.enums.len()) {
+            let decl = mod.enums.get(vi) ?? ast.new_enum("", 0, 0);
+            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            vi += 1;
+        }
+        vi = 0;
+        while (vi < mod.imports.len()) {
+            let imp = mod.imports.get(vi) ?? ast.new_import("", 0, 0);
+            declare_unique(inout import_names, imp.alias, inout ctx, mod.path, imp.line, imp.col);
+            vi += 1;
+        }
+        var fi: usize = 0;
+        while (fi < mod.fns.len()) {
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            check_fn(prog, idx, mod, decl, inout ctx);
+            fi += 1;
+        }
+        mi += 1;
+    }
+}

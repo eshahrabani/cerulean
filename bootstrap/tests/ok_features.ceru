@@ -1,0 +1,48 @@
+module ok_features;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+enum Shape {
+    Dot,
+    Circle { radius: i64 },
+    Rect { width: i64, height: i64 },
+}
+
+fn area(shape: Shape) -> i64 {
+    return match (shape) {
+        Shape.Dot => 0,
+        Shape.Circle { radius } => radius * radius * 3,
+        Shape.Rect { width, height } => width * height,
+    };
+}
+
+fn sum(values: [i64]) -> i64 {
+    var total = 0;
+    for (value in values) {
+        total += value;
+    }
+    return total;
+}
+
+fn main(_caps: Caps) -> Result[(), ParseError] {
+    var points: List[Point] = List.new();
+    points.push(Point { x: 1, y: 2 });
+    points.push(Point { x: 3, y: 4 });
+    var names: Map[Text, i64] = Map.new();
+    names.insert("a", 1);
+    var text = "";
+    while (points.len() > 0) {
+        let p = points.pop() ?? Point { x: 0, y: 0 };
+        text = f"{text}{p.x},{p.y};";
+    }
+    let total = sum([1, 2, 3, 4]);
+    let shape = Shape.Rect { width: 3, height: 5 };
+    print(f"{text} total={total} area={area(shape)} a={names.get("a") ?? 0}");
+    if (total > 0) {
+        print("positive");
+    }
+    return Ok(());
+}

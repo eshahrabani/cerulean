@@ -1,0 +1,6 @@
+module err_cast;
+
+fn main(_caps: Caps) {
+    let value = 300 as! u8;
+    print(f"{value}");
+}

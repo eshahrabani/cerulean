@@ -146,6 +146,7 @@ This is a native microbenchmark suite, not the CADS agent-dominance experiment o
 │   ├── 14-comparison.md
 │   ├── 15-risks-and-roadmap.md
 │   ├── 16-ecosystem-and-media.md
+│   ├── 17-self-hosting.md
 │   ├── appendix-a-grammar.md
 │   ├── appendix-b-diagnostics.md
 │   ├── appendix-c-references.md
@@ -162,6 +163,10 @@ This is a native microbenchmark suite, not the CADS agent-dominance experiment o
 │   └── call_interop.ceru             process interop driver
 ├── stdlib/                           source standard library (`std.*`)
 ├── compiler/                         Python reference implementation and tests
+├── bootstrap/                        self-hosted compiler written in Cerulean
+│   ├── src/                          lexer, parser, checker, C emitter, driver
+│   ├── tests/                        positive corpus and negative checker fixtures
+│   └── bootstrap.sh                  stage 0 → stage 1 → stage 2 fixpoint check
 ├── benchmark/                        standardized Cerulean/C/C++/Rust benchmarks
 │   ├── kernels/                      one all-kernel source per language
 │   ├── run_benchmarks.py             build, validate, measure, report
@@ -202,6 +207,8 @@ python3 -m unittest discover -s compiler/tests -p 'test_ffi_languages.py' -v
 ./ceru build examples/hello.ceru --backend wasm --out build/hello.wasm
 ./ceru run examples/hello.ceru --backend wasm
 ./ceru prove examples/proofs.ceru --json
+bootstrap/bootstrap.sh
+python3 -m unittest discover -s compiler/tests -p 'test_bootstrap.py' -v
 ./ceru lock tests/fixtures/manifest/app
 python3 benchmark/run_benchmarks.py --quick --output build/bench/quick.json --markdown build/bench/quick.md
 ```
@@ -220,6 +227,7 @@ known deviations, commands, and test instructions.
 
 - Specification version: **0.1.0**.
 - The reference implementation supports a declared subset of Levels 0–7; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
+- A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean for the declared B0 subset, with a stage 0 → stage 1 → stage 2 fixpoint, stdlib compilation, a positive corpus, and catalogued negative diagnostics. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
 - The native pipeline emits LLVM IR as its primary backend and links a checked-in C runtime; the C backend remains as a portability and differential-testing oracle. It compiles the core language, closures, native task scopes, interfaces with runtime dispatch, collections, C/C++ foreign blocks, and process interop.
 - The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.
 - `examples/gui_studio/` is a high-complexity GTK4 desktop dashboard written in Cerulean; it builds through the same LLVM pipeline and has a headless `--self-test` mode.

@@ -29,6 +29,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 | [14 — Comparison](14-comparison.md) | Cerulean versus Rust, TypeScript, C/C++, Go, Python, Hylo |
 | [15 — Risks and roadmap](15-risks-and-roadmap.md) | Risks, open questions, phased plan, kill criteria |
 | [16 — Ecosystem, interop, and media](16-ecosystem-and-media.md) | Source-first standard library, cross-language process interop, media application profile |
+| [17 — Self-hosting bootstrap](17-self-hosting.md) | A compiler written in Cerulean, bootstrap subset, fixpoint evidence, declared deviations |
 | [Appendix A — Grammar](appendix-a-grammar.md) | How to read the normative grammar and precedence |
 | [Appendix B — Diagnostics](appendix-b-diagnostics.md) | Diagnostic schema, code ranges, fixes |
 | [Appendix C — References](appendix-c-references.md) | Research and prior art |

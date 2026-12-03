@@ -51,7 +51,9 @@ struct CrStr {
 
 struct CrBytes {
     size_t len;
-    unsigned char *data;
+    unsigned char *data; /* offset 8 is part of the LLVM handle ABI */
+    size_t cap;
+    int growable;
 };
 
 struct CrSeq {

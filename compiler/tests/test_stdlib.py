@@ -36,6 +36,12 @@ fn main(_caps: Caps) {
     values.set(1, 9);
     sort.sort_i64(inout values);
     print(f"{collections.list_sum(values)} {sort.binary_search_i64([1i64, 2, 3], 2)}");
+    var names: List[Text] = List.new();
+    names.push("a");
+    names.push("b");
+    let has_b = collections.list_contains_text(names, "b");
+    let index_a = collections.list_index_of_text(names, "a") ?? 99;
+    print(f"{has_b} {index_a}");
     print(encoding.hex_encode("hi".bytes()));
     print(encoding.base64_encode("hi".bytes()));
     let document = "{\\"ok\\":true,\\"count\\":3,\\"items\\":[1,2.5,null]}";
@@ -65,6 +71,7 @@ class StandardLibraryTests(unittest.TestCase):
                 "native stdlib 3.0 10\n"
                 "-42 hello b.txt\n"
                 "15 1\n"
+                "true 0\n"
                 "6869\n"
                 "aGk=\n"
                 '{"ok":true,"count":3,"items":[1,2.5,null]}\n',

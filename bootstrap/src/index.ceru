@@ -1,0 +1,132 @@
+module index;
+
+// Symbol index and name expansion shared by the checker and the C emitter.
+// Keys are fully qualified: `module.name` for functions, constants, structs,
+// and enums; `module.Enum.Variant` for enum variants.
+import ast;
+
+pub struct Sym {
+    pub key: Text,
+    pub mi: usize,
+    pub si: usize,
+    pub variant: Text,
+}
+
+pub struct Index {
+    pub fns: List[Sym],
+    pub consts: List[Sym],
+    pub structs: List[Sym],
+    pub enums: List[Sym],
+    pub variants: List[Sym],
+}
+
+pub fn new_sym(key: Text, mi: usize, si: usize, variant: Text) -> Sym {
+    return Sym { key: key, mi: mi, si: si, variant: variant };
+}
+
+pub fn build(prog: ast.Program) -> Index {
+    var idx = Index { fns: List.new(), consts: List.new(), structs: List.new(), enums: List.new(), variants: List.new() };
+    var mi: usize = 0;
+    while (mi < prog.modules.len()) {
+        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
+        var fi: usize = 0;
+        while (fi < mod.fns.len()) {
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            idx.fns.push(new_sym(f"{mod.name}.{decl.name}", mi, fi, ""));
+            fi += 1;
+        }
+        var ci: usize = 0;
+        while (ci < mod.consts.len()) {
+            let decl = mod.consts.get(ci) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0), 0, 0);
+            idx.consts.push(new_sym(f"{mod.name}.{decl.name}", mi, ci, ""));
+            ci += 1;
+        }
+        var si: usize = 0;
+        while (si < mod.structs.len()) {
+            let decl = mod.structs.get(si) ?? ast.new_struct("", 0, 0);
+            idx.structs.push(new_sym(f"{mod.name}.{decl.name}", mi, si, ""));
+            si += 1;
+        }
+        var ei: usize = 0;
+        while (ei < mod.enums.len()) {
+            let decl = mod.enums.get(ei) ?? ast.new_enum("", 0, 0);
+            idx.enums.push(new_sym(f"{mod.name}.{decl.name}", mi, ei, ""));
+            var vi: usize = 0;
+            while (vi < decl.variants.len()) {
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0);
+                idx.variants.push(new_sym(f"{mod.name}.{decl.name}.{variant.name}", mi, ei, variant.name));
+                vi += 1;
+            }
+            ei += 1;
+        }
+        mi += 1;
+    }
+    return idx;
+}
+
+pub fn find(items: List[Sym], key: Text) -> i64 {
+    var i: usize = 0;
+    while (i < items.len()) {
+        let item = items.get(i) ?? new_sym("", 0, 0, "");
+        if (item.key == key) {
+            return i as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+pub fn get(items: List[Sym], at: i64) -> Sym {
+    if (at < 0) {
+        return new_sym("", 0, 0, "");
+    }
+    return items.get(at as? usize ?? 0) ?? new_sym("", 0, 0, "");
+}
+
+pub fn module_at(prog: ast.Program, name: Text) -> i64 {
+    var i: usize = 0;
+    while (i < prog.modules.len()) {
+        let mod = prog.modules.get(i) ?? ast.new_module("", "");
+        if (mod.name == name) {
+            return i as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn join_path(parts: List[Text], start: usize) -> Text {
+    var out = "";
+    var i = start;
+    while (i < parts.len()) {
+        let part = parts.get(i) ?? "";
+        if (i == start) {
+            out = part;
+        } else {
+            out = f"{out}.{part}";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+pub fn expand(mod: ast.Module, path: List[Text]) -> Text {
+    if (path.is_empty()) {
+        return "";
+    }
+    let first = path.get(0) ?? "";
+    for (imp in mod.imports) {
+        if (imp.alias == first) {
+            let rest = join_path(path, 1);
+            if (rest == "") {
+                return imp.path;
+            }
+            return f"{imp.path}.{rest}";
+        }
+    }
+    return join_path(path, 0);
+}
+
+pub fn current_key(mod: ast.Module, name: Text) -> Text {
+    return f"{mod.name}.{name}";
+}

@@ -14,6 +14,7 @@
 10. **“Provably better” overreach.** Universal dominance is not provable. The project must publish the scoped contract and its failures.
 11. **Ecosystem.** A systems language needs a standard library, package registry, build tooling, and bindings. Agents can port libraries, but the core must be usable first.
 12. **Async complexity.** Borrows across `await`, cancellation, and executor choice are hard. v0.1 restricts async to avoid a second ownership model.
+13. **Self-hosting can overclaim.** A compiler written in Cerulean but backed by a dynamic runtime and a partial checker may pass a fixpoint while missing the language's static guarantees. The Level 8 profile is therefore separate from Levels 0–7, requires declared unchecked areas, and does not count as conformance evidence for them.
 
 ## 15.2 Open questions
 
@@ -61,7 +62,8 @@ Deliverables:
 - C FFI;
 - CLI: `check`, `fmt`, `fix`, `test`, `verify`;
 - JSON diagnostics with fixes;
-- context packets.
+- context packets;
+- a self-hosted B0 compiler with a stage-0 → stage-1 → stage-2 fixpoint (Level 8 profile).
 
 Exit criteria:
 
@@ -155,5 +157,6 @@ A kill criterion is a successful experiment, not a failure of the project.
 8. Add the agent JSON-RPC surface and context/impact queries.
 9. Extend the WASM core backend with sandboxed foreign-module imports; add C++/Rust/asm execution coverage.
 10. Run the first CADS pilot, publish the failures, and revise.
+11. Keep the Level 8 bootstrap fixpoint green and grow its checker toward ownership/capability conformance before treating it as a replacement front end.
 
 See [`../docs/IMPLEMENTATION.md`](../docs/IMPLEMENTATION.md) for a concrete compiler/toolchain plan.

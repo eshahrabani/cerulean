@@ -1,0 +1,238 @@
+module ast;
+
+// Bootstrap AST: a compact, dynamically shaped tree.  The self-hosted
+// compiler is written in the bootstrap subset of Cerulean; node kinds are
+// stable strings so the tree can be extended without changing its layout.
+pub struct Ex {
+    pub kind: Text,
+    pub op: Text,
+    pub text: Text,
+    pub value: i64,
+    pub line: usize,
+    pub col: usize,
+    pub kids: List[Ex],
+    pub args: List[Ex],
+    pub names: List[Text],
+    pub modes: List[Text],
+    pub stmts: List[St],
+    pub arms: List[Arm],
+    pub parts: List[Text],
+    pub holes: List[Ex],
+    pub ty: Text,
+    pub aux: Text,
+}
+
+pub struct Pat {
+    pub kind: Text,
+    pub text: Text,
+    pub value: Ex,
+    pub line: usize,
+    pub col: usize,
+    pub names: List[Text],
+    pub fields: List[Text],
+    pub subs: List[Pat],
+}
+
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Ex,
+    pub body: Ex,
+}
+
+pub struct St {
+    pub kind: Text,
+    pub op: Text,
+    pub name: Text,
+    pub ty: Text,
+    pub mode: Text,
+    pub line: usize,
+    pub col: usize,
+    pub pat: Pat,
+    pub expr: Ex,
+    pub init: Ex,
+    pub target: Ex,
+    pub value: Ex,
+    pub iter: Ex,
+    pub cond: Ex,
+    pub tail: Ex,
+    pub body: List[St],
+    pub other: List[St],
+}
+
+pub struct Param {
+    pub name: Text,
+    pub ty: Text,
+    pub mode: Text,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Field {
+    pub name: Text,
+    pub ty: Text,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Variant {
+    pub name: Text,
+    pub fields: List[Field],
+    pub positional: bool,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct StructDecl {
+    pub name: Text,
+    pub type_params: List[Text],
+    pub fields: List[Field],
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct EnumDecl {
+    pub name: Text,
+    pub type_params: List[Text],
+    pub variants: List[Variant],
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct ConstDecl {
+    pub name: Text,
+    pub ty: Text,
+    pub value: Ex,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct FnDecl {
+    pub name: Text,
+    pub params: List[Param],
+    pub ret: Text,
+    pub type_params: List[Text],
+    pub body: List[St],
+    pub tail: Ex,
+    pub requires_exprs: List[Ex],
+    pub ensures_exprs: List[Ex],
+    pub line: usize,
+    pub col: usize,
+    pub pub_visibility: bool,
+    pub is_unsafe: bool,
+}
+
+pub struct ImportDecl {
+    pub path: Text,
+    pub alias: Text,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct AliasDecl {
+    pub name: Text,
+    pub ty: Text,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Block {
+    pub stmts: List[St],
+    pub tail: Ex,
+}
+
+pub struct TestDecl {
+    pub name: Text,
+    pub body: List[St],
+    pub tail: Ex,
+    pub line: usize,
+    pub col: usize,
+}
+
+pub struct Module {
+    pub name: Text,
+    pub path: Text,
+    pub imports: List[ImportDecl],
+    pub structs: List[StructDecl],
+    pub enums: List[EnumDecl],
+    pub fns: List[FnDecl],
+    pub consts: List[ConstDecl],
+    pub aliases: List[AliasDecl],
+    pub tests: List[TestDecl],
+    pub statics: List[ConstDecl],
+}
+
+pub struct Program {
+    pub modules: List[Module],
+    pub entry: Text,
+    pub stdlib: Text,
+}
+
+pub fn new_ex(kind: Text, line: usize, col: usize) -> Ex {
+    return Ex { kind: kind, op: "", text: "", value: 0, line: line, col: col, kids: List.new(), args: List.new(), names: List.new(), modes: List.new(), stmts: List.new(), arms: List.new(), parts: List.new(), holes: List.new(), ty: "", aux: "" };
+}
+
+pub fn new_pat(kind: Text, line: usize, col: usize) -> Pat {
+    return Pat { kind: kind, text: "", value: new_ex("unit", line, col), line: line, col: col, names: List.new(), fields: List.new(), subs: List.new() };
+}
+
+pub fn new_st(kind: Text, line: usize, col: usize) -> St {
+    let unit = new_ex("unit", line, col);
+    return St { kind: kind, op: "", name: "", ty: "", mode: "", line: line, col: col, pat: new_pat("wild", line, col), expr: unit, init: unit, target: unit, value: unit, iter: unit, cond: unit, tail: unit, body: List.new(), other: List.new() };
+}
+
+pub fn new_param(name: Text, ty: Text, mode: Text, line: usize, col: usize) -> Param {
+    return Param { name: name, ty: ty, mode: mode, line: line, col: col };
+}
+
+pub fn new_field(name: Text, ty: Text, line: usize, col: usize) -> Field {
+    return Field { name: name, ty: ty, line: line, col: col };
+}
+
+pub fn new_variant(name: Text, positional: bool, line: usize, col: usize) -> Variant {
+    return Variant { name: name, fields: List.new(), positional: positional, line: line, col: col };
+}
+
+pub fn new_struct(name: Text, line: usize, col: usize) -> StructDecl {
+    return StructDecl { name: name, type_params: List.new(), fields: List.new(), line: line, col: col };
+}
+
+pub fn new_enum(name: Text, line: usize, col: usize) -> EnumDecl {
+    return EnumDecl { name: name, type_params: List.new(), variants: List.new(), line: line, col: col };
+}
+
+pub fn new_const(name: Text, ty: Text, value: Ex, line: usize, col: usize) -> ConstDecl {
+    return ConstDecl { name: name, ty: ty, value: value, line: line, col: col };
+}
+
+pub fn new_fn(name: Text, line: usize, col: usize) -> FnDecl {
+    return FnDecl { name: name, params: List.new(), ret: "()", type_params: List.new(), body: List.new(), tail: new_ex("unit", line, col), requires_exprs: List.new(), ensures_exprs: List.new(), line: line, col: col, pub_visibility: false, is_unsafe: false };
+}
+
+pub fn new_import(path: Text, line: usize, col: usize) -> ImportDecl {
+    var alias = path;
+    let parts = path.split(".");
+    if (!parts.is_empty()) {
+        alias = parts.get(parts.len() - 1) ?? path;
+    }
+    return ImportDecl { path: path, alias: alias, line: line, col: col };
+}
+
+pub fn new_alias(name: Text, ty: Text, line: usize, col: usize) -> AliasDecl {
+    return AliasDecl { name: name, ty: ty, line: line, col: col };
+}
+
+pub fn new_test(name: Text, line: usize, col: usize) -> TestDecl {
+    return TestDecl { name: name, body: List.new(), tail: new_ex("unit", line, col), line: line, col: col };
+}
+
+pub fn new_module(name: Text, path: Text) -> Module {
+    return Module { name: name, path: path, imports: List.new(), structs: List.new(), enums: List.new(), fns: List.new(), consts: List.new(), aliases: List.new(), tests: List.new(), statics: List.new() };
+}
+
+pub fn new_block(line: usize, col: usize) -> Block {
+    return Block { stmts: List.new(), tail: new_ex("unit", line, col) };
+}
+
+pub fn new_program(entry: Text, stdlib: Text) -> Program {
+    return Program { modules: List.new(), entry: entry, stdlib: stdlib };
+}

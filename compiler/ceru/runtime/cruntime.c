@@ -168,6 +168,8 @@ CrValue cr_bytes(const unsigned char *data, size_t len) {
     v.tag = CR_BYTES;
     v.u.bytes = (CrBytes *)cr_alloc(sizeof(CrBytes));
     v.u.bytes->len = len;
+    v.u.bytes->cap = len;
+    v.u.bytes->growable = 1;
     v.u.bytes->data = (unsigned char *)cr_alloc(len ? len : 1);
     if (len) memcpy(v.u.bytes->data, data, len);
     return v;
@@ -180,6 +182,8 @@ CrValue cr_bytes_view(const unsigned char *data, size_t len) {
     v.tag = CR_BYTES;
     v.u.bytes = (CrBytes *)cr_alloc(sizeof(CrBytes));
     v.u.bytes->len = len;
+    v.u.bytes->cap = len;
+    v.u.bytes->growable = 0;
     v.u.bytes->data = (unsigned char *)(uintptr_t)data;
     return v;
 }
@@ -1129,13 +1133,16 @@ static int int_fits_target(long long value, const char *target) {
     int is_signed = 0;
     int bits = target_int_bits(target, &is_signed);
     if (!bits) return 1;
+    if (bits >= 64) {
+        if (is_signed) return 1;
+        return value >= 0;
+    }
     if (is_signed) {
         long long lo = -(1LL << (bits - 1));
         long long hi = (1LL << (bits - 1)) - 1;
         return value >= lo && value <= hi;
     }
     if (value < 0) return 0;
-    if (bits >= 64) return 1;
     unsigned long long hi = (1ULL << bits) - 1;
     return (unsigned long long)value <= hi;
 }
@@ -1453,8 +1460,22 @@ static CrValue bytes_method(CrValue recv, const char *name, CrValue *args, size_
     if (strcmp(name, "push") == 0) {
         CrValue v = arg_at(args, argc, 0);
         if (v.tag != CR_INT) cr_fail("R0007", "Bytes.push expects an integer");
-        b->data = (unsigned char *)realloc(b->data, b->len + 1);
-        if (!b->data) cr_fail("R0007", "out of memory");
+        if (!b->growable) {
+            size_t cap = b->cap ? b->cap * 2 : 64;
+            if (cap <= b->len) cap = b->len + 1;
+            unsigned char *data = (unsigned char *)cr_alloc(cap);
+            if (b->len) memcpy(data, b->data, b->len);
+            b->data = data;
+            b->cap = cap;
+            b->growable = 1;
+        } else if (b->len == b->cap) {
+            size_t cap = b->cap ? b->cap * 2 : 64;
+            if (cap <= b->len) cap = b->len + 1;
+            unsigned char *data = (unsigned char *)realloc(b->data, cap);
+            if (!data) cr_fail("R0007", "out of memory");
+            b->data = data;
+            b->cap = cap;
+        }
         b->data[b->len++] = (unsigned char)(v.u.i & 0xff);
         return cr_unit();
     }
