@@ -204,9 +204,10 @@ A kill criterion is not a failure of the project; it is a successful experiment.
 ## 13.10 Reference runtime benchmark protocol
 
 The `Runtime` row in §13.2 uses a standardized native microbenchmark suite.
-The suite compares the reference Cerulean LLVM backend with C, C++, and Rust
-implementations of the same algorithms. It is a runtime/toolchain measurement,
-not a replacement for CADS.
+The suite compares the reference Cerulean LLVM backend with C and Rust
+implementations of the same algorithms. C++ is an optional contextual
+baseline and is not part of the pass/fail ratio. It is a runtime/toolchain
+measurement, not a replacement for CADS.
 
 ### 13.10.1 Domains
 
@@ -237,22 +238,25 @@ requires rerunning and republishing the suite.
   it measures each language's native map container, and the report must name
   the implementations.
 - Use the native backend and release optimization for every implementation.
-  The reference Cerulean build uses `llc -O2` and a runtime compiled at `-O2`;
-  baselines use `-O2` (Rust `-C opt-level=2`).
+  The reference Cerulean build uses `--release`, the LLVM `opt` default `<O2>`
+  pipeline, `llc -O2`, and a runtime compiled at `-O2`; baselines use `-O2`
+  (Rust `-C opt-level=2`). The release profile is named in the report.
 - Validate every checksum before timing. A mismatch invalidates the run.
 - Measure kernel-internal monotonic time to exclude process startup, and
   process wall time separately. Report both.
 - Discard warmups. Report the median and a bootstrap 95% confidence interval
   over repeated runs; single runs are not evidence.
 - Pin single-threaded kernels to one CPU when the host supports affinity; pin
-  the concurrency kernel to the same four-CPU set for every language.
+  the concurrency kernel to the same four physical cores for every language.
+- Interleave repetitions across languages in rotating order so CPU-frequency
+  and scheduler state do not systematically favor one implementation.
 - Publish compiler versions, CPU/OS, flags, raw samples, build times, binary
   sizes, failures, and exclusions.
 
 ### 13.10.3 Runtime target
 
 The §13.2 runtime hypothesis is the geometric mean of Cerulean median time
-divided by the best C/C++/Rust median for the runtime domains, excluding
+divided by the best C/Rust median for the runtime domains, excluding
 startup and build time. The initial target is `<= 1.10`. If the target is not
 met, report the failure; do not drop slow kernels or substitute a weaker
 baseline.

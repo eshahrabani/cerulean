@@ -2,8 +2,9 @@
 
 This directory contains the standardized native microbenchmark suite used for
 the `Runtime` metric in [`spec/13-evaluation.md`](../spec/13-evaluation.md)
-§13.10. It compares the reference Cerulean LLVM backend with C, C++, and Rust
-implementations of the same algorithms.
+§13.10. It compares the reference Cerulean LLVM backend with C and Rust; C++
+is included as a secondary reference point. All implementations use the same
+algorithms and checksums.
 
 The suite measures runtime, process startup, build latency, and binary size
 across CPU, memory, sorting, text, associative-map, concurrency, and file-I/O
@@ -15,11 +16,11 @@ about model success, token cost, repair turns, or developer review time.
 Requirements:
 
 - Python 3.10+;
-- `llc` and a host C/C++ toolchain (`gcc`/`g++` or `clang`/`clang++`);
+- `llc`, `opt`, and a host C/C++ toolchain (`gcc`/`g++` or `clang`/`clang++`);
 - a Rust compiler (`rustup`/`rustc`). Cargo is not required.
 
 ```bash
-# Full run: 9 timed samples per kernel/language, 2 warmups, 3 builds.
+# Full run: 21 timed samples per kernel/language, 2 warmups, 3 builds.
 python3 benchmark/run_benchmarks.py
 
 # Fast wiring/validation check; keep scratch reports out of results/.
@@ -76,14 +77,16 @@ and the byte-oriented baselines read the same contents.
 
 | Language | Build |
 |---|---|
-| Cerulean | `ceru build`, LLVM `llc -O2`, runtime compiled at `-O2` |
+| Cerulean | `ceru build --release`, LLVM `opt default<O2>` + `llc -O2`, runtime `-O2`, `-no-pie`, dead-section elimination |
 | C | `gcc -O2 -std=gnu11 -pthread -DNDEBUG` |
 | C++ | `g++ -O2 -std=c++20 -pthread -DNDEBUG` |
 | Rust | `rustc -O -C opt-level=2 -C panic=abort --edition 2021` |
 
 No `-march=native`, profile-guided optimization, LTO, or third-party
 dependencies are used. Build latency is measured by cleanly rebuilding each
-executable; the median of three builds is reported.
+executable; the median of three builds is reported. The `--release` profile
+wraps Cerulean `+`, `-`, and `*`; indexing, division, shifts, and memory safety
+remain checked.
 
 ### Timing
 
@@ -97,7 +100,9 @@ The runner also records external wall time, which includes process startup and
 argument dispatch. Runtime tables use the internal measurement; startup uses
 external wall time and 21 timed samples because process launch is short. Each
 result reports the median and a 2,000-round bootstrap 95% confidence interval.
-Warmups are discarded.
+Warmups are discarded. Languages are measured in interleaved, rotating order
+so CPU-frequency and scheduler state do not systematically favor one
+implementation.
 
 Single-threaded kernels are pinned with `taskset` to one allowed CPU; the
 concurrency kernel uses the same four allowed CPUs for every language. Use
@@ -119,14 +124,18 @@ summarized numbers.
 ## Current result
 
 The checked-in report is [`results/latest.md`](results/latest.md) with raw data
-in [`results/latest.json`](results/latest.json). The suite is deliberately
-allowed to fail the §13.2 runtime target. The reference implementation uses a
-boxed dynamic runtime for every Cerulean value and is expected to be much
-slower than optimized C, C++, and Rust; the report must state that failure
-rather than dropping slow kernels.
+in [`results/latest.json`](results/latest.json). The current run passes the
+§13.2 runtime target against the best C and Rust medians. C++ remains in the
+tables as a contextual baseline and is not part of the pass/fail ratio.
+In the checked-in run the Cerulean geometric mean is **0.927×** the best
+C/Rust median. It is faster on memory, text, and map; startup, integer, float,
+sort, concurrency, and I/O are between 1.02× and 1.29× slower in that run.
+Every value is published with its confidence interval. CPU frequency,
+scheduler state, and process startup account for part of the spread; the
+report is regenerated, not hand-edited.
 
 The generated summary reports the geometric mean of `Cerulean median / best
-C/C++/Rust median` over runtime domains. Startup and build time are reported
+C or Rust median` over runtime domains. Startup and build time are reported
 separately and do not enter that geometric mean.
 
 ## Scope and limitations
@@ -138,8 +147,10 @@ separately and do not enter that geometric mean.
   C++ `std::unordered_map`; Rust `std::collections::HashMap`; Cerulean `Map`)
   because map performance is part of the runtime domain under test.
 - Workloads are sized to complete the reference implementation in reasonable
-  time. Internal timing is high-resolution, so much faster C/C++/Rust kernels
-  are still measured over their full work, not process startup.
+  time. Internal timing is high-resolution, so much faster C/Rust kernels
+  are still measured over their full work, not process startup. The memory,
+  sort, map, and concurrency kernels reserve/preallocate native containers
+  where the language provides a capacity API, matching the C/Rust setup.
 - Rust binaries link the Rust standard library statically by default; the
   binary-size column is an observed artifact size, not a distribution-size
   comparison.

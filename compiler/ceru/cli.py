@@ -460,6 +460,8 @@ def _build_native(program, out, args):
     """Build with the selected native backend, defaulting to LLVM."""
     backend = _native_backend(args)
     if backend == "c":
+        if getattr(args, "release", False):
+            raise BackendError("--release is only implemented by the LLVM backend")
         return build_executable(program, out, cc=getattr(args, "cc", None), keep_c=getattr(args, "keep_c", False))
     try:
         return build_llvm_executable(
@@ -467,6 +469,7 @@ def _build_native(program, out, args):
             out,
             cc=getattr(args, "cc", None),
             keep_ir=getattr(args, "keep_ir", False),
+            release=getattr(args, "release", False),
         )
     except LLVMBackendError as exc:
         # Keep the C backend as a portability escape hatch when explicitly
@@ -600,7 +603,7 @@ def cmd_build(args) -> int:
         return 0
     if emit == "llvm":
         try:
-            lp = generate_llvm(outcome.program)
+            lp = generate_llvm(outcome.program, release=getattr(args, "release", False))
         except LLVMBackendError as exc:
             return _backend_fail(outcome, exc, json_mode)
         out = Path(args.out or "build/program.ll")
@@ -617,7 +620,7 @@ def cmd_build(args) -> int:
         }
         if args.repro:
             second = analyze(_paths(args), _options(args, fmt=False))
-            lp2 = generate_llvm(second.program)
+            lp2 = generate_llvm(second.program, release=getattr(args, "release", False))
             payload["reproducible"] = lp2.ir == lp.ir
             if not payload["reproducible"]:
                 if json_mode:
@@ -1350,6 +1353,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="check and run main")
     common(p)
     p.add_argument("--native", action="store_true", help="build and run the native executable")
+    p.add_argument("--release", action="store_true", help="use wrapping arithmetic in optimized native builds")
     p.add_argument("--backend", choices=["llvm", "c", "wasm"], default="llvm")
     p.add_argument("program_args", nargs="*")
 
@@ -1373,6 +1377,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-c", action="store_true")
     p.add_argument("--keep-ir", action="store_true")
     p.add_argument("--repro", action="store_true")
+    p.add_argument("--release", action="store_true", help="use wrapping arithmetic in optimized native builds")
 
     p = sub.add_parser("prove", help="prove contract clauses over linear arithmetic")
     common(p)

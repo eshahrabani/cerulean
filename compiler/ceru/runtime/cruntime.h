@@ -27,7 +27,8 @@ typedef enum {
     CR_RANGE,
     CR_CLOSURE,
     CR_MAP,
-    CR_SET
+    CR_SET,
+    CR_TASK
 } CrTag;
 
 typedef struct CrValue CrValue;
@@ -41,6 +42,7 @@ typedef struct CrRange CrRange;
 typedef struct CrClosure CrClosure;
 typedef struct CrMap CrMap;
 typedef struct CrSet CrSet;
+typedef struct CrTask CrTask;
 
 struct CrStr {
     size_t len;
@@ -56,6 +58,8 @@ struct CrSeq {
     size_t len;
     size_t cap;
     CrValue *items;
+    long long *i64_items; /* active when mode == 1 */
+    int mode;
 };
 
 struct CrSlice {
@@ -69,10 +73,20 @@ struct CrTuple {
 };
 
 struct CrMap {
-    size_t len;
-    size_t cap;
+    size_t len;       /* live entries */
+    size_t cap;       /* power-of-two slot count */
     CrValue *keys;
     CrValue *values;
+    unsigned char *states; /* 0 empty, 1 used, 2 tombstone */
+    size_t used;      /* occupied slots including tombstones */
+    int mode;         /* 1 when the fast int64 key/value representation is active */
+    size_t icap;
+    size_t iused;
+    long long *ikeys;
+    long long *ivalues;
+    unsigned char *istates;
+    size_t *order;      /* slot indices in insertion order */
+    size_t order_len;
 };
 
 struct CrSet {
@@ -116,6 +130,7 @@ struct CrValue {
         CrClosure *closure;
         CrMap *map;
         CrSet *set;
+        CrTask *task;
     } u;
 };
 
@@ -138,10 +153,21 @@ CrValue cr_char(unsigned int codepoint);
 CrValue cr_text(const char *text);
 CrValue cr_text_len(const char *text, size_t len);
 CrValue cr_text_str(CrStr *text);
+CrValue cr_text_owned(char *data, size_t len);
 CrValue cr_bytes(const unsigned char *data, size_t len);
 CrValue cr_bytes_new(void);
+CrValue cr_bytes_view(const unsigned char *data, size_t len);
 CrValue cr_seq_new(void);
+CrValue cr_i64seq_new(void);
+CrValue cr_i64seq_with_capacity(size_t count);
+CrValue cr_i64seq_filled(size_t count, long long value);
+void cr_i64seq_grow(CrSeq *seq);
 CrValue cr_seq_from(size_t len, CrValue *items);
+CrValue cr_map_new(void);
+CrValue cr_i64map_new(void);
+CrValue cr_i64map_with_capacity(size_t count);
+int cr_map_i64_get(CrMap *map, long long key, long long *out);
+void cr_map_i64_insert(CrMap *map, long long key, long long value);
 CrValue cr_tuple_new(size_t len, CrValue *items);
 CrValue cr_slice(CrValue value, size_t start, size_t end);
 CrValue cr_obj_new(const char *type, const char *variant, size_t len,

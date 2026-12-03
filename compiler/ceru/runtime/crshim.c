@@ -15,6 +15,14 @@
 
 typedef CrValue *CrH;
 
+/* The LLVM backend reads these layouts directly in its inline container
+ * fast paths. Fail at compile time rather than silently corrupting values. */
+_Static_assert(sizeof(CrValue) == 24, "LLVM backend assumes 24-byte CrValue");
+_Static_assert(offsetof(CrValue, u) == 8, "LLVM backend assumes CrValue.u at offset 8");
+_Static_assert(offsetof(CrSeq, items) == 16, "LLVM backend assumes CrSeq.items at offset 16");
+_Static_assert(offsetof(CrBytes, data) == 8, "LLVM backend assumes CrBytes.data at offset 8");
+_Static_assert(CR_INT == 2, "LLVM backend assumes CR_INT tag 2");
+
 static CrH crh_box(CrValue value) {
     CrH out = (CrH)malloc(sizeof(CrValue));
     if (!out) cr_fail("R0007", "out of memory");
@@ -29,8 +37,11 @@ static CrValue *crh_values(CrH *args, size_t argc) {
     return out;
 }
 
-CrH crh_unit(void) { return crh_box(cr_unit()); }
-CrH crh_bool(int value) { return crh_box(cr_bool(value)); }
+CrValue ceru_unit_value = { .tag = CR_UNIT };
+static CrValue crh_true_storage = { .tag = CR_BOOL, .u.b = 1 };
+static CrValue crh_false_storage = { .tag = CR_BOOL, .u.b = 0 };
+CrH crh_unit(void) { return &ceru_unit_value; }
+CrH crh_bool(int value) { return (value ? &crh_true_storage : &crh_false_storage); }
 CrH crh_int(int64_t value) { return crh_box(cr_int((long long)value)); }
 CrH crh_uint(uint64_t value) { return crh_box(cr_int((long long)value)); }
 CrH crh_float(double value) { return crh_box(cr_float(value)); }
@@ -60,6 +71,22 @@ void crh_assign(CrH cell, CrH value) {
 }
 
 CrH crh_seq_new(void) { return crh_box(cr_seq_new()); }
+CrH crh_i64seq_new(void) { return crh_box(cr_i64seq_new()); }
+CrH crh_i64seq_with_capacity(int64_t count) { return crh_box(cr_i64seq_with_capacity((size_t)count)); }
+CrH crh_i64seq_filled(int64_t count, int64_t value) { return crh_box(cr_i64seq_filled((size_t)count, (long long)value)); }
+CrH crh_i64map_new(void) { return crh_box(cr_i64map_new()); }
+CrH crh_i64map_with_capacity(int64_t count) { return crh_box(cr_i64map_with_capacity((size_t)count)); }
+int crh_i64map_get(CrMap *map, int64_t key, int64_t *out) {
+    long long value = 0;
+    if (!map || !cr_map_i64_get(map, (long long)key, &value)) return 0;
+    *out = (int64_t)value;
+    return 1;
+}
+void crh_i64map_insert(CrMap *map, int64_t key, int64_t value) {
+    if (!map) cr_fail("R0007", "map is null");
+    cr_map_i64_insert(map, (long long)key, (long long)value);
+}
+void crh_i64seq_grow(CrSeq *seq) { cr_i64seq_grow(seq); }
 CrH crh_seq_from(size_t len, CrH *items) {
     CrValue *values = crh_values(items, len);
     CrValue out = cr_seq_from(len, values);

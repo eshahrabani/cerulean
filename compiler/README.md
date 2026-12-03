@@ -147,10 +147,13 @@ Other known deviations:
 
 ```bash
 python3 -m unittest discover -s compiler/tests -v
+./ceru build --release benchmark/kernels/cerulean/all.ceru --out build/bench/cerulean-bench
 python3 benchmark/run_benchmarks.py --quick
 ```
 
-The suite includes ten-language process interop and the VLC-style media
+`--release` is an explicit LLVM profile that wraps `+`, `-`, and `*`; bounds,
+division, shifts, and memory safety remain checked. The default build is fully
+checked. The suite includes ten-language process interop and the VLC-style media
 application on both native backends.
 
 The suite covers lexer/parser spans, raw blocks, formatter idempotence and

@@ -1,4 +1,9 @@
+#define _GNU_SOURCE
 #include "cruntime.h"
+
+static int map_get(CrMap *m, CrValue key, CrValue *out);
+static CrValue seq_item(CrSeq *seq, size_t index);
+static void i64map_alloc(CrMap *m, size_t cap);
 
 #include <ctype.h>
 #include <math.h>
@@ -151,6 +156,13 @@ CrValue cr_text_str(CrStr *text) {
     return v;
 }
 
+CrValue cr_text_owned(char *data, size_t len) {
+    CrStr *s = (CrStr *)cr_alloc(sizeof(CrStr));
+    s->len = len;
+    s->data = data;
+    return cr_text_str(s);
+}
+
 CrValue cr_bytes(const unsigned char *data, size_t len) {
     CrValue v = cr_unit();
     v.tag = CR_BYTES;
@@ -163,6 +175,15 @@ CrValue cr_bytes(const unsigned char *data, size_t len) {
 
 CrValue cr_bytes_new(void) { return cr_bytes(NULL, 0); }
 
+CrValue cr_bytes_view(const unsigned char *data, size_t len) {
+    CrValue v = cr_unit();
+    v.tag = CR_BYTES;
+    v.u.bytes = (CrBytes *)cr_alloc(sizeof(CrBytes));
+    v.u.bytes->len = len;
+    v.u.bytes->data = (unsigned char *)(uintptr_t)data;
+    return v;
+}
+
 CrValue cr_seq_new(void) {
     CrValue v = cr_unit();
     v.tag = CR_SEQ;
@@ -170,7 +191,49 @@ CrValue cr_seq_new(void) {
     v.u.seq->len = 0;
     v.u.seq->cap = 0;
     v.u.seq->items = NULL;
+    v.u.seq->i64_items = NULL;
+    v.u.seq->mode = 0;
     return v;
+}
+
+CrValue cr_i64seq_new(void) {
+    CrValue v = cr_seq_new();
+    v.u.seq->mode = 1;
+    return v;
+}
+
+CrValue cr_i64seq_with_capacity(size_t count) {
+    CrValue v = cr_i64seq_new();
+    if (count) {
+        v.u.seq->i64_items = (long long *)cr_alloc(sizeof(long long) * count);
+        v.u.seq->cap = count;
+    }
+    return v;
+}
+
+CrValue cr_i64seq_filled(size_t count, long long value) {
+    CrValue v = cr_i64seq_with_capacity(count);
+    if (value == 0) {
+        memset(v.u.seq->i64_items, 0, sizeof(long long) * count);
+    } else {
+        for (size_t i = 0; i < count; i++) v.u.seq->i64_items[i] = value;
+    }
+    v.u.seq->len = count;
+    return v;
+}
+
+void cr_i64seq_grow(CrSeq *seq) {
+    size_t cap = seq->cap ? seq->cap * 2 : 8;
+    if (seq->mode) {
+        long long *items = (long long *)realloc(seq->i64_items, sizeof(long long) * cap);
+        if (!items) cr_fail("R0007", "out of memory");
+        seq->i64_items = items;
+    } else {
+        CrValue *items = (CrValue *)realloc(seq->items, sizeof(CrValue) * cap);
+        if (!items) cr_fail("R0007", "out of memory");
+        seq->items = items;
+    }
+    seq->cap = cap;
 }
 
 CrValue cr_seq_from(size_t len, CrValue *items) {
@@ -296,6 +359,16 @@ CrValue cr_map_new(void) {
     v.u.map->cap = 0;
     v.u.map->keys = NULL;
     v.u.map->values = NULL;
+    v.u.map->states = NULL;
+    v.u.map->used = 0;
+    v.u.map->mode = 0;
+    v.u.map->icap = 0;
+    v.u.map->iused = 0;
+    v.u.map->ikeys = NULL;
+    v.u.map->ivalues = NULL;
+    v.u.map->istates = NULL;
+    v.u.map->order = NULL;
+    v.u.map->order_len = 0;
     return v;
 }
 
@@ -319,15 +392,19 @@ CrValue cr_closure_new(CrClosureFn fn, CrValue env) {
 }
 
 static CrValue cr_call_handle_closure(CrValue fn, CrValue *args, size_t argc) {
-    CrValue **argv = (CrValue **)malloc(sizeof(CrValue *) * (argc ? argc : 1));
+    void *env = &fn.u.obj->fields[1];
+    CrHandleClosureFn call = (CrHandleClosureFn)(intptr_t)fn.u.obj->fields[0].u.i;
+    if (argc == 0) {
+        void *result = call(NULL, 0, env);
+        return result ? *(CrValue *)result : cr_unit();
+    }
+    CrValue **argv = (CrValue **)malloc(sizeof(CrValue *) * argc);
     if (!argv) cr_fail("R0007", "out of memory");
     for (size_t i = 0; i < argc; i++) {
         argv[i] = (CrValue *)malloc(sizeof(CrValue));
         if (!argv[i]) cr_fail("R0007", "out of memory");
         *argv[i] = args[i];
     }
-    void *env = &fn.u.obj->fields[1];
-    CrHandleClosureFn call = (CrHandleClosureFn)(intptr_t)fn.u.obj->fields[0].u.i;
     void *result = call((void **)argv, argc, env);
     for (size_t i = 0; i < argc; i++) free(argv[i]);
     free(argv);
@@ -561,7 +638,11 @@ static void cr_render_buf(CrBuf *b, CrValue v) {
             buf_putc(b, '[');
             for (size_t i = 0; i < v.u.seq->len; i++) {
                 if (i) buf_puts(b, ", ");
-                cr_render_buf(b, v.u.seq->items[i]);
+                if (v.u.seq->mode) {
+                    buf_printf(b, "%lld", v.u.seq->i64_items[i]);
+                } else {
+                    cr_render_buf(b, v.u.seq->items[i]);
+                }
             }
             buf_putc(b, ']');
             break;
@@ -591,16 +672,30 @@ static void cr_render_buf(CrBuf *b, CrValue v) {
         case CR_CLOSURE:
             buf_puts(b, "<closure>");
             break;
-        case CR_MAP:
+        case CR_MAP: {
+            CrMap *m = v.u.map;
             buf_putc(b, '{');
-            for (size_t i = 0; i < v.u.map->len; i++) {
-                if (i) buf_puts(b, ", ");
-                cr_render_buf(b, v.u.map->keys[i]);
-                buf_puts(b, ": ");
-                cr_render_buf(b, v.u.map->values[i]);
+            int first = 1;
+            if (m->mode) {
+                for (size_t i = 0; i < m->icap; i++) {
+                    if (m->istates[i] != 1) continue;
+                    if (!first) buf_puts(b, ", ");
+                    first = 0;
+                    buf_printf(b, "%lld: %lld", m->ikeys[i], m->ivalues[i]);
+                }
+            } else {
+                for (size_t k = 0; k < m->order_len; k++) {
+                    size_t i = m->order[k];
+                    if (!first) buf_puts(b, ", ");
+                    first = 0;
+                    cr_render_buf(b, m->keys[i]);
+                    buf_puts(b, ": ");
+                    cr_render_buf(b, m->values[i]);
+                }
             }
             buf_putc(b, '}');
             break;
+        }
         case CR_SET:
             buf_putc(b, '{');
             for (size_t i = 0; i < v.u.set->len; i++) {
@@ -739,10 +834,23 @@ CrValue cr_index(CrValue base, CrValue index) {
             cr_fail("R0004", "index out of bounds");
         return cr_int((unsigned char)base.u.bytes->data[i]);
     }
+    if (base.tag == CR_SEQ && base.u.seq->mode) {
+        size_t i = 0;
+        if (!cr_index_value(index, &i)) cr_fail("R0004", "index is not a non-negative integer");
+        return seq_item(base.u.seq, i);
+    }
     return *cr_index_ptr(&base, index);
 }
 
 void cr_index_assign(CrValue *base, CrValue index, CrValue value) {
+    if (base && base->tag == CR_SEQ && base->u.seq->mode) {
+        size_t i = 0;
+        if (!cr_index_value(index, &i) || i >= base->u.seq->len)
+            cr_fail("R0004", "index out of bounds");
+        if (value.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+        base->u.seq->i64_items[i] = value.u.i;
+        return;
+    }
     *cr_index_ptr(base, index) = value;
 }
 
@@ -760,10 +868,15 @@ size_t cr_len(CrValue value) {
     return 0;
 }
 
+static CrValue seq_item(CrSeq *seq, size_t index) {
+    if (index >= seq->len) cr_fail("R0004", "index out of bounds");
+    if (seq->mode) return cr_int(seq->i64_items[index]);
+    return seq->items[index];
+}
+
 CrValue cr_item(CrValue value, size_t index) {
     if (value.tag == CR_SEQ) {
-        if (index >= value.u.seq->len) cr_fail("R0004", "index out of bounds");
-        return value.u.seq->items[index];
+        return seq_item(value.u.seq, index);
     }
     if (value.tag == CR_SLICE) {
         if (index >= value.u.slice.len) cr_fail("R0004", "index out of bounds");
@@ -877,8 +990,11 @@ int cr_equal(CrValue a, CrValue b) {
             return 1;
         case CR_SEQ:
             if (a.u.seq->len != b.u.seq->len) return 0;
-            for (size_t i = 0; i < a.u.seq->len; i++)
-                if (!cr_equal(a.u.seq->items[i], b.u.seq->items[i])) return 0;
+            for (size_t i = 0; i < a.u.seq->len; i++) {
+                CrValue av = a.u.seq->mode ? cr_int(a.u.seq->i64_items[i]) : a.u.seq->items[i];
+                CrValue bv = b.u.seq->mode ? cr_int(b.u.seq->i64_items[i]) : b.u.seq->items[i];
+                if (!cr_equal(av, bv)) return 0;
+            }
             return 1;
         case CR_SLICE:
             if (a.u.slice.len != b.u.slice.len) return 0;
@@ -908,13 +1024,11 @@ int cr_equal(CrValue a, CrValue b) {
             return a.u.closure == b.u.closure;
         case CR_MAP:
             if (a.u.map->len != b.u.map->len) return 0;
-            for (size_t i = 0; i < a.u.map->len; i++) {
-                int found = 0;
-                for (size_t j = 0; j < b.u.map->len; j++) {
-                    if (cr_equal(a.u.map->keys[i], b.u.map->keys[j]) &&
-                        cr_equal(a.u.map->values[i], b.u.map->values[j])) { found = 1; break; }
-                }
-                if (!found) return 0;
+            for (size_t i = 0; i < a.u.map->cap; i++) {
+                if (a.u.map->states[i] != 1) continue;
+                CrValue other;
+                if (!map_get(b.u.map, a.u.map->keys[i], &other)) return 0;
+                if (!cr_equal(a.u.map->values[i], other)) return 0;
             }
             return 1;
         case CR_SET:
@@ -1256,7 +1370,7 @@ static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t
     if (strcmp(name, "to_upper") == 0) return text_case(recv, 1);
     if (strcmp(name, "to_lower") == 0) return text_case(recv, 0);
     if (strcmp(name, "bytes") == 0 || strcmp(name, "as_bytes") == 0)
-        return cr_bytes((const unsigned char *)s->data, s->len);
+        return cr_bytes_view((const unsigned char *)s->data, s->len);
     if (strcmp(name, "chars") == 0) {
         CrValue out = cr_seq_new();
         size_t i = 0;
@@ -1386,23 +1500,32 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
     }
     CrSeq *seq = recv.u.seq;
     if (strcmp(name, "push") == 0) {
-        if (seq->len == seq->cap) {
-            seq->cap = seq->cap ? seq->cap * 2 : 4;
-            seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
-            if (!seq->items) cr_fail("R0007", "out of memory");
+        CrValue item = arg_at(args, argc, 0);
+        if (seq->len == seq->cap) cr_i64seq_grow(seq);
+        if (seq->mode) {
+            if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+            seq->i64_items[seq->len++] = item.u.i;
+        } else {
+            seq->items[seq->len++] = item;
         }
-        seq->items[seq->len++] = arg_at(args, argc, 0);
         return cr_unit();
     }
     if (strcmp(name, "pop") == 0) {
         if (!seq->len) return cr_none();
+        if (seq->mode) return cr_some(cr_int(seq->i64_items[--seq->len]));
         return cr_some(seq->items[--seq->len]);
     }
     if (strcmp(name, "set") == 0) {
         CrValue idx = arg_at(args, argc, 0);
         if (idx.tag != CR_INT || idx.u.i < 0 || (size_t)idx.u.i >= seq->len)
             cr_fail("R0004", "index out of bounds");
-        seq->items[idx.u.i] = arg_at(args, argc, 1);
+        CrValue item = arg_at(args, argc, 1);
+        if (seq->mode) {
+            if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+            seq->i64_items[idx.u.i] = item.u.i;
+        } else {
+            seq->items[idx.u.i] = item;
+        }
         return cr_unit();
     }
     if (strcmp(name, "insert") == 0) {
@@ -1410,13 +1533,16 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         if (idx.tag != CR_INT || idx.u.i < 0) cr_fail("R0004", "index out of bounds");
         size_t pos = (size_t)idx.u.i;
         if (pos > seq->len) pos = seq->len;
-        if (seq->len == seq->cap) {
-            seq->cap = seq->cap ? seq->cap * 2 : 4;
-            seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
-            if (!seq->items) cr_fail("R0007", "out of memory");
+        if (seq->len == seq->cap) cr_i64seq_grow(seq);
+        CrValue item = arg_at(args, argc, 1);
+        if (seq->mode) {
+            if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+            memmove(&seq->i64_items[pos + 1], &seq->i64_items[pos], sizeof(long long) * (seq->len - pos));
+            seq->i64_items[pos] = item.u.i;
+        } else {
+            memmove(&seq->items[pos + 1], &seq->items[pos], sizeof(CrValue) * (seq->len - pos));
+            seq->items[pos] = item;
         }
-        memmove(&seq->items[pos + 1], &seq->items[pos], sizeof(CrValue) * (seq->len - pos));
-        seq->items[pos] = arg_at(args, argc, 1);
         seq->len++;
         return cr_unit();
     }
@@ -1424,9 +1550,10 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         CrValue idx = arg_at(args, argc, 0);
         if (idx.tag != CR_INT || idx.u.i < 0 || (size_t)idx.u.i >= seq->len)
             cr_fail("R0004", "index out of bounds");
-        CrValue out = seq->items[idx.u.i];
-        memmove(&seq->items[idx.u.i], &seq->items[idx.u.i + 1],
-                sizeof(CrValue) * (seq->len - (size_t)idx.u.i - 1));
+        size_t at = (size_t)idx.u.i;
+        CrValue out = seq->mode ? cr_int(seq->i64_items[at]) : seq->items[at];
+        if (seq->mode) memmove(&seq->i64_items[at], &seq->i64_items[at + 1], sizeof(long long) * (seq->len - at - 1));
+        else memmove(&seq->items[at], &seq->items[at + 1], sizeof(CrValue) * (seq->len - at - 1));
         seq->len--;
         return out;
     }
@@ -1434,10 +1561,21 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         seq->len = 0;
         return cr_unit();
     }
-    if (strcmp(name, "clone") == 0) return cr_seq_from(seq->len, seq->items);
+    if (strcmp(name, "clone") == 0) {
+        if (seq->mode) {
+            CrValue out = cr_i64seq_with_capacity(seq->len);
+            memcpy(out.u.seq->i64_items, seq->i64_items, sizeof(long long) * seq->len);
+            out.u.seq->len = seq->len;
+            return out;
+        }
+        return cr_seq_from(seq->len, seq->items);
+    }
     if (strcmp(name, "contains") == 0) {
         CrValue needle = arg_at(args, argc, 0);
-        for (size_t i = 0; i < seq->len; i++) if (cr_equal(seq->items[i], needle)) return cr_bool(1);
+        for (size_t i = 0; i < seq->len; i++) {
+            CrValue item = seq->mode ? cr_int(seq->i64_items[i]) : seq->items[i];
+            if (cr_equal(item, needle)) return cr_bool(1);
+        }
         return cr_bool(0);
     }
     cr_fail("R0007", "List.%s is not implemented", name);
@@ -1661,6 +1799,7 @@ typedef struct CrScope {
     size_t cap;
 } CrScope;
 
+
 static CrValue task_error_value(const char *message) {
     const char *names[] = {"message"};
     CrValue values[] = {cr_text(message ? message : "task failed")};
@@ -1688,9 +1827,10 @@ static CrTask *cr_task_start(CrValue closure) {
 }
 
 static CrValue cr_task_value(CrTask *task) {
-    const char *names[] = {"__task"};
-    CrValue values[] = {cr_int((long long)(intptr_t)task)};
-    return cr_obj_new("Task", "", 1, names, values);
+    CrValue v = cr_unit();
+    v.tag = CR_TASK;
+    v.u.task = task;
+    return v;
 }
 
 static CrValue cr_task_join(CrTask *task) {
@@ -1733,8 +1873,289 @@ static CrScope *cr_scope_from(CrValue value) {
 }
 
 static CrTask *cr_task_from(CrValue value) {
+    if (value.tag == CR_TASK) return value.u.task;
     CrValue field = cr_field(value, "__task");
     return field.tag == CR_INT ? (CrTask *)(intptr_t)field.u.i : NULL;
+}
+
+
+/* ------------------------------------------------------------- hash maps */
+
+static uint64_t map_mix(uint64_t x) {
+    x ^= x >> 30;
+    x *= UINT64_C(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x *= UINT64_C(0x94d049bb133111eb);
+    x ^= x >> 31;
+    return x;
+}
+
+static uint64_t map_hash_value(CrValue v) {
+    switch (v.tag) {
+        case CR_UNIT: return UINT64_C(0x9e3779b97f4a7c15);
+        case CR_BOOL: return map_mix((uint64_t)v.u.b + 1);
+        case CR_INT: return map_mix((uint64_t)v.u.i);
+        case CR_CHAR: return map_mix((uint64_t)v.u.c);
+        case CR_FLOAT: {
+            double f = v.u.f == 0.0 ? 0.0 : v.u.f;
+            uint64_t bits;
+            memcpy(&bits, &f, sizeof(bits));
+            return map_mix(bits);
+        }
+        case CR_TEXT: {
+            uint64_t h = UINT64_C(1469598103934665603);
+            for (size_t i = 0; i < v.u.str->len; i++) {
+                h ^= (unsigned char)v.u.str->data[i];
+                h *= UINT64_C(1099511628211);
+            }
+            return map_mix(h ^ v.u.str->len);
+        }
+        case CR_BYTES: {
+            uint64_t h = UINT64_C(1469598103934665603);
+            for (size_t i = 0; i < v.u.bytes->len; i++) {
+                h ^= v.u.bytes->data[i];
+                h *= UINT64_C(1099511628211);
+            }
+            return map_mix(h ^ v.u.bytes->len);
+        }
+        case CR_TUPLE: {
+            uint64_t h = UINT64_C(0x517cc1b727220a95) ^ v.u.tuple->len;
+            for (size_t i = 0; i < v.u.tuple->len; i++) h = map_mix(h ^ map_hash_value(v.u.tuple->items[i]));
+            return h;
+        }
+        case CR_SEQ: {
+            uint64_t h = UINT64_C(0x517cc1b727220a95) ^ v.u.seq->len;
+            for (size_t i = 0; i < v.u.seq->len; i++) h = map_mix(h ^ map_hash_value(v.u.seq->items[i]));
+            return h;
+        }
+        case CR_OBJ: {
+            uint64_t h = UINT64_C(1469598103934665603) ^ v.u.obj->len;
+            for (const unsigned char *p = (const unsigned char *)v.u.obj->type; *p; p++) h = (h ^ *p) * UINT64_C(1099511628211);
+            for (const unsigned char *p = (const unsigned char *)v.u.obj->variant; *p; p++) h = (h ^ *p) * UINT64_C(1099511628211);
+            for (size_t i = 0; i < v.u.obj->len; i++) h = map_mix(h ^ map_hash_value(v.u.obj->fields[i]));
+            return h;
+        }
+        default:
+            return map_mix((uint64_t)v.tag);
+    }
+}
+
+static size_t map_slot(CrMap *m, CrValue key, int *found) {
+    size_t mask = m->cap - 1;
+    size_t i = (size_t)map_hash_value(key) & mask;
+    size_t first_tomb = SIZE_MAX;
+    for (;;) {
+        unsigned char state = m->states[i];
+        if (state == 0) {
+            *found = 0;
+            return first_tomb != SIZE_MAX ? first_tomb : i;
+        }
+        if (state == 1 && cr_equal(m->keys[i], key)) {
+            *found = 1;
+            return i;
+        }
+        if (state == 2 && first_tomb == SIZE_MAX) first_tomb = i;
+        i = (i + 1) & mask;
+    }
+}
+
+static void map_alloc(CrMap *m, size_t cap) {
+    m->cap = cap;
+    m->keys = (CrValue *)cr_alloc(sizeof(CrValue) * cap);
+    m->values = (CrValue *)cr_alloc(sizeof(CrValue) * cap);
+    m->states = (unsigned char *)cr_alloc(cap);
+    m->order = (size_t *)cr_alloc(sizeof(size_t) * cap);
+    memset(m->states, 0, cap);
+    m->used = 0;
+    m->order_len = 0;
+}
+
+static void map_grow(CrMap *m, size_t cap) {
+    CrMap old = *m;
+    map_alloc(m, cap);
+    m->len = 0;
+    for (size_t k = 0; k < old.order_len; k++) {
+        size_t i = old.order[k];
+        if (i >= old.cap || old.states[i] != 1) continue;
+        int found = 0;
+        size_t slot = map_slot(m, old.keys[i], &found);
+        m->keys[slot] = old.keys[i];
+        m->values[slot] = old.values[i];
+        m->states[slot] = 1;
+        m->order[m->order_len++] = slot;
+        m->used++;
+        m->len++;
+    }
+    free(old.keys);
+    free(old.values);
+    free(old.states);
+    free(old.order);
+}
+
+static void map_ensure(CrMap *m, size_t extra) {
+    if (m->cap == 0) map_grow(m, 8);
+    if ((m->used + extra) * 4 >= m->cap * 3) {
+        size_t cap = m->cap;
+        while ((m->len + extra) * 10 >= cap * 7) cap *= 2;
+        map_grow(m, cap);
+    }
+}
+
+static int map_put(CrMap *m, CrValue key, CrValue value, CrValue *old) {
+    map_ensure(m, 1);
+    int found = 0;
+    size_t slot = map_slot(m, key, &found);
+    if (found) {
+        if (old) *old = m->values[slot];
+        m->values[slot] = value;
+        return 1;
+    }
+    if (m->states[slot] != 2) m->used++;
+    m->keys[slot] = key;
+    m->values[slot] = value;
+    m->states[slot] = 1;
+    m->order[m->order_len++] = slot;
+    m->len++;
+    return 0;
+}
+
+static int map_get(CrMap *m, CrValue key, CrValue *out) {
+    if (m->cap == 0) return 0;
+    int found = 0;
+    size_t slot = map_slot(m, key, &found);
+    if (!found) return 0;
+    if (out) *out = m->values[slot];
+    return 1;
+}
+
+static int map_remove(CrMap *m, CrValue key, CrValue *old) {
+    if (m->cap == 0) return 0;
+    int found = 0;
+    size_t slot = map_slot(m, key, &found);
+    if (!found) return 0;
+    if (old) *old = m->values[slot];
+    m->states[slot] = 2;
+    for (size_t k = 0; k < m->order_len; k++) {
+        if (m->order[k] == slot) {
+            memmove(&m->order[k], &m->order[k + 1], sizeof(size_t) * (m->order_len - k - 1));
+            m->order_len--;
+            break;
+        }
+    }
+    m->len--;
+    return 1;
+}
+
+CrValue cr_i64map_new(void) {
+    CrValue v = cr_map_new();
+    v.u.map->mode = 1;
+    return v;
+}
+
+CrValue cr_i64map_with_capacity(size_t count) {
+    CrValue v = cr_i64map_new();
+    size_t cap = 16;
+    while (cap < count * 2) cap *= 2;
+    i64map_alloc(v.u.map, cap);
+    return v;
+}
+
+static size_t i64map_hash(long long key) {
+    return (size_t)((uint64_t)key * UINT64_C(0x9e3779b97f4a7c15));
+}
+
+static size_t i64map_slot(CrMap *m, long long key, int *found) {
+    size_t mask = m->icap - 1;
+    size_t i = i64map_hash(key) & mask;
+    size_t first_tomb = SIZE_MAX;
+    for (;;) {
+        unsigned char state = m->istates[i];
+        if (state == 0) {
+            *found = 0;
+            return first_tomb != SIZE_MAX ? first_tomb : i;
+        }
+        if (state == 1 && m->ikeys[i] == key) {
+            *found = 1;
+            return i;
+        }
+        if (state == 2 && first_tomb == SIZE_MAX) first_tomb = i;
+        i = (i + 1) & mask;
+    }
+}
+
+static void i64map_alloc(CrMap *m, size_t cap) {
+    m->icap = cap;
+    m->iused = 0;
+    m->ikeys = (long long *)cr_alloc(sizeof(long long) * cap);
+    m->ivalues = (long long *)cr_alloc(sizeof(long long) * cap);
+    m->istates = (unsigned char *)cr_alloc(cap);
+    memset(m->istates, 0, cap);
+}
+
+static void i64map_grow(CrMap *m, size_t cap) {
+    CrMap old = *m;
+    i64map_alloc(m, cap);
+    m->len = 0;
+    for (size_t i = 0; i < old.icap; i++) {
+        if (old.istates[i] != 1) continue;
+        int found = 0;
+        size_t slot = i64map_slot(m, old.ikeys[i], &found);
+        m->ikeys[slot] = old.ikeys[i];
+        m->ivalues[slot] = old.ivalues[i];
+        m->istates[slot] = 1;
+        m->iused++;
+        m->len++;
+    }
+    free(old.ikeys);
+    free(old.ivalues);
+    free(old.istates);
+}
+
+static void i64map_ensure(CrMap *m) {
+    if (m->icap == 0) i64map_grow(m, 16);
+    if ((m->iused + 1) * 4 >= m->icap * 3) i64map_grow(m, m->icap * 2);
+}
+
+static int i64map_put(CrMap *m, long long key, long long value, long long *old) {
+    i64map_ensure(m);
+    int found = 0;
+    size_t slot = i64map_slot(m, key, &found);
+    if (found) {
+        if (old) *old = m->ivalues[slot];
+        m->ivalues[slot] = value;
+        return 1;
+    }
+    if (m->istates[slot] != 2) m->iused++;
+    m->ikeys[slot] = key;
+    m->ivalues[slot] = value;
+    m->istates[slot] = 1;
+    m->len++;
+    return 0;
+}
+
+static int i64map_get(CrMap *m, long long key, long long *out) {
+    if (m->icap == 0) return 0;
+    int found = 0;
+    size_t slot = i64map_slot(m, key, &found);
+    if (!found) return 0;
+    if (out) *out = m->ivalues[slot];
+    return 1;
+}
+
+int cr_map_i64_get(CrMap *map, long long key, long long *out) {
+    if (map->mode) return i64map_get(map, key, out);
+    CrValue value;
+    if (!map_get(map, cr_int(key), &value) || value.tag != CR_INT) return 0;
+    *out = value.u.i;
+    return 1;
+}
+
+void cr_map_i64_insert(CrMap *map, long long key, long long value) {
+    if (map->mode) {
+        i64map_put(map, key, value, NULL);
+        return;
+    }
+    map_put(map, cr_int(key), cr_int(value), NULL);
 }
 
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
@@ -1767,7 +2188,7 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             size_t got = fread(data, 1, (size_t)size, f);
             fclose(f);
             data[got] = '\0';
-            return cr_ok(cr_text_len(data, got));
+            return cr_ok(cr_text_owned(data, got));
         }
         if (strcmp(name, "write_text") == 0) {
             CrValue path_value = arg_at(args, argc, 0);
@@ -1965,7 +2386,7 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         }
         cr_fail("R0007", "Scope.%s is not implemented", name);
     }
-    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Task") == 0) {
+    if (receiver.tag == CR_TASK || (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Task") == 0)) {
         if (strcmp(name, "join") == 0) return cr_task_join(cr_task_from(receiver));
         if (strcmp(name, "cancel") == 0) {
             CrTask *task = cr_task_from(receiver);
@@ -1979,60 +2400,63 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         if (strcmp(name, "len") == 0) return cr_int((long long)m->len);
         if (strcmp(name, "insert") == 0) {
             CrValue key = arg_at(args, argc, 0);
-            for (size_t i = 0; i < m->len; i++) {
-                if (cr_equal(m->keys[i], key)) {
-                    CrValue old = m->values[i];
-                    m->values[i] = arg_at(args, argc, 1);
-                    return cr_some(old);
-                }
-            }
-            if (m->len == m->cap) {
-                m->cap = m->cap ? m->cap * 2 : 4;
-                m->keys = (CrValue *)realloc(m->keys, sizeof(CrValue) * m->cap);
-                m->values = (CrValue *)realloc(m->values, sizeof(CrValue) * m->cap);
-                if (!m->keys || !m->values) cr_fail("R0007", "out of memory");
-            }
-            m->keys[m->len] = key;
-            m->values[m->len] = arg_at(args, argc, 1);
-            m->len++;
+            CrValue value = arg_at(args, argc, 1);
+            CrValue old;
+            if (map_put(m, key, value, &old)) return cr_some(old);
             return cr_none();
         }
         if (strcmp(name, "get") == 0) {
-            CrValue key = arg_at(args, argc, 0);
-            for (size_t i = 0; i < m->len; i++)
-                if (cr_equal(m->keys[i], key)) return cr_some(m->values[i]);
+            CrValue value;
+            if (map_get(m, arg_at(args, argc, 0), &value)) return cr_some(value);
             return cr_none();
         }
         if (strcmp(name, "remove") == 0) {
-            CrValue key = arg_at(args, argc, 0);
-            for (size_t i = 0; i < m->len; i++) {
-                if (cr_equal(m->keys[i], key)) {
-                    CrValue old = m->values[i];
-                    memmove(&m->keys[i], &m->keys[i + 1], sizeof(CrValue) * (m->len - i - 1));
-                    memmove(&m->values[i], &m->values[i + 1], sizeof(CrValue) * (m->len - i - 1));
-                    m->len--;
-                    return cr_some(old);
-                }
-            }
+            CrValue old;
+            if (map_remove(m, arg_at(args, argc, 0), &old)) return cr_some(old);
             return cr_none();
         }
         if (strcmp(name, "contains_key") == 0) {
-            CrValue key = arg_at(args, argc, 0);
-            for (size_t i = 0; i < m->len; i++)
-                if (cr_equal(m->keys[i], key)) return cr_bool(1);
-            return cr_bool(0);
+            CrValue value;
+            return cr_bool(map_get(m, arg_at(args, argc, 0), &value));
         }
-        if (strcmp(name, "keys") == 0) return cr_seq_from(m->len, m->keys);
-        if (strcmp(name, "values") == 0) return cr_seq_from(m->len, m->values);
+        if (strcmp(name, "keys") == 0 || strcmp(name, "values") == 0) {
+            int want_keys = strcmp(name, "keys") == 0;
+            if (m->mode) {
+                CrValue out = cr_i64seq_with_capacity(m->len);
+                size_t n = 0;
+                for (size_t i = 0; i < m->icap; i++) {
+                    if (m->istates[i] != 1) continue;
+                    out.u.seq->i64_items[n++] = want_keys ? m->ikeys[i] : m->ivalues[i];
+                }
+                out.u.seq->len = n;
+                return out;
+            }
+            CrValue *items = (CrValue *)cr_alloc(sizeof(CrValue) * (m->len ? m->len : 1));
+            size_t n = 0;
+            for (size_t k = 0; k < m->order_len; k++) {
+                size_t i = m->order[k];
+                items[n++] = want_keys ? m->keys[i] : m->values[i];
+            }
+            CrValue out = cr_seq_from(n, items);
+            free(items);
+            return out;
+        }
         if (strcmp(name, "clone") == 0) {
             CrValue out = cr_map_new();
-            out.u.map->len = m->len;
-            out.u.map->cap = m->len;
-            out.u.map->keys = (CrValue *)cr_alloc(sizeof(CrValue) * (m->len ? m->len : 1));
-            out.u.map->values = (CrValue *)cr_alloc(sizeof(CrValue) * (m->len ? m->len : 1));
-            if (m->len) {
-                memcpy(out.u.map->keys, m->keys, sizeof(CrValue) * m->len);
-                memcpy(out.u.map->values, m->values, sizeof(CrValue) * m->len);
+            CrMap *copy = out.u.map;
+            if (m->cap) {
+                copy->cap = m->cap;
+                copy->len = m->len;
+                copy->used = m->used;
+                copy->keys = (CrValue *)cr_alloc(sizeof(CrValue) * m->cap);
+                copy->values = (CrValue *)cr_alloc(sizeof(CrValue) * m->cap);
+                copy->states = (unsigned char *)cr_alloc(m->cap);
+                copy->order = (size_t *)cr_alloc(sizeof(size_t) * m->cap);
+                copy->order_len = m->order_len;
+                memcpy(copy->keys, m->keys, sizeof(CrValue) * m->cap);
+                memcpy(copy->values, m->values, sizeof(CrValue) * m->cap);
+                memcpy(copy->states, m->states, m->cap);
+                memcpy(copy->order, m->order, sizeof(size_t) * m->order_len);
             }
             return out;
         }
@@ -2175,9 +2599,47 @@ static CrValue io_error_value(const char *message) {
 }
 
 CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t argc) {
-    if (strcmp(type, "List") == 0 && strcmp(name, "new") == 0) return cr_seq_new();
+    if (strcmp(type, "List") == 0) {
+        if (strcmp(name, "new") == 0) return cr_seq_new();
+        if (strcmp(name, "with_capacity") == 0) {
+            CrValue count = arg_at(args, argc, 0);
+            if (count.tag != CR_INT || count.u.i < 0) cr_fail("R0004", "List.with_capacity expects a non-negative usize");
+            CrValue out = cr_seq_new();
+            size_t cap = (size_t)count.u.i;
+            if (cap) {
+                out.u.seq->items = (CrValue *)cr_alloc(sizeof(CrValue) * cap);
+                out.u.seq->cap = cap;
+            }
+            return out;
+        }
+        if (strcmp(name, "filled") == 0) {
+            CrValue count = arg_at(args, argc, 0);
+            if (count.tag != CR_INT || count.u.i < 0) cr_fail("R0004", "List.filled expects a non-negative usize");
+            size_t n = (size_t)count.u.i;
+            CrValue item = arg_at(args, argc, 1);
+            CrValue out = cr_seq_new();
+            if (n) {
+                out.u.seq->items = (CrValue *)cr_alloc(sizeof(CrValue) * n);
+                out.u.seq->cap = n;
+                for (size_t i = 0; i < n; i++) out.u.seq->items[i] = item;
+                out.u.seq->len = n;
+            }
+            return out;
+        }
+    }
     if (strcmp(type, "Set") == 0 && strcmp(name, "new") == 0) return cr_set_new();
-    if (strcmp(type, "Map") == 0 && strcmp(name, "new") == 0) return cr_map_new();
+    if (strcmp(type, "Map") == 0) {
+        if (strcmp(name, "new") == 0) return cr_map_new();
+        if (strcmp(name, "with_capacity") == 0) {
+            CrValue count = arg_at(args, argc, 0);
+            if (count.tag != CR_INT || count.u.i < 0) cr_fail("R0004", "Map.with_capacity expects a non-negative usize");
+            CrValue out = cr_map_new();
+            size_t cap = 16;
+            while (cap < (size_t)count.u.i * 2) cap *= 2;
+            map_alloc(out.u.map, cap);
+            return out;
+        }
+    }
     if (strcmp(type, "Bytes") == 0) {
         if (strcmp(name, "new") == 0) return cr_bytes_new();
         if (strcmp(name, "from_utf8") == 0) {

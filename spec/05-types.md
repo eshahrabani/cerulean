@@ -255,6 +255,7 @@ There is no general RTTI, no reflection, and no `eval`. User types can implement
 ## 5.9 Numeric semantics
 
 - Integer arithmetic is checked in safe code. `+`, `-`, `*`, `/`, `%`, shifts, and conversions trap on overflow, division by zero, or invalid shift counts.
+- The explicit `ceru build --release` profile MAY lower `+`, `-`, and `*` on signed and unsigned integers to wrapping two's-complement operations. Release still checks indexing, division, remainders, shifts, and all memory operations, and is opt-in; the default profile remains fully checked. A report using release MUST name the profile.
 - Explicit alternatives are methods: `checked_add() -> Option[T]`, `wrapping_add() -> T`, `saturating_add() -> T`. There are no wrapping operators.
 - Indexing is checked and panics on out-of-bounds. `get(i) -> Option[T]` is the non-panicking form.
 - `as` is a lossless, total conversion only: widening integers, `u8` to `u16`, `f32` to `f64`, and similar. `i64` to `f64` is not allowed because it is not exact.

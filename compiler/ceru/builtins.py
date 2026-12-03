@@ -371,8 +371,15 @@ _FAKE_STDIN_METHODS = {
 }
 
 STATIC_METHODS = {
-    "List": {"new": _m("new", ret=list_type(type_param("T")), type_params=("T",), static=True, alloc=True)},
-    "Map": {"new": _m("new", ret=map_type(type_param("K"), type_param("V")), type_params=("K", "V"), static=True, alloc=True)},
+    "List": {
+        "new": _m("new", ret=list_type(type_param("T")), type_params=("T",), static=True, alloc=True),
+        "with_capacity": _m("with_capacity", (USIZE,), list_type(type_param("T")), type_params=("T",), static=True, alloc=True),
+        "filled": _m("filled", (USIZE, type_param("T")), list_type(type_param("T")), type_params=("T",), static=True, alloc=True),
+    },
+    "Map": {
+        "new": _m("new", ret=map_type(type_param("K"), type_param("V")), type_params=("K", "V"), static=True, alloc=True),
+        "with_capacity": _m("with_capacity", (USIZE,), map_type(type_param("K"), type_param("V")), type_params=("K", "V"), static=True, alloc=True),
+    },
     "Set": {"new": _m("new", ret=set_type(type_param("T")), type_params=("T",), static=True, alloc=True)},
     "Bytes": {"new": _m("new", ret=BYTES, static=True, alloc=True), "from_utf8": _m("from_utf8", (TEXT,), BYTES, static=True, alloc=True)},
     "Text": {"from_utf8": _m("from_utf8", (BYTES,), result_type(TEXT, IO_ERROR), static=True, alloc=True)},

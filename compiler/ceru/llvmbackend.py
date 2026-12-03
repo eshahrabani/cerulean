@@ -25,7 +25,7 @@ from .interp import decode_escapes
 from .pkgconfig import flags as pkg_config_flags
 from .model import ConstInfo, FnInfo, ForeignInfo, ProgramInfo, TypeDef
 from .source import Span
-from .types import INTEGER_TYPES, Type, display_type
+from .types import FLOAT_TYPES, INTEGER_TYPES, SIGNED, Type, display_type
 
 _RUNTIME_DIR = Path(__file__).with_name("runtime")
 
@@ -142,16 +142,33 @@ class _Decls:
         self.globals.append(text)
 
 
+@dataclass
+class Binding:
+    kind: str  # value | cell | slot | raw_value | raw_slot
+    loc: str
+    rep: str | None = None
+    ty: Type | None = None
+    container: str | None = None
+    items: str | None = None
+    length: str | None = None
+
+
 class IRFunction:
-    def __init__(self, gen: "LLVMGenerator", name: str, param_count: int):
+    def __init__(self, gen: "LLVMGenerator", name: str, param_count: int,
+                 param_types: list[str] | None = None, ret: str = "ptr",
+                 linkage: str = "internal", attrs: str = ""):
         self.gen = gen
         self.name = name
         self.lines: list[str] = []
         self.tmp = 0
         self.label_count = 0
         self.terminated = False
-        params = ", ".join(f"ptr %p{i}" for i in range(param_count))
-        self.lines.append(f"define ptr @{name}({params}) {{")
+        if param_types is None:
+            param_types = ["ptr"] * param_count
+        params = ", ".join(f"{ty} %p{i}" for i, ty in enumerate(param_types))
+        prefix = f"{linkage} " if linkage else ""
+        attr_text = f" {attrs}" if attrs else ""
+        self.lines.append(f"define {prefix}{ret} @{name}({params}){attr_text} {{")
         self.lines.append("entry:")
 
     def fresh(self, prefix: str = "v") -> str:
@@ -186,6 +203,21 @@ class IRFunction:
     def alloca_ptr(self, prefix: str = "slot") -> str:
         slot = self.fresh(prefix)
         self.emit(f"{slot} = alloca ptr")
+        return slot
+
+    def entry_alloca_ptr(self, prefix: str = "slot") -> str:
+        slot = self.fresh(prefix)
+        self.lines.insert(2, f"  {slot} = alloca ptr")
+        return slot
+
+    def entry_alloca_type(self, rep: str, prefix: str = "slot") -> str:
+        slot = self.fresh(prefix)
+        self.lines.insert(2, f"  {slot} = alloca {rep}")
+        return slot
+
+    def alloca_type(self, rep: str, prefix: str = "slot") -> str:
+        slot = self.fresh(prefix)
+        self.emit(f"{slot} = alloca {rep}")
         return slot
 
     def store(self, value: str, slot: str) -> None:
@@ -271,6 +303,14 @@ class LLVMGenerator:
         "crh_cell_set": ("void", ["ptr", "ptr"]),
         "crh_assign": ("void", ["ptr", "ptr"]),
         "crh_seq_new": ("ptr", []),
+        "crh_i64seq_grow": ("void", ["ptr"]),
+        "crh_i64seq_new": ("ptr", []),
+        "crh_i64seq_with_capacity": ("ptr", ["i64"]),
+        "crh_i64seq_filled": ("ptr", ["i64", "i64"]),
+        "crh_i64map_new": ("ptr", []),
+        "crh_i64map_with_capacity": ("ptr", ["i64"]),
+        "crh_i64map_get": ("i32", ["ptr", "i64", "ptr"]),
+        "crh_i64map_insert": ("void", ["ptr", "i64", "i64"]),
         "crh_seq_from": ("ptr", ["i64", "ptr"]),
         "crh_tuple_from": ("ptr", ["i64", "ptr"]),
         "crh_range": ("ptr", ["ptr", "ptr", "i32"]),
@@ -334,8 +374,9 @@ class LLVMGenerator:
         "crh_from_ptr": ("ptr", ["ptr"]),
     }
 
-    def __init__(self, program: ProgramInfo):
+    def __init__(self, program: ProgramInfo, release: bool = False):
         self.program = program
+        self.release = release
         self.decls = _Decls()
         self.defs: list[str] = []
         self.string_globals: list[str] = []
@@ -353,12 +394,20 @@ class LLVMGenerator:
         self.old_slots: dict[int, str] = {}
         self.loop_stack: list[tuple[str, str]] = []
         self.const_stack: set[str] = set()
+        self.raw_excluded: set[str] = set()
+        self.reassigned: set[str] = set()
+        self.nonnegative_vars: set[str] = set()
+        self.loop_nonnegative: set[str] = set()
+        self.native_fn_names: dict[str, str] = {}
+        self.native_ret_rep: str | None = None
+        self.native_ret_ty: Type | None = None
         self.libs: set[str] = set()
         self.c_sources: list[str] = []
         self.cxx_sources: list[str] = []
 
     # -- setup --------------------------------------------------------
     def declare_wrappers(self) -> None:
+        self.decls.declare_raw("@ceru_unit_value = external global [24 x i8]", "ceru_unit_value")
         for name, (ret, args) in sorted(self.WRAPPERS.items()):
             self.decls.declare(ret, name, args)
 
@@ -398,6 +447,14 @@ class LLVMGenerator:
         self.closure_exprs = nodes
         for i, node in enumerate(nodes):
             self.closure_names[id(node)] = f"ceru_closure_{i}"
+
+    def assign_native_functions(self) -> None:
+        for fn in sorted(self.program.functions.values(), key=lambda f: f.qualified):
+            if fn.decl is None or fn.is_foreign or fn.name == "main":
+                continue
+            old = self.fn_names.get(fn.qualified)
+            if old is not None:
+                self.native_fn_names[fn.qualified] = old + "_native"
 
     def find_main(self) -> FnInfo:
         candidates = [
@@ -477,7 +534,7 @@ class LLVMGenerator:
         return self.f.call("ptr", "crh_bool", [f"i32 {value}"])
 
     def unit(self) -> str:
-        return self.f.call("ptr", "crh_unit", [])
+        return "@ceru_unit_value"
 
     def i32_truth(self, value: str) -> str:
         return self.f.icmp_ne_i32(value)
@@ -488,19 +545,52 @@ class LLVMGenerator:
     def gen_scope_pop(self) -> None:
         self.scopes.pop()
 
-    def bind_value(self, name: str, value: str) -> None:
-        self.scopes[-1][name] = ("value", value)
+    def bind_value(self, name: str, value: str, ty: Type | None = None) -> None:
+        self.scopes[-1][name] = Binding("value", value, None, ty)
 
-    def bind_cell(self, name: str, cell: str) -> None:
-        self.scopes[-1][name] = ("cell", cell)
+    def bind_cell(self, name: str, cell: str, ty: Type | None = None) -> None:
+        self.scopes[-1][name] = Binding("cell", cell, None, ty)
 
-    def bind_local(self, name: str, value: str) -> None:
+    def bind_local(self, name: str, value: str, ty: Type | None = None) -> None:
         cell = self.f.call("ptr", "crh_cell_new", [f"ptr {value}"])
         slot = self.f.alloca_ptr("slot_" + _sanitize(name))
         self.f.store(cell, slot)
-        self.scopes[-1][name] = ("slot", slot)
+        self.scopes[-1][name] = Binding("slot", slot, None, ty)
 
-    def lookup(self, name: str) -> tuple[str, str] | None:
+    def bind_raw_value(self, name: str, value: str, rep: str, ty: Type) -> None:
+        self.scopes[-1][name] = Binding("raw_value", value, rep, ty)
+
+    def bind_raw_slot(self, name: str, slot: str, rep: str, ty: Type) -> None:
+        self.scopes[-1][name] = Binding("raw_slot", slot, rep, ty)
+
+    def cache_container(self, name: str, ty: Type | None = None) -> None:
+        found = self.lookup(name)
+        if found is None or found.container is not None:
+            return
+        if found.kind == "value":
+            handle = found.loc
+        elif found.kind == "cell":
+            handle = found.loc
+        elif found.kind == "slot":
+            handle = self.f.load(found.loc)
+        else:
+            return
+        union = self.f.fresh("cache_union")
+        self.f.emit(f"{union} = getelementptr i8, ptr {handle}, i64 {self._CR_UNION_OFFSET}")
+        value = self.f.fresh("cache_container")
+        self.f.emit(f"{value} = load ptr, ptr {union}")
+        found.container = value
+        if self.is_i64_list(ty):
+            slot = self.f.fresh("cache_items_slot")
+            self.f.emit(f"{slot} = getelementptr i8, ptr {value}, i64 {self._CR_SEQ_I64_ITEMS_OFFSET}")
+            items = self.f.fresh("cache_items")
+            self.f.emit(f"{items} = load ptr, ptr {slot}")
+            found.items = items
+            length = self.f.fresh("cache_len")
+            self.f.emit(f"{length} = load i64, ptr {value}")
+            found.length = length
+
+    def lookup(self, name: str) -> Binding | None:
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
@@ -510,29 +600,778 @@ class LLVMGenerator:
         found = self.lookup(name)
         if found is None:
             raise BackendError(f"unbound local `{name}` in LLVM code generation")
-        kind, ptr = found
-        if kind == "value":
-            return ptr
-        if kind == "cell":
-            return self.f.call("ptr", "crh_cell_get", [f"ptr {ptr}"])
-        cell = self.f.load(ptr)
-        return self.f.call("ptr", "crh_cell_get", [f"ptr {cell}"])
+        if found.kind == "value":
+            return found.loc
+        if found.kind == "cell":
+            return self.f.call("ptr", "crh_cell_get", [f"ptr {found.loc}"])
+        if found.kind == "slot":
+            cell = self.f.load(found.loc)
+            return self.f.call("ptr", "crh_cell_get", [f"ptr {cell}"])
+        if found.kind == "raw_value":
+            return self.box_native(found.loc, found.rep, found.ty)
+        raw = self.raw_load(found)
+        return self.box_native(raw, found.rep, found.ty)
 
     def var_cell(self, name: str) -> str:
         found = self.lookup(name)
         if found is None:
             raise BackendError(f"unbound local `{name}` in LLVM code generation")
-        kind, ptr = found
-        if kind == "cell":
-            return ptr
-        if kind == "slot":
-            return self.f.load(ptr)
+        if found.kind == "cell":
+            return found.loc
+        if found.kind == "slot":
+            return self.f.load(found.loc)
         raise BackendError(f"local `{name}` is not an assignable place")
+
+    # -- native scalar representation ---------------------------------
+    def native_type(self, ty: Type | None) -> str | None:
+        if not isinstance(ty, Type) or ty.kind != "prim":
+            return None
+        if ty.name == "bool":
+            return "i1"
+        if ty.name == "char":
+            return "i32"
+        if ty.name in INTEGER_TYPES:
+            return {
+                "i8": "i8", "u8": "i8",
+                "i16": "i16", "u16": "i16",
+                "i32": "i32", "u32": "i32",
+                "i64": "i64", "u64": "i64",
+                "isize": "i64", "usize": "i64",
+            }[ty.name]
+        if ty.name == "f32":
+            return "float"
+        if ty.name == "f64":
+            return "double"
+        return None
+
+    def native_unsigned(self, ty: Type | None) -> bool:
+        return isinstance(ty, Type) and ty.kind == "prim" and ty.name in {"u8", "u16", "u32", "u64", "usize"}
+
+    def raw_load(self, binding: Binding) -> str:
+        out = self.f.fresh("raw")
+        self.f.emit(f"{out} = load {binding.rep}, ptr {binding.loc}")
+        return out
+
+    def raw_store(self, binding: Binding, value: str) -> None:
+        self.f.emit(f"store {binding.rep} {value}, ptr {binding.loc}")
+
+    def coerce_native(self, value: str, frm: str, to: str, *, unsigned: bool = False) -> str:
+        if frm == to:
+            return value
+        fbits = int(frm[1:]) if frm.startswith(("i", "u")) else 0
+        tbits = int(to[1:]) if to.startswith(("i", "u")) else 0
+        if fbits and tbits:
+            if tbits > fbits:
+                out = self.f.fresh("ext")
+                self.f.emit(f"{out} = {'zext' if unsigned else 'sext'} {frm} {value} to {to}")
+                return out
+            if tbits < fbits:
+                out = self.f.fresh("trunc")
+                self.f.emit(f"{out} = trunc {frm} {value} to {to}")
+                return out
+            return value
+        if frm.startswith("i") and to in ("float", "double"):
+            out = self.f.fresh("uitofp" if unsigned else "sitofp")
+            self.f.emit(f"{out} = {'uitofp' if unsigned else 'sitofp'} {frm} {value} to {to}")
+            return out
+        if frm in ("float", "double") and to.startswith("i"):
+            out = self.f.fresh("fptosi")
+            self.f.emit(f"{out} = fptosi {frm} {value} to {to}")
+            return out
+        raise BackendError(f"cannot coerce native `{frm}` to `{to}`")
+
+    def unbox_native(self, value: str, ty: Type | None) -> tuple[str, str] | None:
+        rep = self.native_type(ty)
+        if rep is None:
+            return None
+        assert ty is not None
+        name = ty.name
+        if name == "bool":
+            raw = self.f.call("i32", "crh_to_bool", [f"ptr {value}"])
+            out = self.f.fresh("bool")
+            self.f.emit(f"{out} = trunc i32 {raw} to i1")
+            return out, rep
+        if name == "char":
+            raw = self.f.call("i64", "crh_to_i64", [f"ptr {value}"])
+            return self.coerce_native(raw, "i64", rep), rep
+        if name in INTEGER_TYPES:
+            if self.native_unsigned(ty):
+                raw = self.f.call("i64", "crh_to_u64", [f"ptr {value}"])
+            else:
+                raw = self.f.call("i64", "crh_to_i64", [f"ptr {value}"])
+            return self.coerce_native(raw, "i64", rep, unsigned=self.native_unsigned(ty)), rep
+        if name == "f32":
+            raw = self.f.call("float", "crh_to_f32", [f"ptr {value}"])
+            return raw, rep
+        if name == "f64":
+            raw = self.f.call("double", "crh_to_f64", [f"ptr {value}"])
+            return raw, rep
+        return None
+
+    def box_native(self, value: str, rep: str | None, ty: Type | None) -> str:
+        if rep is None or not isinstance(ty, Type):
+            raise BackendError("internal error: missing native scalar type")
+        name = ty.name
+        if name == "bool":
+            ext = self.f.fresh("boolext")
+            self.f.emit(f"{ext} = zext i1 {value} to i32")
+            return self.f.call("ptr", "crh_bool", [f"i32 {ext}"])
+        if name == "char":
+            ext = self.coerce_native(value, rep, "i32")
+            return self.f.call("ptr", "crh_char", [f"i32 {ext}"])
+        if name in INTEGER_TYPES:
+            wide = self.coerce_native(value, rep, "i64", unsigned=self.native_unsigned(ty))
+            fn = "crh_uint" if self.native_unsigned(ty) else "crh_int"
+            return self.f.call("ptr", fn, [f"i64 {wide}"])
+        if name == "f32":
+            return self.f.call("ptr", "crh_float", [f"double {self.coerce_native(value, 'float', 'double')}"])
+        if name == "f64":
+            return self.f.call("ptr", "crh_float", [f"double {value}"])
+        raise BackendError(f"internal error: cannot box native `{display_type(ty)}`")
+
+    # CrValue/CrSeq/CrBytes layout used by the inline container fast paths.
+    _CR_UNION_OFFSET = 8
+    _CR_VALUE_SIZE = 24
+    _CR_SEQ_ITEMS_OFFSET = 16
+    _CR_SEQ_I64_ITEMS_OFFSET = 24
+    _CR_BYTES_DATA_OFFSET = 8
+
+    def is_i64_list(self, ty: Type | None) -> bool:
+        return (
+            isinstance(ty, Type)
+            and ty.kind == "list"
+            and len(ty.args) == 1
+            and ty.args[0].kind == "prim"
+            and ty.args[0].name == "i64"
+        )
+
+    def is_bytes_type(self, ty: Type | None) -> bool:
+        return isinstance(ty, Type) and ty.kind == "prim" and ty.name == "Bytes"
+
+    def is_container_type(self, ty: Type | None) -> bool:
+        return isinstance(ty, Type) and (ty.kind in ("list", "map", "set") or self.is_bytes_type(ty))
+
+    def is_i64_map(self, ty: Type | None) -> bool:
+        return (
+            isinstance(ty, Type)
+            and ty.kind == "map"
+            and len(ty.args) == 2
+            and ty.args[0].kind == "prim" and ty.args[0].name == "i64"
+            and ty.args[1].kind == "prim" and ty.args[1].name == "i64"
+        )
+
+    def map_ptr(self, base: ast.Expr) -> str:
+        return self.container_ptr(base, "map")
+
+    def map_get_call(self, expr: ast.Expr) -> ast.CallExpr | None:
+        if not isinstance(expr, ast.CallExpr):
+            return None
+        receiver = self.call_receiver(expr)
+        if receiver is None or not self.is_i64_map(getattr(receiver, "ty", None)):
+            return None
+        if self.call_name(expr) != "get" or len(expr.args) != 1:
+            return None
+        return expr
+
+    def container_handle(self, expr: ast.Expr) -> str:
+        target = expr
+        while isinstance(target, ast.ParenExpr):
+            target = target.expr
+        if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+            found = self.lookup(target.path[0])
+            if found is not None:
+                if found.kind == "value":
+                    return found.loc
+                if found.kind == "cell":
+                    return found.loc
+                if found.kind == "slot":
+                    return self.f.load(found.loc)
+        return self.emit_expr(expr)
+
+    def container_ptr(self, base: ast.Expr, prefix: str) -> str:
+        target = base
+        while isinstance(target, ast.ParenExpr):
+            target = target.expr
+        if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+            found = self.lookup(target.path[0])
+            if found is not None and found.container is not None:
+                return found.container
+        handle = self.container_handle(base)
+        union = self.f.fresh(prefix + "_union")
+        self.f.emit(f"{union} = getelementptr i8, ptr {handle}, i64 {self._CR_UNION_OFFSET}")
+        out = self.f.fresh(prefix)
+        self.f.emit(f"{out} = load ptr, ptr {union}")
+        return out
+
+    def seq_ptr(self, base: ast.Expr) -> str:
+        return self.container_ptr(base, "seq")
+
+    def list_i64_items(self, base: ast.Expr) -> str:
+        target = base
+        while isinstance(target, ast.ParenExpr):
+            target = target.expr
+        if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+            found = self.lookup(target.path[0])
+            if found is not None and found.items is not None:
+                return found.items
+        seq = self.seq_ptr(base)
+        slot = self.f.fresh("list_items_slot")
+        self.f.emit(f"{slot} = getelementptr i8, ptr {seq}, i64 {self._CR_SEQ_I64_ITEMS_OFFSET}")
+        items = self.f.fresh("list_items")
+        self.f.emit(f"{items} = load ptr, ptr {slot}, align 8")
+        return items
+
+    def bytes_struct_ptr(self, base: ast.Expr) -> str:
+        return self.container_ptr(base, "bytes")
+
+    def emit_bounds_check(self, index: str, length: str) -> None:
+        too_high = self.f.fresh("oob")
+        self.f.emit(f"{too_high} = icmp uge i64 {index}, {length}")
+        ok = self.f.fresh_label("bounds_ok")
+        fail = self.f.fresh_label("bounds_fail")
+        self.f.cond_branch(too_high, fail, ok)
+        self.f.start(fail)
+        self.f.call("void", "crh_fail", [f"ptr {self.cstring_value('R0004')}", f"ptr {self.cstring_value('index out of bounds')}"])
+        self.f.emit("unreachable")
+        self.f.terminated = True
+        self.f.start(ok)
+
+    def list_i64_len(self, base: ast.Expr) -> str:
+        target = base
+        while isinstance(target, ast.ParenExpr):
+            target = target.expr
+        if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+            found = self.lookup(target.path[0])
+            if found is not None and found.length is not None:
+                return found.length
+        seq = self.seq_ptr(base)
+        out = self.f.fresh("list_len")
+        self.f.emit(f"{out} = load i64, ptr {seq}")
+        return out
+
+    def list_i64_index(self, base: ast.Expr, index: ast.Expr) -> tuple[str, str, Type] | None:
+        native_index = self.native_expr(index)
+        if native_index is None:
+            return None
+        idx, irep, _ = native_index
+        if irep != "i64":
+            idx = self.coerce_native(idx, irep, "i64", unsigned=self.native_unsigned(index.ty))
+        length = self.list_i64_len(base)
+        self.emit_bounds_check(idx, length)
+        items = self.list_i64_items(base)
+        elem = self.f.fresh("elem")
+        self.f.emit(f"{elem} = getelementptr i64, ptr {items}, i64 {idx}")
+        out = self.f.fresh("elem_i64")
+        self.f.emit(f"{out} = load i64, ptr {elem}, align 8")
+        elem_ty = base.ty.args[0] if isinstance(getattr(base, "ty", None), Type) and base.ty.args else None
+        if elem_ty is None:
+            return None
+        return out, "i64", elem_ty
+    def fast_index_native(self, expr: ast.IndexExpr) -> tuple[str, str, Type] | None:
+        base_ty = getattr(expr.base, "ty", None)
+        if self.is_i64_list(base_ty):
+            return self.list_i64_index(expr.base, expr.index)
+        if self.is_bytes_type(base_ty):
+            native_index = self.native_expr(expr.index)
+            if native_index is None:
+                return None
+            idx, irep, _ = native_index
+            if irep != "i64":
+                idx = self.coerce_native(idx, irep, "i64", unsigned=self.native_unsigned(expr.index.ty))
+            data_struct = self.bytes_struct_ptr(expr.base)
+            length = self.f.fresh("bytes_len")
+            self.f.emit(f"{length} = load i64, ptr {data_struct}, align 8")
+            self.emit_bounds_check(idx, length)
+            data_slot = self.f.fresh("bytes_data_slot")
+            self.f.emit(f"{data_slot} = getelementptr i8, ptr {data_struct}, i64 {self._CR_BYTES_DATA_OFFSET}")
+            data = self.f.fresh("bytes_data")
+            self.f.emit(f"{data} = load ptr, ptr {data_slot}, align 8")
+            addr = self.f.fresh("byte_addr")
+            self.f.emit(f"{addr} = getelementptr i8, ptr {data}, i64 {idx}")
+            out = self.f.fresh("byte")
+            self.f.emit(f"{out} = load i8, ptr {addr}")
+            elem_ty = getattr(expr, "ty", None)
+            if not isinstance(elem_ty, Type) or self.native_type(elem_ty) is None:
+                return None
+            return out, self.native_type(elem_ty) or "i8", elem_ty
+        return None
+
+    def call_receiver(self, call: ast.CallExpr) -> ast.Expr | None:
+        return getattr(call, "receiver", None)
+
+    def call_name(self, call: ast.CallExpr) -> str:
+        return getattr(getattr(call, "method", None), "name", "")
+
+    def fast_container_call_native(self, call: ast.CallExpr) -> tuple[str, str, Type] | None:
+        receiver = self.call_receiver(call)
+        if receiver is None:
+            return None
+        rty = getattr(receiver, "ty", None)
+        name = self.call_name(call)
+        if self.is_i64_list(rty) and name == "len":
+            value = self.list_i64_len(receiver)
+            return value, "i64", call.ty
+        if self.is_bytes_type(rty) and name == "len":
+            data_struct = self.bytes_struct_ptr(receiver)
+            value = self.f.fresh("bytes_len")
+            self.f.emit(f"{value} = load i64, ptr {data_struct}, align 8")
+            return value, "i64", call.ty
+        return None
+
+    def fast_container_stmt_call(self, call: ast.CallExpr) -> bool:
+        receiver = self.call_receiver(call)
+        if receiver is None:
+            return False
+        rty = getattr(receiver, "ty", None)
+        name = self.call_name(call)
+        if self.is_i64_map(rty) and name == "insert":
+            if len(call.args) != 2:
+                return False
+            nk = self.native_expr(call.args[0].expr)
+            nv = self.native_expr(call.args[1].expr)
+            if nk is None or nv is None:
+                return False
+            key, krep, _ = nk
+            value, vrep, _ = nv
+            if krep != "i64":
+                key = self.coerce_native(key, krep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+            if vrep != "i64":
+                value = self.coerce_native(value, vrep, "i64", unsigned=self.native_unsigned(call.args[1].expr.ty))
+            map_value = self.map_ptr(receiver)
+            self.f.call("void", "crh_i64map_insert", [f"ptr {map_value}", f"i64 {key}", f"i64 {value}"])
+            return True
+        if self.is_i64_list(rty) and name in ("set", "push"):
+            seq = self.seq_ptr(receiver)
+            if name == "set":
+                if len(call.args) != 2:
+                    return False
+                ni = self.native_expr(call.args[0].expr)
+                nv = self.native_expr(call.args[1].expr)
+                if ni is None or nv is None:
+                    return False
+                idx, irep, _ = ni
+                value, vrep, _ = nv
+                if irep != "i64":
+                    idx = self.coerce_native(idx, irep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+                if vrep != "i64":
+                    value = self.coerce_native(value, vrep, "i64", unsigned=self.native_unsigned(call.args[1].expr.ty))
+                length = self.list_i64_len(receiver)
+                self.emit_bounds_check(idx, length)
+                items = self.list_i64_items(receiver)
+                elem = self.f.fresh("elem")
+                self.f.emit(f"{elem} = getelementptr i64, ptr {items}, i64 {idx}")
+                self.f.emit(f"store i64 {value}, ptr {elem}, align 8")
+                return True
+            if name == "push":
+                if len(call.args) != 1:
+                    return False
+                nv = self.native_expr(call.args[0].expr)
+                if nv is None:
+                    return False
+                value, vrep, _ = nv
+                if vrep != "i64":
+                    value = self.coerce_native(value, vrep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+                length = self.f.fresh("list_len")
+                self.f.emit(f"{length} = load i64, ptr {seq}, align 8")
+                cap_ptr = self.f.fresh("cap_ptr")
+                self.f.emit(f"{cap_ptr} = getelementptr i8, ptr {seq}, i64 8")
+                cap2 = self.f.fresh("list_cap2")
+                self.f.emit(f"{cap2} = load i64, ptr {cap_ptr}, align 8")
+                full = self.f.fresh("list_full")
+                self.f.emit(f"{full} = icmp eq i64 {length}, {cap2}")
+                grow_l = self.f.fresh_label("list_grow")
+                cont_l = self.f.fresh_label("list_push")
+                self.f.cond_branch(full, grow_l, cont_l)
+                self.f.start(grow_l)
+                self.f.call("void", "crh_i64seq_grow", [f"ptr {seq}"])
+                self.f.branch(cont_l)
+                self.f.start(cont_l)
+                items_slot = self.f.fresh("items_slot")
+                self.f.emit(f"{items_slot} = getelementptr i8, ptr {seq}, i64 {self._CR_SEQ_I64_ITEMS_OFFSET}")
+                items = self.f.fresh("items")
+                self.f.emit(f"{items} = load ptr, ptr {items_slot}, align 8")
+                target = receiver
+                while isinstance(target, ast.ParenExpr):
+                    target = target.expr
+                if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+                    found = self.lookup(target.path[0])
+                    if found is not None:
+                        found.items = items
+                elem = self.f.fresh("elem")
+                self.f.emit(f"{elem} = getelementptr i64, ptr {items}, i64 {length}")
+                self.f.emit(f"store i64 {value}, ptr {elem}, align 8")
+                next_len = self.f.fresh("next_len")
+                self.f.emit(f"{next_len} = add i64 {length}, 1")
+                self.f.emit(f"store i64 {next_len}, ptr {seq}, align 8")
+                target = receiver
+                while isinstance(target, ast.ParenExpr):
+                    target = target.expr
+                if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+                    found = self.lookup(target.path[0])
+                    if found is not None:
+                        found.length = next_len
+                return True
+        return False
+
+    def native_expr(self, expr: ast.Expr) -> tuple[str, str, Type] | None:
+        """Return an unboxed scalar value, its LLVM type, and Cerulean type."""
+        if not isinstance(getattr(expr, "ty", None), Type):
+            return None
+        ty = expr.ty
+        rep = self.native_type(ty)
+        if rep is None:
+            return None
+        if not self.native_supported(expr):
+            return None
+        if isinstance(expr, ast.ParenExpr):
+            return self.native_expr(expr.expr)
+        if isinstance(expr, ast.IntLit):
+            return self.const_i64(expr.value) if rep == "i64" else str(expr.value), rep, ty
+        if isinstance(expr, ast.FloatLit):
+            return _llvm_float(expr.value), rep, ty
+        if isinstance(expr, ast.BoolLit):
+            return ("1" if expr.value else "0"), rep, ty
+        if isinstance(expr, ast.PathExpr):
+            if expr.path and expr.path[0] == "result" and self.native_ret_rep is not None:
+                raw = self.f.fresh("result")
+                self.f.emit(f"{raw} = load {self.native_ret_rep}, ptr {self.ret_slot}")
+                return raw, self.native_ret_rep, self.native_ret_ty or ty
+            found = None
+            if len(expr.path) == 1:
+                found = self.lookup(expr.path[0])
+                if found is not None:
+                    if found.kind == "raw_value":
+                        return found.loc, found.rep or rep, found.ty or ty
+                    if found.kind == "raw_slot":
+                        return self.raw_load(found), found.rep or rep, found.ty or ty
+            if found is None:
+                found = self.lookup(expr.path[0]) if expr.path else None
+            if len(expr.path) == 1 and found is not None and found.kind in ("value", "cell", "slot"):
+                boxed = self.var_value(expr.path[0])
+                raw = self.unbox_native(boxed, ty)
+                if raw is not None:
+                    return raw[0], raw[1], ty
+            if len(expr.path) > 1:
+                boxed = self.emit_expr(expr)
+                raw = self.unbox_native(boxed, ty)
+                if raw is not None:
+                    return raw[0], raw[1], ty
+            kind = getattr(expr, "path_kind", "")
+            if kind == "const":
+                info = getattr(expr, "path_obj", None)
+                if isinstance(info, ConstInfo):
+                    inner = self.native_expr(info.value)
+                    if inner is not None:
+                        val, irep, ity = inner
+                        return self.coerce_native(val, irep, rep, unsigned=self.native_unsigned(ty)), rep, ty
+            if kind == "static":
+                info = getattr(expr, "path_obj", None)
+                if isinstance(info, ConstInfo) and info.qualified in self.static_names:
+                    boxed = self.f.load("@" + self.static_names[info.qualified])
+                    return self.unbox_native(boxed, ty)
+            return None
+        if isinstance(expr, ast.UnaryExpr):
+            if expr.op == "-":
+                inner = self.native_expr(expr.expr)
+                if inner is None or rep not in ("i8", "i16", "i32", "i64", "float", "double"):
+                    return None
+                val, irep, _ = inner
+                bits = int(rep[1:]) if rep.startswith("i") else 0
+                if bits:
+                    zero = "0"
+                else:
+                    zero = "0.000000e+00"
+                out = self.f.fresh("neg")
+                self.f.emit(f"{out} = fsub {rep} {zero}, {val}" if bits == 0 else f"{out} = sub {rep} {zero}, {val}")
+                return out, rep, ty
+            if expr.op == "!":
+                cond = self.condition(expr.expr)
+                out = self.f.fresh("not")
+                self.f.emit(f"{out} = xor i1 {cond}, true")
+                return out, "i1", ty
+            return None
+        if isinstance(expr, ast.BinaryExpr):
+            if expr.op == "??":
+                return self.native_coalesce(expr)
+            return self.native_binary(expr)
+        if isinstance(expr, ast.IndexExpr):
+            fast = self.fast_index_native(expr)
+            if fast is not None:
+                return fast
+        if isinstance(expr, ast.CallExpr):
+            fast = self.fast_container_call_native(expr)
+            if fast is not None:
+                return fast
+        if isinstance(expr, ast.CastExpr) and expr.kind in ("as", "as!"):
+            target = getattr(expr, "cast_target", None)
+            if not isinstance(target, Type):
+                return None
+            trep = self.native_type(target)
+            if trep is None:
+                return None
+            inner = self.native_expr(expr.expr)
+            if inner is None:
+                return None
+            val, irep, ity = inner
+            if expr.kind == "as":
+                safety = False
+                if irep.startswith("i") and trep.startswith("i"):
+                    if int(trep[1:]) >= int(irep[1:]):
+                        safety = True
+                    elif self.native_unsigned(ity) and not self.native_unsigned(target) and int(trep[1:]) > int(irep[1:]) - 1:
+                        safety = True
+                if irep.startswith("i") and trep in ("float", "double"):
+                    bits = int(irep[1:])
+                    if trep == "double" and bits <= 32:
+                        safety = True
+                    elif trep == "float" and bits <= 24:
+                        safety = True
+                if not safety:
+                    return None
+            try:
+                coerced = self.coerce_native(val, irep, trep, unsigned=self.native_unsigned(ity))
+            except BackendError:
+                return None
+            return coerced, trep, target
+        if isinstance(expr, (ast.CallExpr, ast.IndexExpr, ast.FieldExpr)):
+            boxed = self.emit_expr(expr)
+            raw = self.unbox_native(boxed, ty)
+            if raw is not None:
+                return raw[0], raw[1], ty
+            return None
+        return None
+
+    def native_coalesce(self, expr: ast.BinaryExpr) -> tuple[str, str, Type] | None:
+        call = self.map_get_call(expr.left)
+        if call is None:
+            return None
+        rep = self.native_type(expr.ty)
+        if rep != "i64":
+            return None
+        key_native = self.native_expr(call.args[0].expr)
+        if key_native is None:
+            return None
+        key, krep, _ = key_native
+        if krep != "i64":
+            key = self.coerce_native(key, krep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+        receiver = self.call_receiver(call)
+        assert receiver is not None
+        map_value = self.map_ptr(receiver)
+        out_slot = self.f.entry_alloca_type("i64", "map_value")
+        found = self.f.call("i32", "crh_i64map_get", [f"ptr {map_value}", f"i64 {key}", f"ptr {out_slot}"])
+        found_l = self.f.fresh_label("map_found")
+        missing_l = self.f.fresh_label("map_missing")
+        done_l = self.f.fresh_label("map_done")
+        self.f.cond_branch(self.f.icmp_ne_i32(found), found_l, missing_l)
+        self.f.start(found_l)
+        value = self.f.fresh("map_value_load")
+        self.f.emit(f"{value} = load i64, ptr {out_slot}, align 8")
+        self.f.emit(f"store i64 {value}, ptr {out_slot}, align 8")
+        self.f.branch(done_l)
+        self.f.start(missing_l)
+        fallback = self.native_expr(expr.right)
+        if fallback is None:
+            boxed = self.emit_expr(expr.right)
+            fallback = self.unbox_native(boxed, expr.ty)
+        if fallback is None:
+            self.unsupported("map fallback is not a native scalar", expr.span)
+        fv, frep, _ = fallback
+        if frep != "i64":
+            fv = self.coerce_native(fv, frep, "i64", unsigned=self.native_unsigned(expr.right.ty))
+        self.f.emit(f"store i64 {fv}, ptr {out_slot}, align 8")
+        self.f.branch(done_l)
+        self.f.start(done_l)
+        out = self.f.fresh("map_coalesce")
+        self.f.emit(f"{out} = load i64, ptr {out_slot}, align 8")
+        return out, "i64", expr.ty
+
+    def native_binary(self, expr: ast.BinaryExpr) -> tuple[str, str, Type] | None:
+        if not self.native_supported(expr.left) or not self.native_supported(expr.right):
+            return None
+        ty = expr.ty
+        rep = self.native_type(ty)
+        if rep is None:
+            return None
+        op = expr.op
+        if op in ("&&", "||"):
+            left = self.condition(expr.left)
+            out = self.f.alloca_ptr("raw_logic")
+            default = "1" if op == "||" else "0"
+            self.f.emit(f"store i1 {default}, ptr {out}")
+            rhs_l = self.f.fresh_label("raw_logic_rhs")
+            done_l = self.f.fresh_label("raw_logic_done")
+            if op == "&&":
+                self.f.cond_branch(left, rhs_l, done_l)
+            else:
+                self.f.cond_branch(left, done_l, rhs_l)
+            self.f.start(rhs_l)
+            right = self.condition(expr.right)
+            self.f.emit(f"store i1 {right}, ptr {out}")
+            self.f.branch(done_l)
+            self.f.start(done_l)
+            value = self.f.fresh("raw_logic_out")
+            self.f.emit(f"{value} = load i1, ptr {out}")
+            return value, "i1", ty
+        left = self.native_expr(expr.left)
+        right = self.native_expr(expr.right)
+        if left is None or right is None:
+            return None
+        lv, lrep, lty = left
+        rv, rrep, rty = right
+        if op in ("==", "!=", "<", "<=", ">", ">="):
+            if lrep != rrep:
+                if lrep.startswith(("i", "u")) and rrep.startswith(("i", "u")):
+                    target = "i64" if "i64" in (lrep, rrep) else lrep if int(lrep[1:]) >= int(rrep[1:]) else rrep
+                    lv = self.coerce_native(lv, lrep, target, unsigned=self.native_unsigned(lty))
+                    rv = self.coerce_native(rv, rrep, target, unsigned=self.native_unsigned(rty))
+                    lrep = rrep = target
+                else:
+                    return None
+            if lrep in ("float", "double"):
+                pred = {"==": "oeq", "!=": "une", "<": "olt", "<=": "ole", ">": "ogt", ">=": "oge"}[op]
+                out = self.f.fresh("fcmp")
+                self.f.emit(f"{out} = fcmp {pred} {lrep} {lv}, {rv}")
+                return out, "i1", ty
+            pred = {"==": "eq", "!=": "ne", "<": "slt", "<=": "sle", ">": "sgt", ">=": "sge"}[op]
+            if self.native_unsigned(lty):
+                pred = {"==": "eq", "!=": "ne", "<": "ult", "<=": "ule", ">": "ugt", ">=": "uge"}[op]
+            out = self.f.fresh("icmp")
+            self.f.emit(f"{out} = icmp {pred} {lrep} {lv}, {rv}")
+            return out, "i1", ty
+        if lrep != rrep:
+            if lrep.startswith(("i", "u")) and rrep.startswith(("i", "u")):
+                target = "i64" if "i64" in (lrep, rrep) else lrep if int(lrep[1:]) >= int(rrep[1:]) else rrep
+                lv = self.coerce_native(lv, lrep, target, unsigned=self.native_unsigned(lty))
+                rv = self.coerce_native(rv, rrep, target, unsigned=self.native_unsigned(rty))
+                lrep = rrep = target
+            else:
+                return None
+        if rep != lrep:
+            if rep.startswith(("i", "u")) and lrep.startswith(("i", "u")):
+                lv = self.coerce_native(lv, lrep, rep, unsigned=self.native_unsigned(lty))
+                rv = self.coerce_native(rv, lrep, rep, unsigned=self.native_unsigned(rty))
+            else:
+                return None
+        unsigned = self.native_unsigned(ty)
+        if rep in ("float", "double"):
+            if op not in ("+", "-", "*", "/", "%"):
+                return None
+            opname = {"+": "fadd", "-": "fsub", "*": "fmul", "/": "fdiv", "%": "frem"}[op]
+            out = self.f.fresh("fop")
+            self.f.emit(f"{out} = {opname} {rep} {lv}, {rv}")
+            return out, rep, ty
+        if op in ("+", "-", "*"):
+            out = self.f.fresh("arith")
+            intrinsic = {"+": "add", "-": "sub", "*": "mul"}[op]
+            if self.release:
+                self.f.emit(f"{out} = {intrinsic} {rep} {lv}, {rv}")
+                return out, rep, ty
+            tup = self.f.fresh("ov")
+            self.f.emit(f"{tup} = call {{ {rep}, i1 }} @llvm.{'u' if unsigned else 's'}{intrinsic}.with.overflow.{rep}({rep} {lv}, {rep} {rv})")
+            self.decls.declare("{ " + rep + ", i1 }", f"llvm.{'u' if unsigned else 's'}{intrinsic}.with.overflow.{rep}", [rep, rep])
+            self.f.emit(f"{out} = extractvalue {{ {rep}, i1 }} {tup}, 0")
+            overflow = self.f.fresh("overflow")
+            self.f.emit(f"{overflow} = extractvalue {{ {rep}, i1 }} {tup}, 1")
+            ok = self.f.fresh_label("arith_ok")
+            fail = self.f.fresh_label("arith_fail")
+            self.f.cond_branch(overflow, fail, ok)
+            self.f.start(fail)
+            self.f.call("void", "crh_fail", [f"ptr {self.cstring_value('R0003')}", f"ptr {self.cstring_value('integer overflow')}"])
+            self.f.emit("unreachable")
+            self.f.terminated = True
+            self.f.start(ok)
+            return out, rep, ty
+        if op in ("/", "%"):
+            zero = "0.0" if rep in ("float", "double") else "0"
+            zero_cmp = self.f.fresh("zero")
+            pred = "oeq" if rep in ("float", "double") else "eq"
+            if rep in ("float", "double"):
+                self.f.emit(f"{zero_cmp} = fcmp {pred} {rep} {rv}, 0.0")
+            else:
+                self.f.emit(f"{zero_cmp} = icmp eq {rep} {rv}, 0")
+            ok = self.f.fresh_label("div_ok")
+            fail = self.f.fresh_label("div_fail")
+            self.f.cond_branch(zero_cmp, fail, ok)
+            self.f.start(fail)
+            self.f.call("void", "crh_fail", [f"ptr {self.cstring_value('R0003')}", f"ptr {self.cstring_value('division by zero')}"])
+            self.f.emit("unreachable")
+            self.f.terminated = True
+            self.f.start(ok)
+            out = self.f.fresh("div")
+            if rep in ("float", "double"):
+                self.f.emit(f"{out} = {'frem' if op == '%' else 'fdiv'} {rep} {lv}, {rv}")
+            else:
+                nonneg = self.value_nonnegative(expr.left) and self.value_nonnegative(expr.right)
+                if nonneg and not unsigned:
+                    neg_left = self.f.fresh("div_neg_left")
+                    self.f.emit(f"{neg_left} = icmp slt {rep} {lv}, 0")
+                    neg_right = self.f.fresh("div_neg_right")
+                    self.f.emit(f"{neg_right} = icmp slt {rep} {rv}, 0")
+                    negative = self.f.fresh("div_negative")
+                    self.f.emit(f"{negative} = or i1 {neg_left}, {neg_right}")
+                    neg_l = self.f.fresh_label("div_neg")
+                    pos_l = self.f.fresh_label("div_pos")
+                    done_l = self.f.fresh_label("div_done")
+                    self.f.cond_branch(negative, neg_l, pos_l)
+                    self.f.start(neg_l)
+                    signed = self.f.fresh("signed_div")
+                    self.f.emit(f"{signed} = {'srem' if op == '%' else 'sdiv'} {rep} {lv}, {rv}")
+                    self.f.branch(done_l)
+                    self.f.start(pos_l)
+                    unsigned_val = self.f.fresh("unsigned_div")
+                    self.f.emit(f"{unsigned_val} = {'urem' if op == '%' else 'udiv'} {rep} {lv}, {rv}")
+                    self.f.branch(done_l)
+                    self.f.start(done_l)
+                    result = self.f.fresh("div_result")
+                    self.f.emit(f"{result} = phi {rep} [ {signed}, %{neg_l} ], [ {unsigned_val}, %{pos_l} ]")
+                    return result, rep, ty
+                opname = ("urem" if unsigned else "srem") if op == "%" else ("udiv" if unsigned else "sdiv")
+                self.f.emit(f"{out} = {opname} {rep} {lv}, {rv}")
+            return out, rep, ty
+        if op in ("&", "|", "^"):
+            if rep in ("float", "double"):
+                return None
+            out = self.f.fresh("bit")
+            name = {"&": "and", "|": "or", "^": "xor"}[op]
+            self.f.emit(f"{out} = {name} {rep} {lv}, {rv}")
+            return out, rep, ty
+        if op in ("<<", ">>"):
+            if rep not in ("i8", "i16", "i32", "i64"):
+                return None
+            amount = self.coerce_native(rv, rrep, rep, unsigned=self.native_unsigned(rty))
+            limit = str(int(rep[1:]))
+            too_big = self.f.fresh("shift_big")
+            self.f.emit(f"{too_big} = icmp uge {rep} {amount}, {limit}")
+            ok = self.f.fresh_label("shift_ok")
+            fail = self.f.fresh_label("shift_fail")
+            self.f.cond_branch(too_big, fail, ok)
+            self.f.start(fail)
+            self.f.call("void", "crh_fail", [f"ptr {self.cstring_value('R0003')}", f"ptr {self.cstring_value('invalid shift count')}"])
+            self.f.emit("unreachable")
+            self.f.terminated = True
+            self.f.start(ok)
+            out = self.f.fresh("shift")
+            self.f.emit(f"{out} = {'shl' if op == '<<' else ('lshr' if unsigned else 'ashr')} {rep} {lv}, {amount}")
+            return out, rep, ty
+        return None
+
+    def condition(self, expr: ast.Expr) -> str:
+        native = self.native_expr(expr)
+        if native is not None:
+            value, rep, _ = native
+            if rep == "i1":
+                return value
+            if rep.startswith("i"):
+                out = self.f.fresh("cond")
+                self.f.emit(f"{out} = icmp ne {rep} {value}, 0")
+                return out
+        return self.truth(self.emit_expr(expr))
 
     # -- program ------------------------------------------------------
     def generate(self) -> LLVMProgram:
         self.declare_wrappers()
         self.assign_names()
+        self.assign_native_functions()
         self.assign_closures()
         self.main_fn = self.find_main()
         self.emit_foreign()
@@ -545,7 +1384,8 @@ class LLVMGenerator:
                 continue
             self.emit_function(fn)
         self.emit_static_globals()
-        self.emit_init_globals()
+        if self.program.statics:
+            self.emit_init_globals()
         self.emit_main()
         header = [
             "; generated by the Cerulean LLVM backend; do not edit",
@@ -667,7 +1507,7 @@ class LLVMGenerator:
 
     def emit_init_globals(self) -> None:
         f = IRFunction(self, "ceru_init_globals", 0)
-        f.lines[0] = "define void @ceru_init_globals() {"
+        f.lines[0] = "define internal void @ceru_init_globals() {"
         self.enter_function(f, None)
         for info in sorted(self.program.statics.values(), key=lambda c: c.qualified):
             value = self.emit_expr(info.value)
@@ -678,6 +1518,242 @@ class LLVMGenerator:
         self.f.lines.append("}")
         self.defs.append("\n".join(f.lines))
 
+    def static_nonnegative(self, expr: ast.Expr, names: set[str]) -> bool:
+        ty = getattr(expr, "ty", None)
+        if isinstance(expr, ast.ParenExpr):
+            return self.static_nonnegative(expr.expr, names)
+        if isinstance(expr, ast.IntLit):
+            return expr.value >= 0
+        if isinstance(expr, ast.PathExpr) and len(expr.path) == 1:
+            return expr.path[0] in names
+        if isinstance(expr, ast.IndexExpr):
+            return isinstance(ty, Type) and ty.kind == "prim" and ty.name in ("u8", "u16", "u32", "u64", "usize")
+        if isinstance(expr, ast.CastExpr):
+            target = getattr(expr, "cast_target", None)
+            if isinstance(target, Type) and target.kind == "prim" and target.name in ("u8", "u16", "u32", "u64", "usize", "i64", "i32", "isize"):
+                return self.static_nonnegative(expr.expr, names)
+            return False
+        if isinstance(expr, ast.BinaryExpr):
+            if expr.op in ("+", "*", "%"):
+                return self.static_nonnegative(expr.left, names) and self.static_nonnegative(expr.right, names)
+            if expr.op in ("/", ">>"):
+                return self.static_nonnegative(expr.left, names)
+        return False
+
+    def collect_nonnegative_vars(self, fn: FnInfo | None) -> set[str]:
+        if fn is None or fn.decl is None:
+            return set()
+        candidates: set[str] = set()
+        for node in ast.walk(fn.decl.body):
+            if isinstance(node, ast.VarStmt):
+                init = node.init
+                if init is not None and isinstance(getattr(init, "ty", None), Type) and self.native_type(init.ty) is not None:
+                    if self.static_nonnegative(init, set()):
+                        candidates.add(node.name)
+            elif isinstance(node, ast.LetStmt):
+                name = None
+                target = node.pattern
+                if isinstance(target, ast.BindingPattern):
+                    name = target.name
+                elif isinstance(target, ast.PathPattern) and len(target.path) == 1:
+                    name = target.path[0]
+                if name is not None and node.init is not None and self.static_nonnegative(node.init, set()):
+                    candidates.add(name)
+        changed = True
+        while changed:
+            changed = False
+            for node in ast.walk(fn.decl.body):
+                if not isinstance(node, ast.AssignStmt):
+                    continue
+                root = self.expr_root_name(node.target)
+                if root is None or root not in candidates:
+                    continue
+                if node.op == "=":
+                    ok = self.static_nonnegative(node.value, candidates)
+                else:
+                    left = ast.PathExpr(node.target.span, [root])
+                    left.ty = node.target.ty if isinstance(getattr(node.target, "ty", None), Type) else getattr(node.value, "ty", None)
+                    binary = ast.BinaryExpr(node.span, node.op[:-1], left, node.value)
+                    binary.ty = left.ty
+                    ok = self.static_nonnegative(binary, candidates)
+                if not ok:
+                    candidates.discard(root)
+                    changed = True
+        return candidates
+
+    def value_nonnegative(self, expr: ast.Expr) -> bool:
+        if isinstance(expr, ast.ParenExpr):
+            return self.value_nonnegative(expr.expr)
+        if isinstance(expr, ast.IntLit):
+            return expr.value >= 0
+        if isinstance(expr, ast.PathExpr) and len(expr.path) == 1:
+            name = expr.path[0]
+            found = self.lookup(name)
+            return name in self.loop_nonnegative or (found is not None and name in self.nonnegative_vars)
+        if isinstance(expr, ast.IndexExpr):
+            ty = getattr(expr, "ty", None)
+            return isinstance(ty, Type) and ty.kind == "prim" and ty.name in ("u8", "u16", "u32", "u64", "usize")
+        if isinstance(expr, ast.CastExpr):
+            return self.value_nonnegative(expr.expr)
+        if isinstance(expr, ast.BinaryExpr):
+            if expr.op == "+":
+                return self.value_nonnegative(expr.left) and self.value_nonnegative(expr.right)
+            if expr.op == "*":
+                return self.value_nonnegative(expr.left) and self.value_nonnegative(expr.right)
+            if expr.op == "%":
+                return self.value_nonnegative(expr.left) and self.value_nonnegative(expr.right)
+            if expr.op in ("/", ">>"):
+                return self.value_nonnegative(expr.left)
+        return False
+
+    def simple_loop_variable(self, cond: ast.Expr) -> str | None:
+        if not isinstance(cond, ast.BinaryExpr) or cond.op not in ("<", "<="):
+            return None
+        left, right = cond.left, cond.right
+        if not isinstance(left, ast.PathExpr) or len(left.path) != 1:
+            return None
+        if not isinstance(right, (ast.IntLit, ast.PathExpr)):
+            return None
+        name = left.path[0]
+        found = self.lookup(name)
+        if found is None or found.kind != "raw_slot":
+            return None
+        if name not in self.nonnegative_vars:
+            return None
+        return name
+
+    def expr_root_name(self, expr: ast.Expr) -> str | None:
+        if isinstance(expr, ast.ParenExpr):
+            return self.expr_root_name(expr.expr)
+        if isinstance(expr, (ast.PathExpr, ast.SelfExpr)):
+            if isinstance(expr, ast.SelfExpr):
+                return "self"
+            return expr.path[0] if expr.path else None
+        if isinstance(expr, (ast.FieldExpr, ast.IndexExpr)):
+            return self.expr_root_name(expr.base)
+        return None
+
+    def native_supported(self, expr: ast.Expr) -> bool:
+        ty = getattr(expr, "ty", None)
+        if not isinstance(ty, Type):
+            return False
+        rep = self.native_type(ty)
+        if rep is None:
+            return False
+        if isinstance(expr, ast.ParenExpr):
+            return self.native_supported(expr.expr)
+        if isinstance(expr, (ast.IntLit, ast.FloatLit, ast.BoolLit, ast.PathExpr, ast.CallExpr, ast.IndexExpr, ast.FieldExpr)):
+            return True
+        if isinstance(expr, ast.UnaryExpr):
+            if expr.op in ("-", "!"):
+                return self.native_supported(expr.expr)
+            return False
+        if isinstance(expr, ast.CastExpr):
+            if expr.kind not in ("as", "as!"):
+                return False
+            target = getattr(expr, "cast_target", None)
+            return isinstance(target, Type) and self.native_type(target) is not None and self.native_supported(expr.expr)
+        if isinstance(expr, ast.BinaryExpr):
+            if expr.op == "??":
+                return self.map_get_call(expr.left) is not None
+            if expr.op == "implies":
+                return False
+            if expr.op in ("&&", "||"):
+                return self.native_supported(expr.left) and self.native_supported(expr.right)
+            return self.native_supported(expr.left) and self.native_supported(expr.right)
+        return False
+
+    def collect_unsupported_assignments(self, fn: FnInfo | None) -> set[str]:
+        names: set[str] = set()
+        if fn is None or fn.decl is None:
+            return names
+        scalar_scopes: dict[str, Type] = {}
+        for p in fn.params:
+            if self.native_type(p.ty) is not None:
+                scalar_scopes[p.name] = p.ty
+        for node in ast.walk(fn.decl.body):
+            if isinstance(node, ast.VarStmt):
+                init_ty = node.init.ty if node.init is not None and isinstance(getattr(node.init, "ty", None), Type) else None
+                if init_ty is not None and self.native_type(init_ty) is not None:
+                    scalar_scopes[node.name] = init_ty
+            elif isinstance(node, ast.LetStmt):
+                target = node.pattern
+                name = None
+                if isinstance(target, ast.BindingPattern):
+                    name = target.name
+                elif isinstance(target, ast.PathPattern) and len(target.path) == 1 and target.fields is None and target.positional is None:
+                    name = target.path[0]
+                init_ty = node.init.ty if node.init is not None and isinstance(getattr(node.init, "ty", None), Type) else None
+                if name is not None and init_ty is not None and self.native_type(init_ty) is not None:
+                    scalar_scopes[name] = init_ty
+            elif isinstance(node, ast.AssignStmt):
+                target = node.target
+                while isinstance(target, ast.ParenExpr):
+                    target = target.expr
+                if not isinstance(target, ast.PathExpr) or len(target.path) != 1:
+                    continue
+                name = target.path[0]
+                declared_ty = scalar_scopes.get(name)
+                if declared_ty is None:
+                    continue
+                if node.op == "=":
+                    rhs_ok = self.native_supported(node.value)
+                else:
+                    left = ast.PathExpr(target.span, list(target.path))
+                    left.ty = declared_ty
+                    binary = ast.BinaryExpr(node.span, node.op[:-1], left, node.value)
+                    binary.ty = declared_ty
+                    rhs_ok = self.native_supported(binary)
+                if not rhs_ok:
+                    names.add(name)
+        return names
+
+    def collect_reassigned(self, fn: FnInfo | None) -> set[str]:
+        names: set[str] = set()
+        if fn is None or fn.decl is None:
+            return names
+        for node in ast.walk(fn.decl.body):
+            if isinstance(node, ast.AssignStmt):
+                root = self.expr_root_name(node.target)
+                if root:
+                    names.add(root)
+        return names
+
+    def collect_raw_exclusions(self, fn: FnInfo | None) -> set[str]:
+        names: set[str] = set()
+        if fn is None or fn.decl is None:
+            return names
+        for node in ast.walk(fn.decl.body):
+            if isinstance(node, ast.UnaryExpr) and node.op == "&":
+                root = self.expr_root_name(node.expr)
+                if root:
+                    names.add(root)
+            if not isinstance(node, ast.CallExpr):
+                continue
+            kind = getattr(node, "resolved_kind", "")
+            fn_info = getattr(node, "fn", None)
+            params = getattr(fn_info, "params", []) if isinstance(fn_info, FnInfo) else []
+            if kind == "function":
+                for i, arg in enumerate(node.args):
+                    if i < len(params) and params[i].mode == "inout":
+                        root = self.expr_root_name(arg.expr)
+                        if root:
+                            names.add(root)
+            elif kind in ("method", "builtin_method", "optional_method"):
+                method = getattr(node, "method", None)
+                params = getattr(method, "params", []) if isinstance(method, FnInfo) else []
+                receiver = getattr(node, "receiver", None)
+                if receiver is not None and params and params[0].mode == "inout":
+                    root = self.expr_root_name(receiver)
+                    if root:
+                        names.add(root)
+                for i, arg in enumerate(node.args):
+                    if i < len(params) and params[i].mode == "inout":
+                        root = self.expr_root_name(arg.expr)
+                        if root:
+                            names.add(root)
+        return names
+
     def enter_function(self, f: IRFunction, fn: FnInfo | None) -> None:
         self.f = f
         self.scopes = []
@@ -685,19 +1761,74 @@ class LLVMGenerator:
         self.old_slots = {}
         self.const_stack = set()
         self.loop_stack = []
-        self.ret_slot = f.alloca_ptr("ret")
-        f.store(f.call("ptr", "crh_unit", []), self.ret_slot)
+        self.raw_excluded = self.collect_raw_exclusions(fn) | self.collect_unsupported_assignments(fn)
+        self.nonnegative_vars = self.collect_nonnegative_vars(fn)
+        self.reassigned = self.collect_reassigned(fn)
+        self.native_ret_rep = self.native_type(fn.ret) if fn is not None and fn.qualified in self.native_fn_names else None
+        self.native_ret_ty = fn.ret if self.native_ret_rep is not None and fn is not None else None
+        if self.native_ret_rep is not None:
+            self.ret_slot = f.alloca_type(self.native_ret_rep, "ret")
+        else:
+            self.ret_slot = f.alloca_ptr("ret")
+            f.store(self.unit(), self.ret_slot)
         self.end_label = f.fresh_label("end")
         if fn is not None:
+            native_abi = fn.qualified in self.native_fn_names
             for i, p in enumerate(fn.params):
                 if p.mode == "inout":
-                    self.bind_cell(p.name, f"%p{i}")
-                else:
-                    self.bind_value(p.name, f"%p{i}")
+                    self.bind_cell(p.name, f"%p{i}", p.ty)
+                    if p.name not in self.reassigned and self.is_container_type(p.ty):
+                        self.cache_container(p.name, p.ty)
+                    continue
+                rep = self.native_type(p.ty)
+                if native_abi and rep is not None:
+                    if p.name in self.raw_excluded:
+                        slot = f.entry_alloca_ptr("slot_" + _sanitize(p.name))
+                        boxed = self.box_native(f"%p{i}", rep, p.ty)
+                        cell = f.call("ptr", "crh_cell_new", [f"ptr {boxed}"])
+                        f.store(cell, slot)
+                        self.scopes[-1][p.name] = Binding("slot", slot, None, p.ty)
+                    else:
+                        slot = f.entry_alloca_type(rep, "raw_" + _sanitize(p.name))
+                        f.emit(f"store {rep} %p{i}, ptr {slot}")
+                        self.bind_raw_slot(p.name, slot, rep, p.ty)
+                    continue
+                if rep is not None:
+                    converted = self.unbox_native(f"%p{i}", p.ty)
+                    if converted is not None and p.name not in self.raw_excluded:
+                        value, nrep = converted
+                        slot = f.entry_alloca_type(nrep, "raw_" + _sanitize(p.name))
+                        f.emit(f"store {nrep} {value}, ptr {slot}")
+                        self.bind_raw_slot(p.name, slot, nrep, p.ty)
+                        continue
+                self.bind_value(p.name, f"%p{i}", p.ty)
+                if p.name not in self.reassigned and self.is_container_type(p.ty):
+                    self.cache_container(p.name, p.ty)
 
     # -- functions ----------------------------------------------------
     def emit_function(self, fn: FnInfo) -> None:
-        f = IRFunction(self, self.fn_names[fn.qualified], len(fn.params))
+        native = fn.qualified in self.native_fn_names
+        name = self.native_fn_names[fn.qualified] if native else self.fn_names[fn.qualified]
+        param_types: list[str] = []
+        for p in fn.params:
+            rep = self.native_type(p.ty) if native and p.mode != "inout" else None
+            param_types.append(rep or "ptr")
+        native_ret = self.native_type(fn.ret) if native else None
+        attrs = ""
+        if native and fn.decl is not None:
+            body_nodes = sum(1 for _ in ast.walk(fn.decl.body))
+            recursive = any(
+                isinstance(node, ast.CallExpr)
+                and getattr(node, "resolved_kind", "") == "function"
+                and getattr(node, "fn", None) is fn
+                for node in ast.walk(fn.decl.body)
+            )
+            if body_nodes <= 100 and not recursive:
+                attrs = "alwaysinline"
+        linkage = "internal"
+        if fn is self.main_fn:
+            linkage = ""
+        f = IRFunction(self, name, len(fn.params), param_types=param_types, ret=native_ret or "ptr", linkage=linkage, attrs=attrs)
         self.enter_function(f, fn)
         unchecked = any(a.name == "unchecked" for a in fn.attrs)
         if not unchecked:
@@ -728,8 +1859,43 @@ class LLVMGenerator:
             for contract in fn.contracts:
                 if contract.kind == "ensures":
                     self.emit_contract(contract.expr, "R0001", f"contract violated: `ensures` in `{fn.name}`")
-        result = f.load(self.ret_slot)
-        f.emit(f"ret ptr {result}")
+        if native_ret is not None:
+            result = f.fresh("retval")
+            f.emit(f"{result} = load {native_ret}, ptr {self.ret_slot}")
+            f.emit(f"ret {native_ret} {result}")
+        else:
+            result = f.load(self.ret_slot)
+            f.emit(f"ret ptr {result}")
+        f.lines.append("}")
+        self.defs.append("\n".join(f.lines))
+        self.f = None  # type: ignore
+        if native:
+            self.emit_native_wrapper(fn)
+
+    def emit_native_wrapper(self, fn: FnInfo) -> None:
+        old_name = self.fn_names[fn.qualified]
+        native_name = self.native_fn_names[fn.qualified]
+        f = IRFunction(self, old_name, len(fn.params))
+        self.f = f
+        args: list[str] = []
+        for i, p in enumerate(fn.params):
+            rep = self.native_type(p.ty) if p.mode != "inout" else None
+            if rep is None:
+                args.append(f"ptr %p{i}")
+                continue
+            unboxed = self.unbox_native(f"%p{i}", p.ty)
+            if unboxed is None:
+                args.append(f"ptr %p{i}")
+                continue
+            value, nrep = unboxed
+            args.append(f"{nrep} {value}")
+        native_ret = self.native_type(fn.ret)
+        call = f.call(native_ret or "ptr", native_name, args)
+        if native_ret is not None:
+            boxed = self.box_native(call, native_ret, fn.ret)
+            f.emit(f"ret ptr {boxed}")
+        else:
+            f.emit(f"ret ptr {call}")
         f.lines.append("}")
         self.defs.append("\n".join(f.lines))
         self.f = None  # type: ignore
@@ -738,7 +1904,7 @@ class LLVMGenerator:
         name = self.closure_names[id(node)]
         f = IRFunction(self, name, 0)
         # Closure functions have a custom signature: args array, argc, env.
-        f.lines[0] = f"define ptr @{name}(ptr %args, i64 %argc, ptr %env) {{"
+        f.lines[0] = f"define internal ptr @{name}(ptr %args, i64 %argc, ptr %env) {{"
         self.enter_function(f, None)
         self.gen_scope_push()
         params = {p.name for p in node.params}
@@ -762,8 +1928,7 @@ class LLVMGenerator:
 
     # -- contracts -----------------------------------------------------
     def emit_contract(self, expr: ast.Expr, code: str, message: str) -> None:
-        value = self.emit_expr(expr)
-        cond = self.truth(value)
+        cond = self.condition(expr)
         ok = self.f.fresh_label("contract_ok")
         fail = self.f.fresh_label("contract_fail")
         self.f.cond_branch(cond, ok, fail)
@@ -790,14 +1955,80 @@ class LLVMGenerator:
         if self.f.terminated:
             return
         if isinstance(stmt, ast.LetStmt):
+            if stmt.init is not None:
+                target = stmt.pattern
+                name = None
+                if isinstance(target, ast.BindingPattern):
+                    name = target.name
+                elif isinstance(target, ast.PathPattern) and len(target.path) == 1 and target.fields is None and target.positional is None:
+                    name = target.path[0]
+                if name is not None and name not in self.raw_excluded:
+                    native = self.native_expr(stmt.init)
+                    if native is not None:
+                        value, rep, ty = native
+                        self.bind_raw_value(name, value, rep, ty)
+                        return
             value = self.emit_expr(stmt.init) if stmt.init is not None else self.unit()
             self.bind_pattern(stmt.pattern, value)
             return
         if isinstance(stmt, ast.VarStmt):
+            if stmt.init is not None and stmt.name not in self.raw_excluded:
+                native = self.native_expr(stmt.init)
+                if native is not None:
+                    value, rep, ty = native
+                    slot = self.f.fresh("raw_" + _sanitize(stmt.name))
+                    self.f.emit(f"{slot} = alloca {rep}")
+                    self.f.emit(f"store {rep} {value}, ptr {slot}")
+                    self.bind_raw_slot(stmt.name, slot, rep, ty)
+                    if isinstance(stmt.init, ast.IntLit) and stmt.init.value >= 0:
+                        self.nonnegative_vars.add(stmt.name)
+                    return
             value = self.emit_expr(stmt.init) if stmt.init is not None else self.unit()
-            self.bind_local(stmt.name, value)
+            init_ty = stmt.init.ty if stmt.init is not None else None
+            self.bind_local(stmt.name, value, init_ty)
+            if stmt.name not in self.reassigned and self.is_container_type(init_ty):
+                self.cache_container(stmt.name, init_ty)
             return
         if isinstance(stmt, ast.AssignStmt):
+            found = None
+            target = stmt.target
+            while isinstance(target, ast.ParenExpr):
+                target = target.expr
+            if isinstance(target, ast.PathExpr) and len(target.path) == 1:
+                candidate = self.lookup(target.path[0])
+                if candidate is not None and candidate.kind == "raw_slot":
+                    found = candidate
+            if found is not None:
+                if stmt.op == "=":
+                    native = self.native_expr(stmt.value)
+                    if native is not None:
+                        value, rep, _ = native
+                        assert found.rep is not None
+                        if rep != found.rep:
+                            try:
+                                value = self.coerce_native(value, rep, found.rep, unsigned=self.native_unsigned(found.ty))
+                            except BackendError:
+                                value = ""
+                        if value:
+                            self.raw_store(found, value)
+                            return
+                else:
+                    left = ast.PathExpr(target.span, list(target.path))
+                    left.ty = found.ty
+                    binary = ast.BinaryExpr(stmt.span, stmt.op[:-1], left, stmt.value)
+                    binary.ty = found.ty
+                    native = self.native_binary(binary)
+                    if native is not None:
+                        value, rep, _ = native
+                        assert found.rep is not None
+                        if rep != found.rep:
+                            try:
+                                value = self.coerce_native(value, rep, found.rep, unsigned=self.native_unsigned(found.ty))
+                            except BackendError:
+                                value = ""
+                        if value:
+                            self.raw_store(found, value)
+                            return
             cell = self.lvalue_cell(stmt.target)
             if cell is None:
                 self.unsupported("assignment target is not a supported place", stmt.target.span)
@@ -811,6 +2042,8 @@ class LLVMGenerator:
                 self.f.call("void", "crh_cell_set", [f"ptr {cell}", f"ptr {new}"])
             return
         if isinstance(stmt, ast.ExprStmt):
+            if isinstance(stmt.expr, ast.CallExpr) and self.fast_container_stmt_call(stmt.expr):
+                return
             self.emit_expr(stmt.expr)
             return
         if isinstance(stmt, ast.WhileStmt):
@@ -819,13 +2052,18 @@ class LLVMGenerator:
             exit_l = self.f.fresh_label("while_end")
             self.f.branch(cond_l)
             self.f.start(cond_l)
-            cond = self.truth(self.emit_expr(stmt.cond))
+            cond = self.condition(stmt.cond)
             self.f.cond_branch(cond, body_l, exit_l)
             self.f.start(body_l)
             self.gen_scope_push()
+            loop_var = self.simple_loop_variable(stmt.cond)
+            if loop_var is not None:
+                self.loop_nonnegative.add(loop_var)
             self.loop_stack.append((cond_l, exit_l))
             self.emit_block(stmt.body)
             self.loop_stack.pop()
+            if loop_var is not None:
+                self.loop_nonnegative.discard(loop_var)
             self.gen_scope_pop()
             if not self.f.terminated:
                 self.f.branch(cond_l)
@@ -849,6 +2087,20 @@ class LLVMGenerator:
             self.f.start(end_l)
             return
         if isinstance(stmt, ast.ReturnStmt):
+            if self.native_ret_rep is not None and stmt.value is not None:
+                native = self.native_expr(stmt.value)
+                if native is None:
+                    boxed = self.emit_expr(stmt.value)
+                    converted = self.unbox_native(boxed, stmt.value.ty)
+                    if converted is None:
+                        self.unsupported("cannot lower native scalar return", stmt.value.span)
+                    native = (converted[0], converted[1], stmt.value.ty)
+                value, rep, _ = native
+                if rep != self.native_ret_rep:
+                    value = self.coerce_native(value, rep, self.native_ret_rep, unsigned=self.native_unsigned(stmt.value.ty))
+                self.f.emit(f"store {self.native_ret_rep} {value}, ptr {self.ret_slot}")
+                self.f.branch(self.end_label)
+                return
             value = self.emit_expr(stmt.value) if stmt.value is not None else self.unit()
             self.f.store(value, self.ret_slot)
             self.f.branch(self.end_label)
@@ -869,6 +2121,58 @@ class LLVMGenerator:
         self.unsupported(f"statement `{type(stmt).__name__}` is not supported by the LLVM backend", stmt.span)
 
     def emit_for(self, stmt: ast.ForStmt) -> None:
+        if (
+            isinstance(stmt.pattern, (ast.BindingPattern, ast.PathPattern))
+            and self.is_i64_list(getattr(stmt.iter, "ty", None))
+        ):
+            items = self.list_i64_items(stmt.iter)
+            n = self.list_i64_len(stmt.iter)
+            idx_slot = self.f.alloca_type("i64", "for_index")
+            self.f.emit(f"store i64 0, ptr {idx_slot}")
+            cond_l = self.f.fresh_label("for_cond")
+            body_l = self.f.fresh_label("for_body")
+            cont_l = self.f.fresh_label("for_cont")
+            end_l = self.f.fresh_label("for_end")
+            self.f.branch(cond_l)
+            self.f.start(cond_l)
+            idx = self.f.fresh("idx")
+            self.f.emit(f"{idx} = load i64, ptr {idx_slot}")
+            cmpv = self.f.fresh("cmp")
+            self.f.emit(f"{cmpv} = icmp slt i64 {idx}, {n}")
+            self.f.cond_branch(cmpv, body_l, end_l)
+            self.f.start(body_l)
+            self.gen_scope_push()
+            elem = self.f.fresh("for_elem")
+            self.f.emit(f"{elem} = getelementptr i64, ptr {items}, i64 {idx}")
+            if stmt.mode == "inout":
+                value = None
+            else:
+                value = self.f.fresh("for_value")
+                self.f.emit(f"{value} = load i64, ptr {elem}, align 8")
+            if isinstance(stmt.pattern, ast.BindingPattern):
+                bind_name = stmt.pattern.name
+            elif len(stmt.pattern.path) == 1:
+                bind_name = stmt.pattern.path[0]
+            else:
+                bind_name = None
+            if bind_name is not None:
+                if stmt.mode == "inout":
+                    self.bind_raw_slot(bind_name, elem, "i64", stmt.iter.ty.args[0])
+                else:
+                    self.bind_raw_value(bind_name, value, "i64", stmt.iter.ty.args[0])
+            self.loop_stack.append((cont_l, end_l))
+            self.emit_block(stmt.body)
+            self.loop_stack.pop()
+            self.gen_scope_pop()
+            if not self.f.terminated:
+                self.f.branch(cont_l)
+            self.f.start(cont_l)
+            nextv = self.f.fresh("next")
+            self.f.emit(f"{nextv} = add i64 {idx}, 1")
+            self.f.emit(f"store i64 {nextv}, ptr {idx_slot}")
+            self.f.branch(cond_l)
+            self.f.start(end_l)
+            return
         it = self.emit_expr(stmt.iter)
         n = self.f.call("i64", "crh_iter_len", [f"ptr {it}"])
         idx_slot = self.f.alloca_ptr("for_index")
@@ -950,13 +2254,14 @@ class LLVMGenerator:
         if isinstance(expr, ast.PathExpr) and expr.path:
             found = self.lookup(expr.path[0])
             if found is not None:
-                kind, ptr = found
-                if kind == "cell":
-                    base = ptr
-                elif kind == "slot":
-                    base = self.f.load(ptr)
+                if found.kind == "cell":
+                    base = found.loc
+                elif found.kind == "slot":
+                    base = self.f.load(found.loc)
+                elif found.kind in ("raw_slot", "raw_value"):
+                    return None
                 else:
-                    base = ptr
+                    base = found.loc
                 for seg in expr.path[1:]:
                     base = self.f.call("ptr", "crh_field_ptr", [f"ptr {base}", f"ptr {self.cstring_value(seg)}"])
                 return base
@@ -1105,6 +2410,10 @@ class LLVMGenerator:
     def emit_path(self, expr: ast.PathExpr) -> str:
         kind = getattr(expr, "path_kind", "")
         if expr.path and expr.path[0] == "result" and kind != "local":
+            if self.native_ret_rep is not None:
+                raw = self.f.fresh("result")
+                self.f.emit(f"{raw} = load {self.native_ret_rep}, ptr {self.ret_slot}")
+                return self.box_native(raw, self.native_ret_rep, self.native_ret_ty)
             return self.f.load(self.ret_slot)
         if kind == "local":
             return self.path_value(expr)
@@ -1158,7 +2467,7 @@ class LLVMGenerator:
     def emit_binary(self, expr: ast.BinaryExpr) -> str:
         op = expr.op
         if op in ("&&", "||", "implies"):
-            left = self.truth(self.emit_expr(expr.left))
+            left = self.condition(expr.left)
             result_slot = self.f.alloca_ptr("bool_result")
             default = "1" if op in ("||", "implies") else "0"
             self.f.store(self.f.call("ptr", "crh_bool", [f"i32 {default}"]), result_slot)
@@ -1171,7 +2480,7 @@ class LLVMGenerator:
             else:  # implies
                 self.f.cond_branch(left, rhs_l, done_l)
             self.f.start(rhs_l)
-            right = self.truth(self.emit_expr(expr.right))
+            right = self.condition(expr.right)
             self.f.store(self.bool_handle(right), result_slot)
             self.f.branch(done_l)
             self.f.start(done_l)
@@ -1210,7 +2519,7 @@ class LLVMGenerator:
         return value
 
     def emit_if(self, expr: ast.IfExpr) -> str:
-        cond = self.truth(self.emit_expr(expr.cond))
+        cond = self.condition(expr.cond)
         then_l = self.f.fresh_label("if_then")
         else_l = self.f.fresh_label("if_else")
         done_l = self.f.fresh_label("if_done")
@@ -1252,7 +2561,7 @@ class LLVMGenerator:
             self.gen_scope_push()
             self.bind_pattern(arm.pattern, scrut, ty=ty)
             if arm.guard is not None:
-                guard = self.truth(self.emit_expr(arm.guard))
+                guard = self.condition(arm.guard)
                 guard_l = self.f.fresh_label("match_guard")
                 self.f.cond_branch(guard, guard_l, next_l)
                 self.f.start(guard_l)
@@ -1427,6 +2736,37 @@ class LLVMGenerator:
         if kind == "static":
             type_name = self.static_type_name(call)
             name = getattr(getattr(call, "method", None), "name", "")
+            if type_name == "Map" and self.is_i64_map(getattr(call, "ty", None)):
+                if name == "new":
+                    return self.f.call("ptr", "crh_i64map_new", [])
+                if name == "with_capacity" and len(call.args) == 1:
+                    n = self.native_expr(call.args[0].expr)
+                    if n is not None:
+                        value, rep, _ = n
+                        if rep != "i64":
+                            value = self.coerce_native(value, rep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+                        return self.f.call("ptr", "crh_i64map_with_capacity", [f"i64 {value}"])
+            if type_name == "List" and self.is_i64_list(getattr(call, "ty", None)):
+                if name == "new":
+                    return self.f.call("ptr", "crh_i64seq_new", [])
+                if name == "with_capacity" and len(call.args) == 1:
+                    n = self.native_expr(call.args[0].expr)
+                    if n is not None:
+                        value, rep, _ = n
+                        if rep != "i64":
+                            value = self.coerce_native(value, rep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+                        return self.f.call("ptr", "crh_i64seq_with_capacity", [f"i64 {value}"])
+                if name == "filled" and len(call.args) == 2:
+                    n = self.native_expr(call.args[0].expr)
+                    v = self.native_expr(call.args[1].expr)
+                    if n is not None and v is not None:
+                        count, crep, _ = n
+                        value, vrep, _ = v
+                        if crep != "i64":
+                            count = self.coerce_native(count, crep, "i64", unsigned=self.native_unsigned(call.args[0].expr.ty))
+                        if vrep != "i64":
+                            value = self.coerce_native(value, vrep, "i64", unsigned=self.native_unsigned(call.args[1].expr.ty))
+                        return self.f.call("ptr", "crh_i64seq_filled", [f"i64 {count}", f"i64 {value}"])
             values = [self.emit_expr(a.expr) for a in call.args]
             arr = self.fresh_ptr_array(values, "static_args")
             return self.f.call("ptr", "crh_call_static", [f"ptr {self.cstring_value(type_name)}", f"ptr {self.cstring_value(name)}", f"ptr {arr}", f"i64 {len(values)}"])
@@ -1539,37 +2879,55 @@ class LLVMGenerator:
         return self.f.load(result_slot)
 
     def emit_user_call(self, fn: FnInfo, args: list[ast.CallArg], receiver: ast.Expr | None = None) -> str:
-        values: list[str] = []
+        native = fn.qualified in self.native_fn_names
+        call_args: list[str] = []
         start = 0
         if receiver is not None:
             if not fn.params:
                 self.unsupported(f"method `{fn.name}` has no receiver parameter", fn.span)
-            if fn.params[0].mode == "inout":
-                cell = self.lvalue_cell(receiver)
-                if cell is None:
-                    self.unsupported("`inout` method receiver is not a supported place", receiver.span)
-                values.append(cell)
-            else:
-                values.append(self.emit_expr(receiver))
+            call_args.append(self.emit_call_arg(receiver, fn.params[0], native))
             start = 1
         for i, arg in enumerate(args):
             idx = start + i
             if idx >= len(fn.params):
                 self.unsupported(f"too many arguments in LLVM call to `{fn.name}`", arg.span)
-            if fn.params[idx].mode == "inout":
-                cell = self.lvalue_cell(arg.expr)
-                if cell is None:
-                    self.unsupported("`inout` argument is not a supported place", arg.expr.span)
-                values.append(cell)
-            else:
-                values.append(self.emit_expr(arg.expr))
+            call_args.append(self.emit_call_arg(arg.expr, fn.params[idx], native))
+        if native:
+            name = self.native_fn_names[fn.qualified]
+            ret_rep = self.native_type(fn.ret)
+            out = self.f.fresh("call")
+            self.f.emit(f"{out} = call {ret_rep or 'ptr'} @{name}({', '.join(call_args)})")
+            if ret_rep is not None:
+                return self.box_native(out, ret_rep, fn.ret)
+            return out
         name = self.fn_names.get(fn.qualified)
         if name is None:
             self.unsupported(f"no LLVM name for function `{fn.qualified}`", fn.span)
-        callargs = ", ".join(f"ptr {v}" for v in values)
         out = self.f.fresh("call")
-        self.f.emit(f"{out} = call ptr @{name}({callargs})")
+        self.f.emit(f"{out} = call ptr @{name}({', '.join(call_args)})")
         return out
+
+    def emit_call_arg(self, expr: ast.Expr, param, native: bool) -> str:
+        if param.mode == "inout":
+            cell = self.lvalue_cell(expr)
+            if cell is None:
+                self.unsupported("`inout` argument is not a supported place", expr.span)
+            return f"ptr {cell}"
+        rep = self.native_type(param.ty) if native else None
+        if rep is not None:
+            native_value = self.native_expr(expr)
+            if native_value is None:
+                boxed = self.emit_expr(expr)
+                converted = self.unbox_native(boxed, param.ty)
+                if converted is None:
+                    self.unsupported("cannot lower native scalar argument", expr.span)
+                value, arep = converted
+            else:
+                value, arep, _ = native_value
+            if arep != rep:
+                value = self.coerce_native(value, arep, rep, unsigned=self.native_unsigned(param.ty))
+            return f"{rep} {value}"
+        return f"ptr {self.emit_expr(expr)}"
 
     def emit_foreign_call(self, fn: FnInfo, call: ast.CallExpr) -> str:
         if len(call.args) != len(fn.params):
@@ -1678,8 +3036,9 @@ class LLVMGenerator:
             "  %cr_argc = sub i32 %argc, 1",
             "  %cr_argv = getelementptr ptr, ptr %argv, i64 1",
             "  call void @crh_set_args(i32 %cr_argc, ptr %cr_argv)",
-            "  call void @ceru_init_globals()",
         ]
+        if self.program.statics:
+            lines.append("  call void @ceru_init_globals()")
         args: list[str] = []
         for p in main.params:
             if p.mode == "inout":
@@ -1700,8 +3059,8 @@ class LLVMGenerator:
 # ------------------------------------------------------------------ build
 
 
-def generate_llvm(program: ProgramInfo) -> LLVMProgram:
-    return LLVMGenerator(program).generate()
+def generate_llvm(program: ProgramInfo, release: bool = False) -> LLVMProgram:
+    return LLVMGenerator(program, release=release).generate()
 
 
 def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None, keep_ir: bool = False) -> tuple[Path, dict]:
@@ -1721,9 +3080,22 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
         if keep_ir:
             Path(str(out) + ".ll").write_text(lp.ir, encoding="utf-8")
         obj = tdp / "program.o"
+        optimizer = shutil.which("opt")
+        optimized_path = irpath
+        if optimizer:
+            optimized_path = (tdp / "program.opt.ll").resolve()
+            try:
+                optproc = subprocess.run(
+                    [optimizer, "-passes=default<O2>", "-S", "-o", str(optimized_path), str(irpath)],
+                    capture_output=True, text=True, cwd=str(out.parent),
+                )
+            except OSError as exc:
+                raise BackendError(f"cannot run LLVM `opt`: {exc}", None, "E0803") from exc
+            if optproc.returncode != 0:
+                raise BackendError(f"LLVM optimization failed:\n{(optproc.stderr or optproc.stdout).strip()}", None, "F0001")
         try:
             proc = subprocess.run(
-                [llc, "-filetype=obj", "-O2", "-relocation-model=pic", "-o", str(obj), str(irpath)],
+                [llc, "-filetype=obj", "-O2", "-relocation-model=pic", "-o", str(obj), str(optimized_path)],
                 capture_output=True, text=True, cwd=str(out.parent),
             )
         except OSError as exc:
@@ -1737,7 +3109,7 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
         for i, src in enumerate((runtime_c, shim_c)):
             cobj = tdp / f"runtime_{i}.o"
             cproc = subprocess.run(
-                [compiler, "-std=gnu11", "-O2", "-fno-ident", "-pthread", "-I", str(_RUNTIME_DIR), *pkg_cflags, "-c", str(src), "-o", str(cobj)],
+                [compiler, "-std=gnu11", "-O2", "-fno-ident", "-ffunction-sections", "-fdata-sections", "-pthread", "-I", str(_RUNTIME_DIR), *pkg_cflags, "-c", str(src), "-o", str(cobj)],
                 capture_output=True, text=True, cwd=str(out.parent),
             )
             if cproc.returncode != 0:
@@ -1748,7 +3120,7 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
             cobj = tdp / f"foreign_{i}.o"
             cpath.write_text(src, encoding="utf-8")
             cproc = subprocess.run(
-                [compiler, "-std=gnu11", "-O2", "-fno-ident", *pkg_cflags, "-c", str(cpath), "-o", str(cobj)],
+                [compiler, "-std=gnu11", "-O2", "-fno-ident", "-ffunction-sections", "-fdata-sections", *pkg_cflags, "-c", str(cpath), "-o", str(cobj)],
                 capture_output=True, text=True, cwd=str(out.parent),
             )
             if cproc.returncode != 0:
@@ -1762,14 +3134,14 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
             cobj = tdp / f"foreign_{i}.o"
             cpath.write_text(src, encoding="utf-8")
             proc = subprocess.run(
-                [cxx, "-std=c++17", "-O2", "-fno-ident", "-c", str(cpath), "-o", str(cobj)],
+                [cxx, "-std=c++17", "-O2", "-fno-ident", "-ffunction-sections", "-fdata-sections", "-c", str(cpath), "-o", str(cobj)],
                 capture_output=True, text=True, cwd=str(out.parent),
             )
             if proc.returncode != 0:
                 raise BackendError(f"C++ foreign compilation failed:\n{(proc.stderr or proc.stdout).strip()}", None, "F0002")
             objects.append(str(cobj))
         linker = cxx if lp.cxx_sources else compiler
-        link = [linker, "-o", str(out_abs), *objects]
+        link = [linker, "-Wl,--gc-sections", "-s", "-no-pie", "-o", str(out_abs), *objects]
         for lib in lp.libs:
             link.append(lib if lib.startswith("-l") else f"-l{lib}")
         link.extend(pkg_libs)
@@ -1794,8 +3166,8 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
     return out, manifest
 
 
-def build_llvm_executable(program: ProgramInfo, out_path: str | Path, *, cc: str | None = None, keep_ir: bool = False) -> LLVMBuildResult:
-    lp = generate_llvm(program)
+def build_llvm_executable(program: ProgramInfo, out_path: str | Path, *, cc: str | None = None, keep_ir: bool = False, release: bool = False) -> LLVMBuildResult:
+    lp = generate_llvm(program, release=release)
     out, manifest = compile_llvm(lp, out_path, cc=cc, keep_ir=keep_ir)
     manifest["source_hash"] = program_source_hash(program)
     manifest["package"] = ({"name": program.package_name, "version": program.package_version} if program.package_name else None)

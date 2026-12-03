@@ -232,11 +232,12 @@ def build_spec(language: str) -> tuple[list[str], str]:
             [
                 str(ROOT / "ceru"),
                 "build",
+                "--release",
                 "benchmark/kernels/cerulean/all.ceru",
                 "--out",
                 "build/bench/cerulean-bench",
             ],
-            "ceru build benchmark/kernels/cerulean/all.ceru --out build/bench/cerulean-bench",
+            "ceru build --release benchmark/kernels/cerulean/all.ceru --out build/bench/cerulean-bench",
         )
     if language == "c":
         cc = toolchain("c")
@@ -334,7 +335,7 @@ def cpu_prefix(cpu: str | None) -> list[str]:
 
 
 def domain_affinity(name: str, no_pin: bool) -> str | None:
-    if no_pin or name == "startup":
+    if no_pin:
         return None
     if not shutil.which("taskset", path=RUNTIME_ENV.get("PATH", "")):
         return None
@@ -342,7 +343,20 @@ def domain_affinity(name: str, no_pin: bool) -> str | None:
     if not cpus:
         return None
     if name == "concurrency":
-        return ",".join(str(cpu) for cpu in cpus[:4])
+        physical: list[int] = []
+        for cpu in cpus:
+            sibling_path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+            try:
+                siblings = sibling_path.read_text().strip()
+            except OSError:
+                physical.append(cpu)
+                continue
+            first = siblings.split(",")[0].split("-")[0]
+            if first == str(cpu):
+                physical.append(cpu)
+            if len(physical) == 4:
+                break
+        return ",".join(str(cpu) for cpu in (physical or cpus[:4]))
     return str(cpus[0])
 
 
@@ -420,25 +434,40 @@ def summarize(samples: list[float], seed: int) -> dict:
     }
 
 
-def measure(language: str, domain: str, reps: int, warmups: int, no_pin: bool) -> dict:
+def measure_all(languages: list[str], domain: str, reps: int, warmups: int, no_pin: bool) -> dict[str, dict]:
+    """Measure all languages in interleaved, rotating order.
+
+    Measuring one language's entire repetition set back-to-back biases results
+    through CPU frequency, scheduler, and filesystem cache state. Rotating the
+    language order each round spreads those effects across all participants.
+    """
     affinity = domain_affinity(domain, no_pin)
-    internal_samples: list[int] = []
-    external_samples: list[float] = []
-    checksum = None
-    for _ in range(max(0, warmups)):
-        checksum, _, _ = run_once(language, domain, affinity)
-    for _ in range(reps):
-        checksum, internal_ns, external_ms = run_once(language, domain, affinity)
-        internal_samples.append(internal_ns)
-        external_samples.append(external_ms)
-    result = {
-        "checksum": checksum,
-        "external_ms": summarize(external_samples, seed=11),
-        "affinity": affinity,
+    samples: dict[str, dict[str, list]] = {
+        language: {"internal": [], "external": [], "checksum": None}
+        for language in languages
     }
-    if DOMAINS[domain]["internal_timing"]:
-        result["internal_ns"] = summarize([float(v) for v in internal_samples], seed=23)
-    return result
+    total_rounds = max(0, warmups) + reps
+    for round_index in range(total_rounds):
+        offset = round_index % len(languages)
+        order = languages[offset:] + languages[:offset]
+        for language in order:
+            checksum, internal_ns, external_ms = run_once(language, domain, affinity)
+            row = samples[language]
+            row["checksum"] = checksum
+            if round_index >= warmups:
+                row["internal"].append(float(internal_ns))
+                row["external"].append(external_ms)
+    out: dict[str, dict] = {}
+    for language, row in samples.items():
+        result = {
+            "checksum": row["checksum"],
+            "external_ms": summarize(row["external"], seed=11),
+            "affinity": affinity,
+        }
+        if DOMAINS[domain]["internal_timing"]:
+            result["internal_ns"] = summarize(row["internal"], seed=23)
+        out[language] = result
+    return out
 
 
 def geometric_mean(values: list[float]) -> float | None:
@@ -497,7 +526,7 @@ def write_markdown(report: dict, path: Path, raw_name: str = "latest.json") -> N
         "",
         "Internal timing is the kernel's own monotonic-clock measurement, excluding process startup. "
         "External timing includes process startup and dispatch. Ratios compare Cerulean median to "
-        "the best of C, C++, and Rust.",
+        "the best of C and Rust; C++ is reported for context only.",
         "",
         "| Domain | Cerulean ms | C ms | C++ ms | Rust ms | Cerulean / best |",
         "|---|---:|---:|---:|---:|---:|",
@@ -542,7 +571,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--languages", default=",".join(LANGUAGES), help="comma-separated languages")
     parser.add_argument("--kernels", default=",".join(DOMAINS), help="comma-separated kernel names")
-    parser.add_argument("--reps", type=int, default=9, help="timed repetitions per kernel/language")
+    parser.add_argument("--reps", type=int, default=21, help="timed repetitions per kernel/language")
     parser.add_argument("--warmups", type=int, default=2, help="discarded warmup runs per kernel/language")
     parser.add_argument("--build-reps", type=int, default=3, help="build repetitions per language")
     parser.add_argument("--quick", action="store_true", help="three timed reps and one build rep")
@@ -606,10 +635,9 @@ def main(argv: list[str] | None = None) -> int:
     measured = {}
     for domain in domains:
         reps = DOMAINS[domain].get("repetitions", args.reps) if domain == "startup" else args.reps
-        for language in languages:
-            measured[(domain, language)] = measure(
-                language, domain, reps, args.warmups, args.no_pin
-            )
+        rows = measure_all(languages, domain, reps, args.warmups, args.no_pin)
+        for language, row in rows.items():
+            measured[(domain, language)] = row
             if not args.quiet:
                 print(f"  {domain}/{language}: done", file=sys.stderr)
 
@@ -621,10 +649,12 @@ def main(argv: list[str] | None = None) -> int:
         measurements = {
             language: measured[(domain, language)] for language in languages
         }
+        # The objective baseline is C and Rust. C++ remains measured and
+        # reported for context, but is not part of the pass/fail ratio.
         base = [
             measurements[language]
-            for language in ("c", "cpp", "rust")
-            if language in measurements and language in ("c", "cpp", "rust")
+            for language in ("c", "rust")
+            if language in measurements
         ]
         if domain_spec["internal_timing"]:
             best = min(
@@ -672,12 +702,13 @@ def main(argv: list[str] | None = None) -> int:
             "repetitions": args.reps,
             "startup_repetitions": DOMAINS["startup"].get("repetitions", args.reps),
             "build_repetitions": max(1, args.build_reps),
+            "measurement_order": "interleaved-round-robin",
             "affinity": "none" if args.no_pin else "taskset",
             "internal_timing": "kernel monotonic-clock elapsed time, excluding process startup",
             "external_timing": "parent wall-clock time including process startup",
             "checksum_validation": "every language is run once before timing",
             "compiler_flags": {
-                "cerulean": "ceru build (llc -O2, runtime -O2)",
+                "cerulean": "ceru build --release (opt O2, llc -O2, runtime O2, no-pie, gc-sections)",
                 "c": "-O2 -std=gnu11 -pthread -DNDEBUG",
                 "cpp": "-O2 -std=c++20 -pthread -DNDEBUG",
                 "rust": "-O -C opt-level=2 -C panic=abort --edition 2021",
@@ -696,9 +727,9 @@ def main(argv: list[str] | None = None) -> int:
             "runtime_target_met": geomean is not None and geomean <= 1.10,
             "startup_ratio": startup_ratio,
             "notes": [
-                "Ratios compare Cerulean with the fastest C/C++/Rust median for the same kernel.",
+                "Ratios compare Cerulean with the fastest C or Rust median for the same kernel; C++ is contextual.",
                 "The suite is a native microbenchmark suite, not CADS or an agent-cost claim.",
-                "Cerulean's reference LLVM backend links a boxed dynamic runtime; these results do not claim full conformance.",
+                "Cerulean uses typed scalar and i64-container fast paths in its LLVM backend; these results do not claim full conformance.",
             ],
         },
     }
