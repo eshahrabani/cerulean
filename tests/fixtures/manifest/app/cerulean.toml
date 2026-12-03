@@ -1,0 +1,10 @@
+[package]
+name = "manifest_app"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+dep = { path = "../dep", version = "0.1.0", hash = "sha256:365f85edad359562f0392d634869f972ccbc3de3d64be5ba74b78dfb752ee6fb" }
+
+[policy]
+deny = ["net"]

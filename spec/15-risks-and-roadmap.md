@@ -153,7 +153,7 @@ A kill criterion is a successful experiment, not a failure of the project.
 6. Implement the C backend and C FFI vertical slice.
 7. Implement `ceru check`, `ceru fmt`, `ceru fix`, `ceru verify`.
 8. Add the agent JSON-RPC surface and context/impact queries.
-9. Add C++/Rust/asm foreign modules and the WASM sandbox.
+9. Extend the WASM core backend with sandboxed foreign-module imports; add C++/Rust/asm execution coverage.
 10. Run the first CADS pilot, publish the failures, and revise.
 
 See [`../docs/IMPLEMENTATION.md`](../docs/IMPLEMENTATION.md) for a concrete compiler/toolchain plan.

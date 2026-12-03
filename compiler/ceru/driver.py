@@ -26,6 +26,7 @@ class CheckOptions:
     check_format: bool = True
     max_errors: int | None = None
     promote_warnings: bool = False
+    manifest_path: str | None = None
 
 
 @dataclass
@@ -36,6 +37,7 @@ class CheckOutcome:
     fmt_ok: bool = True
     fmt_diffs: dict[str, tuple[str, str]] = field(default_factory=dict)
     parse_ok: bool = True
+    manifest: object | None = None
     checked: bool = False
 
     @property
@@ -96,16 +98,50 @@ def collect_sources(paths: list[str]) -> list[Path]:
 def analyze(paths: list[str], options: CheckOptions | None = None) -> CheckOutcome:
     options = options or CheckOptions()
     sink = DiagnosticSink(max_errors=options.max_errors)
+    manifest = None
+    package_roots: list[str] = []
+    manifest_path = options.manifest_path
+    if not manifest_path:
+        from .manifest import find_manifest
+        for raw in paths or ["."]:
+            candidate = Path(raw)
+            found = find_manifest(candidate if candidate.is_dir() else candidate.parent)
+            if found is not None:
+                manifest_path = str(found)
+                break
+    features = set(options.features)
+    deny = set(options.policy_deny)
+    least_authority = options.policy_least_authority
+    if manifest_path:
+        from .manifest import ManifestError, load_manifest, resolve
+        try:
+            manifest = resolve(load_manifest(manifest_path))
+            package_roots = [str(root) for root in manifest.roots[1:]]
+            features.update(manifest.manifest.features)
+            deny.update(manifest.manifest.deny)
+            least_authority = least_authority or manifest.manifest.require_least_authority
+        except ManifestError as exc:
+            sink.error("E0806", exc.message, _zero_span(str(exc.path or manifest_path)))
+            manifest = None
     load_opts = LoadOptions(
         target=options.target,
-        features=options.features,
+        features=features,
         debug=options.debug,
         test=options.test,
+        package_roots=package_roots,
     )
     program = load_program(paths, sink, load_opts)
-    program.policy_deny = set(options.policy_deny)
-    program.policy_least_authority = options.policy_least_authority
+    program.policy_deny = deny
+    program.policy_least_authority = least_authority
+    if manifest is not None:
+        program.package_name = manifest.manifest.package.name
+        program.package_version = manifest.manifest.package.version
+        program.lockfile_hash = manifest.lock_hash
+        program.manifest_hash = "sha256:" + __import__("hashlib").sha256(
+            Path(manifest.manifest.path).read_bytes()
+        ).hexdigest()
     outcome = CheckOutcome(program, sink, program.sources)
+    outcome.manifest = manifest
     outcome.parse_ok = not any(
         d.severity == "error" and d.code.startswith("E000") for d in sink.diagnostics
     )

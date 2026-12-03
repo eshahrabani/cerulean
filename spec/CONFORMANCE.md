@@ -79,7 +79,9 @@ Required:
 - capability types and attenuation;
 - no ambient fs/net/proc/env/clock/rng/spawn/args/stdin;
 - capability graph and policy checks;
-- `E04xx` and `E05xx` diagnostics.
+- `E04xx` and `E05xx` diagnostics;
+- `ceru prove` over the linear-arithmetic subset with structured
+  proved/counterexample/unknown results.
 
 Tests:
 
@@ -90,7 +92,8 @@ Tests:
 - `@no_alloc`/`@no_panic` call-path reporting;
 - capability missing/denied/widening fixtures;
 - fake capabilities in tests;
-- policy denial before code generation.
+- policy denial before code generation;
+- linear proof, counterexample, and unsupported-clause fixtures.
 
 ### Level 4 — FFI and assembly
 
@@ -131,11 +134,18 @@ Required:
 - `ceru build --repro`;
 - incremental invalidation;
 - target/profile/policy handling;
-- `E08xx` diagnostics.
+- `E08xx` diagnostics;
+- deterministic `cerulean.lock` resolution over local package roots;
+- a WASM backend for the checked primitive/control-flow subset with explicit
+  `E0809` rejection for unsupported constructs;
+- native parallel task scopes with join-before-scope-return semantics.
 
 Tests:
 
 - two builds produce identical hashes;
+- lockfile determinism, dependency hash mismatch, and stale-lock rejection;
+- WASM build/run and reproducible WASM artifacts;
+- overlapping native task timing and scope join behavior;
 - path remapping;
 - locale/timezone/randomness independence;
 - dependency hash mismatch;
@@ -285,6 +295,9 @@ tests/
     agent/
     ecosystem/
     media/
+    wasm/
+    manifest/
+    prove/
   golden/
     diagnostics/
     verify/

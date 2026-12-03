@@ -1,0 +1,7 @@
+module main;
+
+import dep;
+
+fn main(_caps: Caps) {
+    print(f"{dep.value() + 1}");
+}

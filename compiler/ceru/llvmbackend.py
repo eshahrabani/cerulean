@@ -1737,7 +1737,7 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
         for i, src in enumerate((runtime_c, shim_c)):
             cobj = tdp / f"runtime_{i}.o"
             cproc = subprocess.run(
-                [compiler, "-std=gnu11", "-O2", "-fno-ident", "-I", str(_RUNTIME_DIR), *pkg_cflags, "-c", str(src), "-o", str(cobj)],
+                [compiler, "-std=gnu11", "-O2", "-fno-ident", "-pthread", "-I", str(_RUNTIME_DIR), *pkg_cflags, "-c", str(src), "-o", str(cobj)],
                 capture_output=True, text=True, cwd=str(out.parent),
             )
             if cproc.returncode != 0:
@@ -1773,7 +1773,7 @@ def compile_llvm(lp: LLVMProgram, out_path: str | Path, *, cc: str | None = None
         for lib in lp.libs:
             link.append(lib if lib.startswith("-l") else f"-l{lib}")
         link.extend(pkg_libs)
-        link.append("-lm")
+        link.extend(["-lm", "-pthread"])
         proc = subprocess.run(link, capture_output=True, text=True, cwd=str(out.parent))
         if proc.returncode != 0:
             raise BackendError(f"LLVM backend link failed:\n{(proc.stderr or proc.stdout).strip()}", None, "F0001")
@@ -1798,6 +1798,9 @@ def build_llvm_executable(program: ProgramInfo, out_path: str | Path, *, cc: str
     lp = generate_llvm(program)
     out, manifest = compile_llvm(lp, out_path, cc=cc, keep_ir=keep_ir)
     manifest["source_hash"] = program_source_hash(program)
+    manifest["package"] = ({"name": program.package_name, "version": program.package_version} if program.package_name else None)
+    manifest["lockfile_hash"] = program.lockfile_hash or None
+    manifest["manifest_hash"] = program.manifest_hash or None
     import json
 
     Path(str(out) + ".manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")

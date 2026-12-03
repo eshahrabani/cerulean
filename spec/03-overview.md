@@ -168,11 +168,11 @@ The compiler is an API:
 | Optional types | Local inference; mandatory signatures/fields/interfaces; sound checking; no `any` |
 | Memory | Ownership with `borrow`/`inout`/`take`; second-class views; no lifetime annotations; no GC by default |
 | Errors | `Result` and `Option`; prefix `try`; no exceptions; panic for bugs |
-| Contracts | `requires`/`ensures`/`invariant`; runtime checked or proved; property tests |
+| Contracts | `requires`/`ensures`/`invariant`; runtime checked or SMT-proved subset; property tests |
 | Authority | Capability values; attenuation; policy; sandbox; no ambient fs/net/proc/env/clock/rng/spawn/args/stdin |
-| Concurrency | `Send`/`Sync`, structured scopes, tasks, no safe detach; async with no borrow across `await` |
+| Concurrency | `Send`/`Sync`, structured scopes, pthread-backed native tasks, no safe detach; async with no borrow across `await` |
 | Modules | One file = one module; path-defined names; no re-exports or aliases; acyclic imports |
-| Build | Declarative manifest; no build scripts; lockfile; deterministic; incremental |
+| Build | Declarative manifest; no build scripts; deterministic lockfile and content hashes; LLVM/C/WASM backends; reproducible artifacts |
 | FFI | C ABI; C++/Rust shims; assembly modules; inline asm; explicit trust boundary |
 | Interop | `Proc`-governed calls to major language runtimes; source-first stdlib; explicit toolchain provenance |
 | Tooling | Stable JSON diagnostics, fixes, context, impact, valid-next, checkpoints, one verification gate |

@@ -98,6 +98,43 @@ Rules:
 - `ceru add`, `ceru remove`, and `ceru update` are the only dependency mutation commands.
 - A dependency may be a source package or a precompiled foreign library with a declared ABI manifest. Precompiled native libraries are a trust boundary and are audited.
 
+### 9.3.1 Lockfile format and resolution
+
+`cerulean.lock` is declarative TOML. It records the root package and every
+resolved dependency exactly once:
+
+```toml
+version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = "."
+hash = "sha256:..."
+dependencies = ["http"]
+
+[[package]]
+name = "http"
+version = "1.2.0"
+source = "vendor/http"
+hash = "sha256:..."
+```
+
+- `source` is a relative package root (`.`, `vendor/...`, or a declared local
+  path). Absolute host paths are not permitted in a lockfile.
+- `hash` is the package content hash over sorted source files and the package
+  manifest. Timestamps, host names, and absolute paths are excluded.
+- Resolution reads only local package roots. If a lockfile exists, the
+  resolved graph MUST match it byte-for-byte after canonicalization; a stale
+  lockfile is an error (`E0806`) until `ceru lock` or `ceru update` rewrites
+  it.
+- `ceru build` uses the lockfile when present and never fetches from the
+  network. `ceru vendor` copies local path dependencies into `vendor/` for an
+  offline tree. `ceru add` and `ceru remove` mutate only the manifest and
+  refresh the lockfile. No command executes package build scripts.
+- The build certificate records `manifest_hash`, `lockfile_hash`, and the
+  resolved package list.
+
 ## 9.4 Determinism and reproducibility
 
 A build is a pure function of:
@@ -149,6 +186,25 @@ A backend that silently drops a safety check is non-conforming.
 - Initial targets: `x86_64`, `aarch64`, `wasm32`. More targets may be added with `@cfg` and ABI manifests.
 - Cross-compilation uses the target triple and target-specific `@cfg`. Foreign toolchains must be pinned per target.
 - Debug info maps Cerulean source and foreign `code` blocks. Foreign diagnostics map to the raw block’s file/line offsets.
+
+### 9.6.1 WASM profile
+
+The reference WASM backend emits a self-contained binary for the checked core
+subset:
+
+- primitive integer, float, and boolean values;
+- top-level functions with primitive parameters/results, local bindings,
+  assignments, calls, `if`/`while`, and explicit returns;
+- a linear-memory data segment for string literals;
+- host imports `env.ceru_print(i32 ptr, i32 len)`,
+  `env.ceru_print_i64(i64)`, and `env.ceru_print_f64(f64)`;
+- exported `main` plus primitive-signature public functions and `memory`.
+
+The module has no ambient filesystem, network, process, or clock authority.
+Unsupported constructs (structs, enums, closures, foreign blocks, async, and
+unlowered collection operations) MUST produce `E0809`; a backend MUST NOT
+silently omit a value or check. `ceru run --backend wasm` supplies the host
+imports through the JavaScript/WebAssembly host.
 
 Target latency goals:
 
@@ -202,3 +258,9 @@ It returns one exit code and one JSON report. `ceru run` and `ceru test` run the
 - **Non-reproducible output:** `ceru build --repro` reports the differing inputs/artifacts; `ceru verify` fails if reproducibility is required.
 - **Cyclic imports:** error with the full cycle, not a generic “dependency failure.”
 - **Path/module mismatch:** error with the expected module declaration and a fix.
+- **Stale lockfile:** error before code generation; the message names the
+  lockfile and instructs `ceru lock`.
+- **Dependency hash mismatch:** error with expected/actual hashes; no artifact
+  is produced.
+- **WASM unsupported construct:** `E0809` names the construct and span; the
+  partial module is not written.

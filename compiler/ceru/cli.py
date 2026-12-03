@@ -34,7 +34,9 @@ from .llvmbackend import (
     generate_llvm,
     program_source_hash as llvm_program_source_hash,
 )
+from .wasmbackend import WasmBackendError, build_wasm, generate_wasm
 from .format import Formatter
+from .prover import prove_program
 from .interp import CeruRuntimeError, Interpreter
 from .source import Source, Span
 
@@ -70,6 +72,7 @@ def _options(args, *, fmt: bool, test: bool = False, promote: bool = False) -> C
         check_format=fmt,
         max_errors=getattr(args, "max_errors", None),
         promote_warnings=promote,
+        manifest_path=getattr(args, "manifest", None),
     )
 
 
@@ -154,6 +157,49 @@ def _run_tests(outcome, args) -> list[dict]:
     )
 
 
+def _run_wasm(outcome, args) -> int:
+    import shutil as _shutil
+
+    node = _shutil.which("node")
+    if not node:
+        print("WASM execution requires Node.js (`node`)", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory(prefix="ceru-wasm-run-") as td:
+        out = Path(td) / "program.wasm"
+        try:
+            out, manifest, _ = build_wasm(outcome.program, out)
+        except WasmBackendError as exc:
+            return _backend_fail(outcome, exc, bool(args.json))
+        harness = Path(td) / "run.cjs"
+        harness.write_text(
+            "const fs = require('fs');\n"
+            "const bytes = fs.readFileSync(process.argv[2]);\n"
+            "let instance;\n"
+            "const text = (p, l) => Buffer.from(new Uint8Array(instance.exports.memory.buffer, p, l)).toString();\n"
+            "const imports = { env: {\n"
+            "  ceru_print: (p, l) => { process.stdout.write(text(p, l) + '\\n'); },\n"
+            "  ceru_print_i64: (v) => { process.stdout.write(String(v) + '\\n'); },\n"
+            "  ceru_print_f64: (v) => { process.stdout.write(String(v) + '\\n'); },\n"
+            "} };\n"
+            "const wasmModule = new WebAssembly.Module(bytes);\n"
+            "instance = new WebAssembly.Instance(wasmModule, imports);\n"
+            "if (!instance.exports.main) throw new Error('missing main export');\n"
+            "instance.exports.main();\n",
+            encoding="utf-8",
+        )
+        run = subprocess.run([node, str(harness), str(out), *(args.program_args or [])], capture_output=True, text=True)
+    if args.json:
+        report = verify_report(
+            outcome,
+            [{"name": "main", "status": "passed" if run.returncode == 0 else "failed", "duration_ms": 0.0, "message": run.stdout}],
+        )
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        sys.stdout.write(run.stdout)
+        sys.stderr.write(run.stderr)
+    return 0 if run.returncode == 0 else 1
+
+
 def cmd_run(args) -> int:
     outcome = analyze(_paths(args), _options(args, fmt=False))
     if not outcome.sink.ok:
@@ -163,6 +209,8 @@ def cmd_run(args) -> int:
         else:
             _print_diags(outcome)
         return 1
+    if getattr(args, "backend", "llvm") == "wasm":
+        return _run_wasm(outcome, args)
     if getattr(args, "native", False):
         try:
             with tempfile.TemporaryDirectory(prefix="ceru-run-") as td:
@@ -262,6 +310,148 @@ def cmd_verify(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_prove(args) -> int:
+    outcome = analyze(_paths(args), _options(args, fmt=False))
+    if not outcome.sink.ok:
+        if args.json:
+            print(json.dumps(outcome.diagnostics_json(), indent=2, sort_keys=True))
+        else:
+            _print_diags(outcome)
+        return 1
+    results = prove_program(outcome.program)
+    payload = {
+        "schema": "cerulean.prove.v1",
+        "ok": all(r.status == "proved" for r in results),
+        "results": [
+            {
+                "function": r.function,
+                "clause": r.clause,
+                "status": r.status,
+                **({"counterexample": r.counterexample} if r.counterexample is not None else {}),
+                **({"reason": r.reason} if r.reason else {}),
+            }
+            for r in results
+        ],
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        for result in results:
+            extra = f" {result.counterexample}" if result.counterexample is not None else ""
+            if result.reason:
+                extra += f" ({result.reason})"
+            print(f"{result.status}: {result.function} [{result.clause}]{extra}")
+        proved = sum(1 for r in results if r.status == "proved")
+        print(f"{proved}/{len(results)} contract clauses proved")
+    if any(r.status == "counterexample" for r in results):
+        return 1
+    if any(r.status == "unknown" for r in results):
+        return 2
+    return 0
+
+
+def cmd_add(args) -> int:
+    from .manifest import ManifestError, add_dependency, find_manifest, load_manifest, resolve, write_lock
+
+    target = Path(args.path) if getattr(args, "path", None) else Path(".")
+    manifest_path = Path(args.manifest) if getattr(args, "manifest", None) else find_manifest(target)
+    if manifest_path is None:
+        print("manifest not found", file=sys.stderr)
+        return 1
+    if not args.dependency_path:
+        print("`ceru add` requires --path for a local content-addressed dependency", file=sys.stderr)
+        return 1
+    try:
+        manifest = add_dependency(manifest_path, args.name, args.dependency_path, args.version or "", args.hash or "")
+        resolution = resolve(manifest, validate_lock=False)
+        out = write_lock(resolution)
+    except ManifestError as exc:
+        print(f"manifest error: {exc.message}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"schema": "cerulean.manifest.v1", "ok": True, "manifest": str(manifest_path), "lockfile": str(out)}, indent=2, sort_keys=True))
+    else:
+        print(f"added {args.name} to {manifest_path}")
+    return 0
+
+
+def cmd_remove(args) -> int:
+    from .manifest import ManifestError, find_manifest, remove_dependency, resolve, write_lock
+
+    target = Path(args.path) if getattr(args, "path", None) else Path(".")
+    manifest_path = Path(args.manifest) if getattr(args, "manifest", None) else find_manifest(target)
+    if manifest_path is None:
+        print("manifest not found", file=sys.stderr)
+        return 1
+    try:
+        manifest = remove_dependency(manifest_path, args.name)
+        resolution = resolve(manifest, validate_lock=False)
+        out = write_lock(resolution)
+    except ManifestError as exc:
+        print(f"manifest error: {exc.message}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"schema": "cerulean.manifest.v1", "ok": True, "manifest": str(manifest_path), "lockfile": str(out)}, indent=2, sort_keys=True))
+    else:
+        print(f"removed {args.name} from {manifest_path}")
+    return 0
+
+
+def cmd_update(args) -> int:
+    return cmd_lock(args)
+
+
+def cmd_lock(args) -> int:
+    from .manifest import ManifestError, find_manifest, load_manifest, resolve, write_lock
+
+    target = Path(args.path) if getattr(args, "path", None) else Path(".")
+    manifest_path = Path(args.manifest) if getattr(args, "manifest", None) else find_manifest(target)
+    if manifest_path is None:
+        print("manifest not found", file=sys.stderr)
+        return 1
+    try:
+        resolution = resolve(load_manifest(manifest_path), validate_lock=False)
+        out = write_lock(resolution)
+    except ManifestError as exc:
+        print(f"manifest error: {exc.message}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({
+            "schema": "cerulean.lock.v1",
+            "ok": True,
+            "lockfile": str(out),
+            "lockfile_hash": resolution.lock_hash,
+            "packages": [
+                {"name": p.name, "version": p.version, "hash": p.hash, "source": p.source}
+                for p in resolution.packages
+            ],
+        }, indent=2, sort_keys=True))
+    else:
+        print(f"wrote {out} ({resolution.lock_hash})")
+    return 0
+
+
+def cmd_vendor(args) -> int:
+    from .manifest import ManifestError, find_manifest, load_manifest, vendor
+
+    target = Path(args.path) if getattr(args, "path", None) else Path(".")
+    manifest_path = Path(args.manifest) if getattr(args, "manifest", None) else find_manifest(target)
+    if manifest_path is None:
+        print("manifest not found", file=sys.stderr)
+        return 1
+    try:
+        roots = vendor(load_manifest(manifest_path))
+    except (ManifestError, OSError) as exc:
+        print(f"vendor error: {exc}", file=sys.stderr)
+        return 1
+    if getattr(args, "json", False):
+        print(json.dumps({"schema": "cerulean.vendor.v1", "ok": True, "roots": [str(r) for r in roots]}, indent=2, sort_keys=True))
+    else:
+        for root in roots:
+            print(f"vendored {root}")
+    return 0
+
+
 def _native_backend(args) -> str:
     return getattr(args, "backend", None) or "llvm"
 
@@ -294,6 +484,8 @@ def _build_emit(args) -> str:
         return "c"
     if args.out and str(args.out).endswith(".ll"):
         return "llvm"
+    if args.out and str(args.out).endswith(".wasm"):
+        return "wasm"
     return "exe"
 
 
@@ -322,6 +514,36 @@ def cmd_build(args) -> int:
             _print_diags(outcome)
         return 1
     emit = _build_emit(args)
+    if emit == "wasm":
+        out = Path(args.out or "build/program.wasm")
+        try:
+            out, manifest, wasm = build_wasm(outcome.program, out)
+        except WasmBackendError as exc:
+            return _backend_fail(outcome, exc, json_mode)
+        if args.repro:
+            try:
+                second = analyze(_paths(args), _options(args, fmt=False)).program
+                second_path, second_manifest, _ = build_wasm(second, Path(str(out) + ".repro"))
+                payload_ok = second_manifest["artifact_hash"] == manifest["artifact_hash"]
+                Path(str(out) + ".repro").unlink(missing_ok=True)
+                Path(str(out) + ".repro.manifest.json").unlink(missing_ok=True)
+            except WasmBackendError as exc:
+                return _backend_fail(outcome, exc, json_mode)
+            manifest["reproducible"] = payload_ok
+            if not payload_ok:
+                if json_mode:
+                    print(json.dumps({**manifest, "ok": False}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+            Path(str(out) + ".manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if json_mode:
+            print(json.dumps(manifest, indent=2, sort_keys=True))
+        else:
+            print(f"wrote {out} ({manifest['artifact_hash']})")
+            if args.repro:
+                print("reproducible")
+        return 0
     if emit == "ir":
         out = args.out or "build/program.ir.json"
         payload = write_ir(outcome, out)
@@ -407,6 +629,37 @@ def cmd_build(args) -> int:
             print(json.dumps(payload, indent=2, sort_keys=True))
         else:
             print(f"wrote {out} ({lp.artifact_hash})")
+            if args.repro:
+                print("reproducible")
+        return 0
+    if _native_backend(args) == "wasm":
+        out = Path(args.out or "build/program.wasm")
+        try:
+            out, manifest, _ = build_wasm(outcome.program, out)
+        except WasmBackendError as exc:
+            return _backend_fail(outcome, exc, json_mode)
+        if args.repro:
+            try:
+                second = analyze(_paths(args), _options(args, fmt=False)).program
+                second_out = Path(str(out) + ".repro")
+                second_out, second_manifest, _ = build_wasm(second, second_out)
+                ok = second_manifest["artifact_hash"] == manifest["artifact_hash"]
+                Path(str(second_out)).unlink(missing_ok=True)
+                Path(str(second_out) + ".manifest.json").unlink(missing_ok=True)
+            except WasmBackendError as exc:
+                return _backend_fail(outcome, exc, json_mode)
+            manifest["reproducible"] = ok
+            if not ok:
+                if json_mode:
+                    print(json.dumps({**manifest, "ok": False}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+            Path(str(out) + ".manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if json_mode:
+            print(json.dumps(manifest, indent=2, sort_keys=True))
+        else:
+            print(f"wrote {out} ({manifest['artifact_hash']})")
             if args.repro:
                 print("reproducible")
         return 0
@@ -1084,6 +1337,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--max-errors", type=int, default=None)
         p.add_argument("--deny", action="append")
         p.add_argument("--least-authority", action="store_true")
+        p.add_argument("--manifest", help="explicit cerulean.toml package manifest")
 
     p = sub.add_parser("check", help="parse and check")
     common(p)
@@ -1096,7 +1350,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="check and run main")
     common(p)
     p.add_argument("--native", action="store_true", help="build and run the native executable")
-    p.add_argument("--backend", choices=["llvm", "c"], default="llvm")
+    p.add_argument("--backend", choices=["llvm", "c", "wasm"], default="llvm")
     p.add_argument("program_args", nargs="*")
 
     p = sub.add_parser("test", help="check and run tests")
@@ -1113,12 +1367,45 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("build", help="check and build a native executable")
     common(p)
     p.add_argument("--out")
-    p.add_argument("--emit", choices=["exe", "native", "c", "llvm", "ir"])
-    p.add_argument("--backend", choices=["llvm", "c"], default="llvm")
+    p.add_argument("--emit", choices=["exe", "native", "c", "llvm", "wasm", "ir"])
+    p.add_argument("--backend", choices=["llvm", "c", "wasm"], default="llvm")
     p.add_argument("--cc")
     p.add_argument("--keep-c", action="store_true")
     p.add_argument("--keep-ir", action="store_true")
     p.add_argument("--repro", action="store_true")
+
+    p = sub.add_parser("prove", help="prove contract clauses over linear arithmetic")
+    common(p)
+
+    p = sub.add_parser("add", help="add a local dependency to the manifest")
+    p.add_argument("name")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--dependency-path", dest="dependency_path")
+    p.add_argument("--version", default="")
+    p.add_argument("--hash", default="")
+    p.add_argument("--manifest")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("remove", help="remove a dependency from the manifest")
+    p.add_argument("name")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--manifest")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("update", help="refresh the lockfile from the manifest")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--manifest")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("lock", help="resolve and write a deterministic lockfile")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--manifest")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("vendor", help="copy local dependencies into vendor/")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--manifest")
+    p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("fix", help="apply structured fixes")
     common(p)
@@ -1175,6 +1462,12 @@ def main(argv: list[str] | None = None) -> int:
         "test": cmd_test,
         "verify": cmd_verify,
         "build": cmd_build,
+        "prove": cmd_prove,
+        "lock": cmd_lock,
+        "vendor": cmd_vendor,
+        "add": cmd_add,
+        "remove": cmd_remove,
+        "update": cmd_update,
         "fix": cmd_fix,
         "explain": cmd_explain,
         "caps": cmd_caps,

@@ -189,6 +189,18 @@ Safe concurrency is structured and data-race-free.
 - There are no mutable globals; `static` is immutable; `static mut` is unsafe. `OnceLock[T]` handles one-time initialization.
 - `async fn` and `await` use the same structured-task model. A borrow may not live across `await` in v0.1; the compiler rejects it and suggests owning the value or using `Arc`. The executor is a library and a capability, not an implicit runtime.
 
+### 6.7.1 Native execution
+
+The reference native runtime executes `scope.task` and `spawn.task` on
+pthread workers. `Task.join()` waits for the worker and returns its value;
+`spawn.scope` joins every task created through its scope before returning.
+Task results are published only through the join synchronization edge, so
+safe code cannot observe a partially written result. Cancellation is
+cooperative; the runtime exposes no safe detach operation. The interpreter
+may execute the same structured scopes sequentially, but a native
+implementation that claims parallel execution MUST preserve the same join and
+ownership semantics.
+
 Data-race freedom follows from ownership plus `Send`/`Sync` plus structured scopes: safe code cannot share a mutable place across threads without a synchronization type, and cannot detach a task that borrows a place.
 
 ## 6.8 Memory-safety theorem

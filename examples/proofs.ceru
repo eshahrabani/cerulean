@@ -1,0 +1,13 @@
+module proofs;
+
+// `ceru prove` can discharge this postcondition with linear arithmetic.
+fn increment(x: i32) -> i32
+  requires x >= 0
+  ensures result >= 1
+{
+    return x + 1;
+}
+
+fn main(_caps: Caps) {
+    print(f"{increment(3)}");
+}

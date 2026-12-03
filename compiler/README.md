@@ -3,16 +3,18 @@
 This directory contains the v0.1 reference implementation of Cerulean: a
 complete lexer, parser, canonical formatter, name resolver, type checker,
 ownership/borrow checker, capability checker, contract checker, test/property
-runner, reference interpreter, source standard library, and native LLVM IR/C
-backends with C/C++ foreign-block execution.
+runner, SMT-style contract prover, manifest/lockfile resolver, reference
+interpreter, source standard library, and native LLVM IR/C/WASM backends with
+C/C++ foreign-block execution.
 
 It is a **bring-up implementation**, not a claim of full conformance. It is
 written in Python 3 with no third-party runtime dependencies. The front end
 implements the normative grammar and emits the normative diagnostics JSON.
 Execution uses the typed AST interpreter by default. `ceru build` lowers the
 checked AST to LLVM IR, assembles it with `llc`, and links a checked-in C
-runtime; the portable C backend remains available with `--backend c`. WASM and
-the full manifest/lockfile build system are not implemented.
+runtime; the portable C backend remains available with `--backend c`, and the
+WASM backend with `--backend wasm`. Packages resolve through `cerulean.toml`
+and a deterministic `cerulean.lock`.
 
 ## Running
 
@@ -56,6 +58,9 @@ compiler/
     ffi.py          C/C++/asm shared-object FFI through ctypes
     llvmbackend.py  checked AST -> textual LLVM IR -> llc object -> native link
     cbackend.py     portable C code generation and executable build driver
+    wasmbackend.py  checked AST subset -> WebAssembly binary + host ABI
+    manifest.py     manifest/lockfile resolution and package hashes
+    prover.py       linear-arithmetic contract prover (proved/counterexample/unknown)
     pkgconfig.py    native foreign-library include/link flag discovery
     runtime/        C runtime and LLVM handle ABI used by generated executables
     driver.py       shared analyze/verify report construction
@@ -78,7 +83,10 @@ compiler/
 | `ceru context --for SYMBOL [--budget N]` | implemented |
 | `ceru impact --since REV` | conservative module/caller/test impact set |
 | `ceru audit [--json]` | implemented inventory |
-| `ceru build [--out FILE] [--emit exe\|c\|llvm\|ir] [--backend llvm\|c] [--repro]` | LLVM IR backend by default (executable + manifest); `--emit llvm` writes textual LLVM IR; `--emit c` writes generated C; `--emit ir` writes deterministic typed IR; `--backend c` selects the portable C backend |
+| `ceru build [--out FILE] [--emit exe\|c\|llvm\|wasm\|ir] [--backend llvm\|c\|wasm] [--repro]` | LLVM IR backend by default; `--backend c` selects portable C; `--backend wasm` emits a WebAssembly module; `--emit llvm/c/wasm/ir` writes the selected artifact |
+| `ceru run <file> --backend wasm` | builds and executes the WASM module with Node.js |
+| `ceru prove [paths] [--json]` | proves supported linear contract clauses or reports a structured counterexample/unknown |
+| `ceru lock [path]`, `ceru vendor`, `ceru add`, `ceru remove`, `ceru update` | manifest/lockfile resolution and local dependency management |
 | `ceru checkpoint` / `ceru restore` | implemented over `.ceru/checkpoints` |
 | `ceru agent` | JSON-RPC subset: check, verify, context, type_at, borrow_state, valid_next, capabilities, explain, fix, impact |
 | `ceru doctor` | toolchain/status report |
@@ -98,9 +106,9 @@ following observed support, not full conformance:
 | 0 — lexical/parser/formatter | Substantially implemented on all specification examples and the test suite. Comments are preserved by position rather than attached to a lossless CST; formatter line-width wrapping is not complete. |
 | 1 — names/types | Implemented subset: modules/imports/visibility, nominal structs/enums/interfaces, generics with bounds, local inference, exhaustive matching, `Option`/`Result`, `unknown` narrowing and checked casts. |
 | 2 — ownership | Implemented subset: places, moves, `inout`/`take`, `&place` views with last-use extents, definite initialization, borrow conflicts, no returned/stored views. `Drop` execution and full field-granular move tracking are not implemented. |
-| 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. No SMT proving; attenuation widening is not statically checked. |
+| 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. `ceru prove` covers straight-line linear arithmetic; unsupported clauses return `unknown`; attenuation widening is not statically checked. |
 | 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
-| 5 — build/determinism | Partial: LLVM IR and C executable generation, deterministic generated IR/C, source/artifact/runtime hashes, manifests, and reproducible `build --repro` comparisons; no WASM backend, package manifest/lockfile system, or incremental cache. |
+| 5 — build/determinism | Partial: LLVM IR/C/WASM generation, deterministic generated artifacts, source/artifact/runtime hashes, manifests, manifest/lockfile dependency graphs, and reproducible `build --repro` comparisons. The WASM backend supports the checked core subset; the manifest resolver is local/content-addressed with no registry fetching or incremental cache. |
 | 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic. |
 | 7 — ecosystem/media | Partial: source-first stdlib, ten-language process interop tests, media bindings, and a checked-in LLVM/C VLC-style app. Requires libvlc for playback; external toolchains are host prerequisites. |
 
@@ -112,8 +120,10 @@ Other known deviations:
   equality and `Copy` eligibility are recognized.
 - `Drop` and resource cleanup are checked statically but not executed by the
   interpreter.
-- Async/task execution is sequential; there is no executor or data-race
-  analysis beyond the explicit `Send`/`Sync` tables.
+- Native task scopes use pthread workers and join before the scope returns;
+  the interpreter remains sequential. Cancellation is cooperative and no
+  detach API is exposed. Data-race checking remains based on the explicit
+  `Send`/`Sync` tables.
 - The interpreter runtime provides real `Fs`, `Net`, `Clock`, `Rng`, `Env`,
   `Args`, and `Stdin` capability handles; `Proc` returns an explicit error.
   Tests receive fake handles constructed by test code.
@@ -123,8 +133,9 @@ Other known deviations:
 - `ceru build` produces an executable for the core language, interfaces with
   runtime dispatch, closures, structured task scopes, collections, and C/C++
   foreign modules. The LLVM and C backends use the same dynamic runtime
-  representation; closures and task scopes execute sequentially, and there is
-  no native parallel executor. `ceru run` still defaults to the interpreter;
+  representation; native task scopes use pthread workers and join before the
+  scope returns. The interpreter executes the same scopes sequentially.
+  `ceru run` still defaults to the interpreter;
   use `ceru run --native` to exercise the generated executable.
 - The source standard library lives under `stdlib/src/std/`. It includes core
   utilities, math, text, collections, sorting, encoding, paths, IO/FS, time,

@@ -1396,15 +1396,15 @@ def compile_c(cprog: CProgram, out_path: str | Path, *, cc: str | None = None, k
         pkg_cflags, pkg_libs = pkg_config_flags(cprog.libs)
         try:
             if not cprog.cxx_sources:
-                cmd = [compiler, "-std=gnu11", "-O2", "-fno-ident", *pkg_cflags, "-o", str(out_abs), str(cpath)]
+                cmd = [compiler, "-std=gnu11", "-O2", "-fno-ident", "-pthread", *pkg_cflags, "-o", str(out_abs), str(cpath)]
                 for lib in cprog.libs:
                     cmd.append(lib if lib.startswith("-l") else f"-l{lib}")
                 cmd.extend(pkg_libs)
-                cmd.append("-lm")
+                cmd.extend(["-lm", "-pthread"])
                 proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(out.parent))
             else:
                 cobj = Path(td) / "program.o"
-                ccmd = [compiler, "-std=gnu11", "-O2", "-fno-ident", *pkg_cflags, "-c", str(cpath), "-o", str(cobj)]
+                ccmd = [compiler, "-std=gnu11", "-O2", "-fno-ident", "-pthread", *pkg_cflags, "-c", str(cpath), "-o", str(cobj)]
                 cproc = subprocess.run(ccmd, capture_output=True, text=True, cwd=str(out.parent))
                 if cproc.returncode != 0:
                     raise BackendError(f"C backend compilation failed:\n{(cproc.stderr or cproc.stdout).strip()}", None, "F0001")
@@ -1425,7 +1425,7 @@ def compile_c(cprog: CProgram, out_path: str | Path, *, cc: str | None = None, k
                 for lib in cprog.libs:
                     link.append(lib if lib.startswith("-l") else f"-l{lib}")
                 link.extend(pkg_libs)
-                link.append("-lm")
+                link.extend(["-lm", "-pthread"])
                 proc = subprocess.run(link, capture_output=True, text=True, cwd=str(out.parent))
         except OSError as exc:
             raise BackendError(f"cannot run C compiler `{compiler}`: {exc}", None, "E0803") from exc
@@ -1456,6 +1456,9 @@ def build_executable(program: ProgramInfo, out_path: str | Path, *, cc: str | No
     cprog = generate_c(program)
     out, manifest = compile_c(cprog, out_path, cc=cc, keep_c=keep_c)
     manifest["source_hash"] = program_source_hash(program)
+    manifest["package"] = ({"name": program.package_name, "version": program.package_version} if program.package_name else None)
+    manifest["lockfile_hash"] = program.lockfile_hash or None
+    manifest["manifest_hash"] = program.manifest_hash or None
     manifest_path = Path(str(out) + ".manifest.json")
     import json
 

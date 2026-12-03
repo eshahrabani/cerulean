@@ -76,7 +76,14 @@ struct Port {
 - Private contracts are checked in debug/test. Release may elide them only when the optimizer proves them or the function is marked `@unchecked("reason")`.
 - `@unchecked` is audited. It does not disable type checking or memory safety; it disables runtime contract checks only.
 - A contract violation panics with a `ContractViolation` containing the function, clause, source span, and argument values. The test runner reports the minimized failing input.
-- `ceru prove` uses an SMT solver for linear arithmetic, arrays, options, and simple invariants. It returns `proved`, `counterexample`, or `unknown`. Counterexamples are structured values, not prose.
+- `ceru prove` checks the reference SMT subset: linear arithmetic over
+  integer/real parameters and locals, comparisons, boolean connectives,
+  `implies`, and straight-line function bodies with `old` and `result`.
+  It returns `proved`, `counterexample`, or `unknown`; counterexamples are
+  structured variable assignments. Constructs outside the subset, including
+  branching, loops, arrays, structs, and nonlinear arithmetic, MUST return
+  `unknown`, never a false proof. The command exits 0 when every clause is
+  proved, 1 for a counterexample, and 2 for unknown clauses.
 - Contracts are not a proof of functional correctness. They are checked obligations at specified boundaries.
 
 ## 7.3 Tests and properties

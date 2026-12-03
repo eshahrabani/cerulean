@@ -175,6 +175,10 @@ class ProgramInfo:
     impl_map: dict[tuple[str, str], ImplInfo] = field(default_factory=dict)
     tests: list[TestInfo] = field(default_factory=list)
     sources: SourceMap = field(default_factory=SourceMap)
+    package_name: str = ""
+    package_version: str = ""
+    lockfile_hash: str = ""
+    manifest_hash: str = ""
     diagnostics: object | None = None
     call_graph: dict[str, set[str]] = field(default_factory=dict)
     callers: dict[str, set[str]] = field(default_factory=dict)

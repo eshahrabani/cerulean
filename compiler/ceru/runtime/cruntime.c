@@ -6,6 +6,8 @@
 #include <time.h>
 #include <errno.h>
 #include <sys/wait.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netdb.h>
@@ -1643,6 +1645,98 @@ static CrValue net_listener_method(CrValue receiver, const char *name, CrValue *
     return cr_err(net_error_value("listener method is not implemented"));
 }
 
+typedef struct CrTask {
+    pthread_t thread;
+    CrValue closure;
+    CrValue result;
+    int started;
+    int joined;
+    int cancelled;
+    int failed;
+} CrTask;
+
+typedef struct CrScope {
+    CrTask **tasks;
+    size_t len;
+    size_t cap;
+} CrScope;
+
+static CrValue task_error_value(const char *message) {
+    const char *names[] = {"message"};
+    CrValue values[] = {cr_text(message ? message : "task failed")};
+    return cr_obj_new("TaskError", "Panic", 1, names, values);
+}
+
+static void *cr_task_thread(void *opaque) {
+    CrTask *task = (CrTask *)opaque;
+    task->result = cr_call_value(task->closure, NULL, 0);
+    return NULL;
+}
+
+static CrTask *cr_task_start(CrValue closure) {
+    CrTask *task = (CrTask *)calloc(1, sizeof(CrTask));
+    if (!task) cr_fail("R0007", "out of memory");
+    task->closure = closure;
+    task->result = cr_unit();
+    if (pthread_create(&task->thread, NULL, cr_task_thread, task) != 0) {
+        task->failed = 1;
+        task->result = task_error_value("cannot start task thread");
+    } else {
+        task->started = 1;
+    }
+    return task;
+}
+
+static CrValue cr_task_value(CrTask *task) {
+    const char *names[] = {"__task"};
+    CrValue values[] = {cr_int((long long)(intptr_t)task)};
+    return cr_obj_new("Task", "", 1, names, values);
+}
+
+static CrValue cr_task_join(CrTask *task) {
+    if (!task) return cr_err(task_error_value("task is missing"));
+    if (task->started && !task->joined) {
+        pthread_join(task->thread, NULL);
+        task->joined = 1;
+    }
+    if (task->failed) return cr_err(task_error_value("task thread failed"));
+    return cr_ok(task->result);
+}
+
+static CrScope *cr_scope_new(void) {
+    CrScope *scope = (CrScope *)calloc(1, sizeof(CrScope));
+    if (!scope) cr_fail("R0007", "out of memory");
+    return scope;
+}
+
+static void cr_scope_add(CrScope *scope, CrTask *task) {
+    if (!scope || !task) return;
+    if (scope->len == scope->cap) {
+        scope->cap = scope->cap ? scope->cap * 2 : 8;
+        scope->tasks = (CrTask **)realloc(scope->tasks, sizeof(CrTask *) * scope->cap);
+        if (!scope->tasks) cr_fail("R0007", "out of memory");
+    }
+    scope->tasks[scope->len++] = task;
+}
+
+static void cr_scope_join(CrScope *scope) {
+    if (!scope) return;
+    for (size_t i = 0; i < scope->len; i++) {
+        CrValue ignored = cr_task_join(scope->tasks[i]);
+        (void)ignored;
+    }
+}
+
+static CrScope *cr_scope_from(CrValue value) {
+    CrValue field = cr_field(value, "__scope");
+    return field.tag == CR_INT ? (CrScope *)(intptr_t)field.u.i : NULL;
+}
+
+static CrTask *cr_task_from(CrValue value) {
+    CrValue field = cr_field(value, "__task");
+    return field.tag == CR_INT ? (CrTask *)(intptr_t)field.u.i : NULL;
+}
+
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Fs") == 0) {
         CrValue root_value = cr_field(receiver, "__root");
@@ -1848,29 +1942,36 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Spawn") == 0) {
         if (strcmp(name, "limited") == 0) return receiver;
         if (strcmp(name, "task") == 0) {
-            CrValue result = cr_call_value(arg_at(args, argc, 0), NULL, 0);
-            const char *names[] = {"__result"};
-            CrValue values[] = {result};
-            return cr_obj_new("Task", "", 1, names, values);
+            return cr_task_value(cr_task_start(arg_at(args, argc, 0)));
         }
         if (strcmp(name, "scope") == 0) {
-            CrValue scope = cr_obj_new("Scope", "", 0, NULL, NULL);
-            return cr_call_value(arg_at(args, argc, 0), &scope, 1);
+            CrScope *scope = cr_scope_new();
+            const char *names[] = {"__scope"};
+            CrValue values[] = {cr_int((long long)(intptr_t)scope)};
+            CrValue scope_value = cr_obj_new("Scope", "", 1, names, values);
+            CrValue result = cr_call_value(arg_at(args, argc, 0), &scope_value, 1);
+            cr_scope_join(scope);
+            free(scope->tasks);
+            free(scope);
+            return result;
         }
         return cr_err(io_error_value("spawn method is not implemented"));
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Scope") == 0) {
         if (strcmp(name, "task") == 0) {
-            CrValue result = cr_call_value(arg_at(args, argc, 0), NULL, 0);
-            const char *names[] = {"__result"};
-            CrValue values[] = {result};
-            return cr_obj_new("Task", "", 1, names, values);
+            CrTask *task = cr_task_start(arg_at(args, argc, 0));
+            cr_scope_add(cr_scope_from(receiver), task);
+            return cr_task_value(task);
         }
         cr_fail("R0007", "Scope.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Task") == 0) {
-        if (strcmp(name, "join") == 0) return cr_ok(cr_field(receiver, "__result"));
-        if (strcmp(name, "cancel") == 0) return cr_unit();
+        if (strcmp(name, "join") == 0) return cr_task_join(cr_task_from(receiver));
+        if (strcmp(name, "cancel") == 0) {
+            CrTask *task = cr_task_from(receiver);
+            if (task) task->cancelled = 1;
+            return cr_unit();
+        }
         cr_fail("R0007", "Task.%s is not implemented", name);
     }
     if (receiver.tag == CR_MAP) {

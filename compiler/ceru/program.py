@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import ast
@@ -19,6 +19,7 @@ class LoadOptions:
     features: set[str] | None = None
     debug: bool = False
     test: bool = False
+    package_roots: list[str] = field(default_factory=list)
 
 
 def cfg_values(target: str, features: set[str], debug: bool, test: bool) -> dict[str, str]:
@@ -147,6 +148,13 @@ class Loader:
         if stdlib_root.is_dir():
             self.roots.append(stdlib_root)
         files: list[Path] = []
+        for raw in self.options.package_roots:
+            root = Path(raw).resolve()
+            if not root.is_dir():
+                continue
+            self.roots.append(root)
+            src = root / "src"
+            files.extend(sorted((src if src.is_dir() else root).rglob("*.ceru")))
         for raw in paths or ["."]:
             p = Path(raw)
             if p.is_dir():

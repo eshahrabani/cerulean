@@ -32,7 +32,7 @@ README.md
 
 Diagnostics flow: compiler phase → catalogued code → structured `Diagnostic` → JSON validated against `spec/diagnostics.schema.json` → sorted deterministic output. `ceru verify` aggregates fmt/parse/types/ownership/caps/contracts/tests/policy into one `cerulean.verify.v1` report.
 
-Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → textual LLVM IR code generation → `llc` object → native link through a checked-in C runtime. The portable C backend remains available with `--backend c`; WASM, parallel task scheduling, a lossless CST, and the full LSP remain future work. The source standard library is under `stdlib/src/std/` and is loaded on demand for `std.*` imports. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
+Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → textual LLVM IR code generation → `llc` object → native link through a checked-in C runtime. The portable C backend remains available with `--backend c`; the WASM backend emits a checked core subset. Manifests/lockfiles resolve local content-addressed dependencies. Native task scopes use pthread workers; contract proving covers a linear subset. A lossless CST and the full LSP remain future work. The source standard library is under `stdlib/src/std/` and is loaded on demand for `std.*` imports. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
 
 ## Key Directories
 
@@ -156,7 +156,7 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (120 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM and C native build/run, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (132 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 

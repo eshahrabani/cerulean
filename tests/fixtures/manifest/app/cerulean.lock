@@ -1,0 +1,14 @@
+version = 1
+
+[[package]]
+name = "dep"
+version = "0.1.0"
+source = "../dep"
+hash = "sha256:365f85edad359562f0392d634869f972ccbc3de3d64be5ba74b78dfb752ee6fb"
+
+[[package]]
+name = "manifest_app"
+version = "0.1.0"
+source = "."
+hash = "sha256:f5c3163348c1841c45e4efae58b06106d5537226e02a977864923abc5fc19fa0"
+dependencies = ["dep"]

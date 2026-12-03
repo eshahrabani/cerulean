@@ -19,6 +19,7 @@ Caveats:
 | `ownership.ceru` | Slices, `inout`, `List`, scoped `&place` view |
 | `capabilities.ceru` | Capability parameter, attenuation, fake-friendly `Fs` |
 | `contracts.ceru` | `requires`/`ensures`, tests, property tests |
+| `proofs.ceru` | `ceru prove` linear postcondition proof |
 | `ffi-c.ceru` | Inline C, safe wrapper, unsafe reason |
 | `ffi-cpp.ceru` | Inline C++ with `extern "C"`, safe wrapper |
 | `ffi-rust.ceru` | Inline Rust with `extern "C"` |

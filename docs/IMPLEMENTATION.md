@@ -6,7 +6,7 @@ This document is an informative plan for building a Cerulean compiler and toolch
 
 The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, and a Python reference implementation under `compiler/`.
 
-The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings. `examples/gui_studio/` is a high-complexity native desktop application written in Cerulean. WASM code generation, a manifest/lockfile build system, an SMT prover, parallel task scheduling, and a full agent/LSP surface remain future work. See `compiler/README.md` for the supported subset and deviations.
+The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings. `examples/gui_studio/` is a high-complexity native desktop application written in Cerulean. WASM code generation for the core subset, manifest/lockfile resolution, a linear-arithmetic contract prover, and pthread-backed native task scopes are implemented. Remaining work includes the full agent/LSP surface, WASM coverage for aggregates/foreign modules, and broader solver coverage. See `compiler/README.md` for the supported subset and deviations.
 
 ## 2. Recommended implementation language
 
@@ -374,11 +374,11 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - A CADS pilot is published, including failures.
 - The README no longer says “no compiler”; it links to the implementation and conformance results.
 
-Current bring-up status: front end, checker, interpreter, LLVM IR and C
-native backends, C/C++ FFI, source standard library, GTK4 desktop example,
-tests, schema-shaped diagnostics/verify reports, and the CLI/agent subset
-exist. Remaining for the definition above: WASM backend, parallel task
-scheduling, the full manifest/lockfile build system, an SMT prover, and the
-CADS pilot. LLVM and C executables are both tested on the core example
-programs and the standard library; the LLVM and C backends are checked for
-differential output.
+Current bring-up status: front end, checker, interpreter, LLVM IR/C/WASM
+backends, C/C++ FFI, source standard library, GTK4 desktop example, tests,
+schema-shaped diagnostics/verify reports, manifest/lockfile resolution,
+SMT-style contract proving, native pthread task scopes, and the CLI/agent
+subset exist. Remaining for the definition above: the CADS pilot and the
+broader language/runtime features listed as deviations. LLVM, C, and WASM
+artifacts are tested on the core examples and standard library; LLVM and C
+backends are checked for differential output.
