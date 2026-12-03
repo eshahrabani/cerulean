@@ -1,0 +1,285 @@
+module vlc_model;
+
+import std.media;
+import std.text;
+
+pub struct Track {
+    pub title: Text,
+    pub artist: Text,
+    pub format: Text,
+    pub codec: Text,
+    pub path: Text,
+    pub duration_ms: i64,
+    pub video: bool,
+}
+
+pub struct AppState {
+    pub tracks: [Track],
+    pub selected: usize,
+    pub handle: u64,
+    pub playing: bool,
+    pub paused: bool,
+    pub volume: i32,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub buffered: i32,
+    pub tick: usize,
+    pub status: Text,
+    pub has_frame: bool,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub panel: i32,
+    pub fullscreen: bool,
+    pub seek_drag: bool,
+    pub screenshot: Text,
+}
+
+pub fn demo_tracks(base: Text) -> [Track] {
+    return [Track { title: "Aurora Tone", artist: "Cerulean Audio Lab", format: "WAV / PCM", codec: "s16le 44.1 kHz", path: f"{base}/tone.wav", duration_ms: 2000, video: false }, Track { title: "Glass Harbor", artist: "Signal Forge", format: "OGG / Vorbis", codec: "vorbis 44.1 kHz", path: f"{base}/tone.ogg", duration_ms: 2000, video: false }, Track { title: "Native Horizon", artist: "Cerulean Vision", format: "MP4 / H.264", codec: "h264 + aac", path: f"{base}/clip.mp4", duration_ms: 2000, video: true }];
+}
+
+fn fallback_track() -> Track {
+    return Track { title: "No media", artist: "Cerulean VLC", format: "empty", codec: "none", path: "", duration_ms: 0, video: false };
+}
+
+pub fn current(state: AppState) -> Track {
+    return match (state.tracks.get(state.selected)) {
+        Some(track) => track,
+        None => fallback_track(),
+    };
+}
+
+pub fn new_state(base: Text) -> AppState {
+    return AppState { tracks: demo_tracks(base), selected: 0, handle: 0, playing: false, paused: false, volume: 72, position_ms: 0, duration_ms: 0, buffered: 0, tick: 0, status: "ready", has_frame: false, frame_width: 0, frame_height: 0, panel: 0, fullscreen: false, seek_drag: false, screenshot: "" };
+}
+
+pub fn open_current(state: inout AppState, headless: bool) -> bool {
+    let track = current(state);
+    if (track.path == "") {
+        state.status = "no media";
+        return false;
+    }
+    if (state.handle != 0) {
+        media.close(state.handle);
+        state.handle = 0;
+    }
+    state.handle = media.open(track.path, 640, 360, headless);
+    if (state.handle == 0) {
+        state.status = "decoder unavailable";
+        state.playing = false;
+        state.paused = false;
+        return false;
+    }
+    state.playing = true;
+    state.paused = false;
+    state.position_ms = 0;
+    state.duration_ms = track.duration_ms;
+    state.has_frame = false;
+    state.frame_width = 640;
+    state.frame_height = 360;
+    state.status = "playing";
+    media.set_volume(state.handle, state.volume);
+    let started = media.play(state.handle);
+    if (started != 0) {
+        state.status = "playback failed";
+        state.playing = false;
+    }
+    return true;
+}
+
+pub fn refresh(state: inout AppState) {
+    state.tick += 1;
+    if (state.handle == 0) {
+        return;
+    }
+    state.position_ms = media.time(state.handle);
+    state.duration_ms = media.duration(state.handle);
+    if (state.duration_ms <= 0) {
+        state.duration_ms = current(state).duration_ms;
+    }
+    state.has_frame = media.has_frame(state.handle);
+    if (state.has_frame) {
+        state.frame_width = media.frame_width(state.handle);
+        state.frame_height = media.frame_height(state.handle);
+    }
+    let native_state = media.state(state.handle);
+    state.buffered = native_state;
+    if (native_state == media.STATE_PLAYING) {
+        state.playing = true;
+        state.paused = false;
+        state.status = "playing";
+    } else if (native_state == media.STATE_PAUSED) {
+        state.playing = true;
+        state.paused = true;
+        state.status = "paused";
+    } else if (native_state == media.STATE_ENDED) {
+        state.playing = false;
+        state.paused = false;
+        state.status = "ended";
+    } else if (native_state == media.STATE_ERROR) {
+        state.playing = false;
+        state.paused = false;
+        state.status = "decode error";
+    }
+}
+
+pub fn toggle_play(state: inout AppState) {
+    if (state.handle == 0) {
+        return;
+    }
+    if (state.paused || !state.playing) {
+        media.resume(state.handle);
+        state.playing = true;
+        state.paused = false;
+        state.status = "playing";
+    } else {
+        media.pause(state.handle);
+        state.playing = true;
+        state.paused = true;
+        state.status = "paused";
+    }
+}
+
+pub fn stop(state: inout AppState) {
+    if (state.handle == 0) {
+        return;
+    }
+    media.stop(state.handle);
+    state.playing = false;
+    state.paused = false;
+    state.position_ms = 0;
+    state.status = "stopped";
+}
+
+pub fn select(state: inout AppState, index: usize, headless: bool) {
+    if (state.tracks.is_empty()) {
+        return;
+    }
+    state.selected = index % state.tracks.len();
+    let _ = open_current(inout state, headless);
+}
+
+pub fn next(state: inout AppState, headless: bool) {
+    if (state.tracks.is_empty()) {
+        return;
+    }
+    let count = state.tracks.len();
+    let index = (state.selected + 1) % count;
+    select(inout state, index, headless);
+}
+
+pub fn previous(state: inout AppState, headless: bool) {
+    if (state.tracks.is_empty()) {
+        return;
+    }
+    let count = state.tracks.len();
+    let index = if (state.selected == 0) {
+        count - 1
+    } else {
+        state.selected - 1
+    };
+    select(inout state, index, headless);
+}
+
+pub fn seek_relative(state: inout AppState, delta_ms: i64) {
+    if (state.handle == 0) {
+        return;
+    }
+    var target = state.position_ms + delta_ms;
+    if (target < 0) {
+        target = 0;
+    }
+    if (target > state.duration_ms) {
+        target = state.duration_ms;
+    }
+    media.seek(state.handle, target);
+    state.position_ms = target;
+    state.status = "seek";
+}
+
+pub fn seek_to(state: inout AppState, target_ms: i64) {
+    if (state.handle == 0) {
+        return;
+    }
+    var target = target_ms;
+    if (target < 0) {
+        target = 0;
+    }
+    if (target > state.duration_ms) {
+        target = state.duration_ms;
+    }
+    media.seek(state.handle, target);
+    state.position_ms = target;
+    state.status = "seek";
+}
+
+pub fn change_volume(state: inout AppState, delta: i32) {
+    state.volume += delta;
+    if (state.volume < 0) {
+        state.volume = 0;
+    }
+    if (state.volume > 100) {
+        state.volume = 100;
+    }
+    if (state.handle != 0) {
+        media.set_volume(state.handle, state.volume);
+    }
+    state.status = "volume";
+}
+
+pub fn close(state: inout AppState) {
+    if (state.handle != 0) {
+        media.close(state.handle);
+        state.handle = 0;
+    }
+}
+
+pub fn format_time(milliseconds: i64) -> Text {
+    var value = milliseconds;
+    if (value < 0) {
+        value = 0;
+    }
+    let minutes = value / 60000;
+    let seconds = (value % 60000) / 1000;
+    return f"{minutes}:{text.pad_left(f"{seconds}", 2, "0")}";
+}
+
+pub fn state_label(state: AppState) -> Text {
+    if (state.buffered == media.STATE_OPENING) {
+        return "opening";
+    }
+    if (state.buffered == media.STATE_BUFFERING) {
+        return "buffering";
+    }
+    if (state.buffered == media.STATE_PLAYING) {
+        return "playing";
+    }
+    if (state.buffered == media.STATE_PAUSED) {
+        return "paused";
+    }
+    if (state.buffered == media.STATE_STOPPED) {
+        return "stopped";
+    }
+    if (state.buffered == media.STATE_ENDED) {
+        return "ended";
+    }
+    if (state.buffered == media.STATE_ERROR) {
+        return "error";
+    }
+    return "ready";
+}
+
+pub fn progress(state: AppState) -> f64 {
+    if (state.duration_ms <= 0) {
+        return 0.0;
+    }
+    let position = state.position_ms as? f64;
+    let duration = state.duration_ms as? f64;
+    return match (position) {
+        Some(value) => match (duration) {
+            Some(total) => value / total,
+            None => 0.0,
+        },
+        None => 0.0,
+    };
+}

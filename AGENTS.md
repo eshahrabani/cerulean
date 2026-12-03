@@ -21,13 +21,13 @@ Current artifact dependency flow:
 ```text
 README.md
 └── spec/README.md                  index, normative terminology, change process
-    ├── 00–15 chapters              normative semantics and rationale
+    ├── 00–16 chapters              normative semantics and rationale
     ├── grammar.ebnf                normative syntax
     ├── diagnostics.schema.json     normative ceru check --json contract
     ├── verify.schema.json          normative ceru verify/run/test --json contract
     ├── diagnostics/catalog.md      stable codes, severity, fix rules
     ├── fixtures/                   schema/golden examples
-    └── CONFORMANCE.md              levels 0–6 and required test categories
+    └── CONFORMANCE.md              levels 0–7 and required test categories
 ```
 
 Diagnostics flow: compiler phase → catalogued code → structured `Diagnostic` → JSON validated against `spec/diagnostics.schema.json` → sorted deterministic output. `ceru verify` aggregates fmt/parse/types/ownership/caps/contracts/tests/policy into one `cerulean.verify.v1` report.
@@ -42,8 +42,8 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `spec/diagnostics/` | Stable diagnostic code catalog and ranges. |
 | `spec/fixtures/` | Deterministic fixtures for normative JSON schemas. |
 | `docs/` | Informative design/implementation notes. |
-| `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app. |
-| `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports. |
+| `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app, the `vlc_cerulean/` media player, and process-interop drivers. |
+| `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports; app logic is Cerulean except platform bindings. |
 | `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
@@ -132,7 +132,7 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 |---|---|
 | `README.md` | Project pitch, status, core decisions, contribution checklist. |
 | `spec/README.md` | Normative index, terminology, normative artifacts, versioning, change process. |
-| `spec/CONFORMANCE.md` | Levels 0–6, required artifacts, determinism/performance rules, test-suite layout. |
+| `spec/CONFORMANCE.md` | Levels 0–7, required artifacts, determinism/performance rules, test-suite layout. |
 | `spec/grammar.ebnf` | Normative grammar; hand-written recursive-descent/Pratt parser, not an LR(1) claim. |
 | `spec/04-lexical-and-syntax.md` | Lexing, §4.6.1 statement/expression disambiguation, canonical formatting. |
 | `spec/06-ownership.md` | Places, moves, borrows, `inout`/`take`, scoped views. |
@@ -156,13 +156,13 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (100+ tests) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, LLVM and C native build/run, standard-library behavior, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (120 tests in the current environment) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM and C native build/run, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 
 - A change to syntax requires matching edits to `spec/grammar.ebnf`, the relevant chapter, and Appendix A.
 - A change to diagnostics requires `spec/diagnostics/catalog.md`, `spec/diagnostics.schema.json` if the shape changes, a fixture, and a conformance test.
 - A change to a normative type, ownership, capability, or contract rule requires an example update where applicable.
-- Conformance is defined by `spec/CONFORMANCE.md` Levels 0–6. Never claim a level without publishing supported levels, deviations, toolchain versions, targets, and test results.
+- Conformance is defined by `spec/CONFORMANCE.md` Levels 0–7. Never claim a level without publishing supported levels, deviations, toolchain versions, targets, and test results.
 - Future test-suite layout is fixed in `spec/CONFORMANCE.md`: `tests/conformance/{lexer,parser,formatter,names,types,ownership,contracts,capabilities,ffi,concurrency,build,agent}`, plus `tests/golden/{diagnostics,verify}` and `tests/fixtures/`.
 - A test that only checks an exit code is insufficient for a language conformance claim; golden files and schema-validated diagnostics are required.

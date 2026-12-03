@@ -14,6 +14,7 @@ foreign "c" gtk {
     pub fn ceru_gui_end(handle: u64);
     pub fn ceru_gui_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32);
     pub fn ceru_gui_round_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32);
+    pub fn ceru_gui_image(handle: u64, x: f64, y: f64, w: f64, h: f64, pixels: u64, pixel_width: u32, pixel_height: u32);
     pub fn ceru_gui_circle(handle: u64, x: f64, y: f64, radius: f64, color: u32);
     pub fn ceru_gui_line(handle: u64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: u32);
     pub fn ceru_gui_text(handle: u64, x: f64, y: f64, size: f64, color: u32, text: Text);
@@ -34,6 +35,7 @@ foreign "c" gtk {
     #include <gtk/gtk.h>
     #include <cairo.h>
     #include <math.h>
+    #include <stdint.h>
     #include <stdio.h>
     #include <stdlib.h>
     #include <string.h>
@@ -43,6 +45,9 @@ foreign "c" gtk {
         double x, y, w, h, radius, size;
         unsigned int color;
         char *text;
+        unsigned char *image;
+        int image_width;
+        int image_height;
     } CeruDrawCommand;
 
     static CeruDrawCommand *cr_gui_commands = NULL;
@@ -52,6 +57,7 @@ foreign "c" gtk {
     static GtkWidget *cr_gui_window = NULL;
     static GtkWidget *cr_gui_area = NULL;
     static int cr_gui_running = 1;
+    static int cr_gui_headless = 0;
     static int cr_gui_width = 1120;
     static int cr_gui_height = 760;
     static uint64_t cr_gui_events = 0;
@@ -91,10 +97,16 @@ foreign "c" gtk {
         cmd->size = size;
         cmd->color = color;
         cmd->text = text ? strdup(text) : NULL;
+        cmd->image = NULL;
+        cmd->image_width = 0;
+        cmd->image_height = 0;
     }
 
     static void cr_gui_clear_commands(void) {
-        for (int i = 0; i < cr_gui_command_count; i++) free(cr_gui_commands[i].text);
+        for (int i = 0; i < cr_gui_command_count; i++) {
+            free(cr_gui_commands[i].text);
+            free(cr_gui_commands[i].image);
+        }
         cr_gui_command_count = 0;
     }
 
@@ -137,6 +149,19 @@ foreign "c" gtk {
                 cairo_set_font_size(cr, cmd->size);
                 cairo_move_to(cr, cmd->x, cmd->y + cmd->size);
                 cairo_show_text(cr, cmd->text);
+            } else if (cmd->kind == 7 && cmd->image && cmd->image_width > 0 && cmd->image_height > 0) {
+                cairo_surface_t *image = cairo_image_surface_create_for_data(
+                    cmd->image, CAIRO_FORMAT_ARGB32, cmd->image_width, cmd->image_height,
+                    cmd->image_width * 4);
+                if (cairo_surface_status(image) == CAIRO_STATUS_SUCCESS) {
+                    cairo_save(cr);
+                    cairo_translate(cr, cmd->x, cmd->y);
+                    cairo_scale(cr, cmd->w / (double)cmd->image_width, cmd->h / (double)cmd->image_height);
+                    cairo_set_source_surface(cr, image, 0.0, 0.0);
+                    cairo_paint(cr);
+                    cairo_restore(cr);
+                }
+                cairo_surface_destroy(image);
             } else if (cmd->kind == 6 && cmd->text) {
                 cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
                 cairo_set_font_size(cr, cmd->size);
@@ -214,9 +239,13 @@ foreign "c" gtk {
     }
 
     uint64_t ceru_gui_init(const char *title, int width, int height) {
-        if (!gtk_init_check()) return 0;
         cr_gui_width = width > 0 ? width : 1120;
         cr_gui_height = height > 0 ? height : 760;
+        if (!gtk_init_check()) {
+            cr_gui_headless = 1;
+            cr_gui_running = 1;
+            return 1ULL;
+        }
         cr_gui_window = gtk_window_new();
         gtk_window_set_title(GTK_WINDOW(cr_gui_window), title ? title : "Cerulean");
         gtk_window_set_default_size(GTK_WINDOW(cr_gui_window), cr_gui_width, cr_gui_height);
@@ -256,6 +285,7 @@ foreign "c" gtk {
 
     uint64_t ceru_gui_poll(uint64_t handle) {
         (void)handle;
+        if (cr_gui_headless) return 0;
         while (g_main_context_iteration(NULL, FALSE)) {}
         uint64_t out = cr_gui_events;
         cr_gui_events = 0;
@@ -301,6 +331,20 @@ foreign "c" gtk {
     void ceru_gui_text_center(uint64_t handle, double x, double y, double w, double size,
                               unsigned int color, const char *text) {
         (void)handle; cr_gui_append(6, x, y, w, 0.0, 0.0, size, color, text);
+    }
+
+    void ceru_gui_image(uint64_t handle, double x, double y, double w, double h,
+                        uintptr_t pixels, unsigned int pixel_width, unsigned int pixel_height) {
+        (void)handle;
+        if (!pixels || pixel_width == 0 || pixel_height == 0) return;
+        cr_gui_append(7, x, y, w, h, 0.0, 0.0, 0xffffffffu, NULL);
+        CeruDrawCommand *cmd = &cr_gui_commands[cr_gui_command_count - 1];
+        size_t bytes = (size_t)pixel_width * (size_t)pixel_height * 4u;
+        cmd->image = (unsigned char *)malloc(bytes);
+        if (!cmd->image) return;
+        memcpy(cmd->image, (const void *)pixels, bytes);
+        cmd->image_width = (int)pixel_width;
+        cmd->image_height = (int)pixel_height;
     }
 
     double ceru_gui_width(uint64_t handle) {
@@ -403,6 +447,12 @@ pub fn end(handle: u64) {
 pub fn rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32) {
     unsafe "coordinates are copied into the native frame queue" {
         gtk.ceru_gui_rect(handle, x, y, w, h, color);
+    }
+}
+
+pub fn image(handle: u64, x: f64, y: f64, w: f64, h: f64, pixels: u64, pixel_width: u32, pixel_height: u32) {
+    unsafe "the native renderer copies the pixel buffer synchronously" {
+        gtk.ceru_gui_image(handle, x, y, w, h, pixels, pixel_width, pixel_height);
     }
 }
 

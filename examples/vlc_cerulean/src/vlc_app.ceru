@@ -1,0 +1,505 @@
+module vlc_app;
+
+import std.gui;
+import std.media;
+import vlc_model;
+
+const BG: u32 = 0x070b14ffu32;
+
+const SIDEBAR: u32 = 0x0c1220ffu32;
+
+const PANEL: u32 = 0x101a2cffu32;
+
+const PANEL_2: u32 = 0x14223affu32;
+
+const BORDER: u32 = 0x243554ffu32;
+
+const TEXT: u32 = 0xf2f6ffffu32;
+
+const MUTED: u32 = 0x8391adffu32;
+
+const ACCENT: u32 = 0x58d6ffffu32;
+
+const VIOLET: u32 = 0x9b7bffffu32;
+
+const GREEN: u32 = 0x57e3a0ffu32;
+
+const AMBER: u32 = 0xffc857ffu32;
+
+const SIDEBAR_W: f64 = 220.0;
+
+const TOP_H: f64 = 76.0;
+
+const VIDEO_X: f64 = 244.0;
+
+const VIDEO_Y: f64 = 104.0;
+
+const VIDEO_W: f64 = 720.0;
+
+const VIDEO_H: f64 = 405.0;
+
+const LIST_X: f64 = 984.0;
+
+const LIST_Y: f64 = 104.0;
+
+const LIST_W: f64 = 272.0;
+
+const LIST_H: f64 = 510.0;
+
+pub fn draw(handle: u64, state: vlc_model.AppState) {
+    let track = vlc_model.current(state);
+    gui.begin(handle, BG);
+    draw_sidebar(handle, state);
+    draw_topbar(handle);
+    draw_video(handle, state, track);
+    draw_playlist(handle, state);
+    draw_transport(handle, state);
+    draw_status(handle, state, track);
+    gui.end(handle);
+}
+
+fn draw_sidebar(handle: u64, state: vlc_model.AppState) {
+    gui.rect(handle, 0.0, 0.0, SIDEBAR_W, 800.0, SIDEBAR);
+    gui.rect(handle, SIDEBAR_W, 0.0, 1.0, 800.0, BORDER);
+    gui.circle(handle, 38.0, 38.0, 18.0, VIOLET);
+    gui.text(handle, 30.0, 27.0, 14.0, 0xffffffffu32, "C");
+    gui.text(handle, 68.0, 24.0, 16.0, TEXT, "Cerulean");
+    gui.text(handle, 68.0, 44.0, 10.0, MUTED, "VLC / native media");
+    gui.text(handle, 24.0, 104.0, 10.0, MUTED, "LIBRARY");
+    draw_nav(handle, 24.0, 128.0, "Now playing", state.panel == 0);
+    draw_nav(handle, 24.0, 166.0, "Playlist", state.panel == 1);
+    draw_nav(handle, 24.0, 204.0, "Media library", state.panel == 2);
+    draw_nav(handle, 24.0, 242.0, "Network streams", state.panel == 3);
+    gui.text(handle, 24.0, 326.0, 10.0, MUTED, "SIGNAL");
+    gui.round_rect(handle, 24.0, 350.0, 172.0, 86.0, 10.0, PANEL);
+    gui.circle(handle, 44.0, 374.0, 6.0, if (state.playing) {
+        GREEN
+    } else {
+        MUTED
+    });
+    gui.text(handle, 58.0, 365.0, 11.0, TEXT, if (state.playing) {
+        "decoder active"
+    } else {
+        "decoder idle"
+    });
+    gui.text(handle, 40.0, 394.0, 10.0, MUTED, "libvlc bridge");
+    gui.text(handle, 40.0, 414.0, 10.0, MUTED, f"{vlc_model.state_label(state)} / {state.volume}%");
+    gui.text(handle, 24.0, 486.0, 10.0, MUTED, "OUTPUT");
+    gui.text(handle, 24.0, 512.0, 11.0, TEXT, "Audio + video");
+    gui.text(handle, 24.0, 534.0, 10.0, MUTED, "H.264 / Vorbis / PCM");
+    gui.text(handle, 24.0, 556.0, 10.0, MUTED, "GTK4 + Cairo surface");
+    gui.round_rect(handle, 24.0, 714.0, 172.0, 54.0, 10.0, PANEL);
+    gui.text(handle, 40.0, 726.0, 10.0, MUTED, "CERULEAN RUNTIME");
+    gui.text(handle, 40.0, 744.0, 11.0, ACCENT, "native / llvm ir");
+}
+
+fn draw_nav(handle: u64, x: f64, y: f64, label: Text, active: bool) {
+    if (active) {
+        gui.round_rect(handle, x, y, 172.0, 30.0, 7.0, PANEL_2);
+        gui.rect(handle, x, y + 8.0, 3.0, 14.0, ACCENT);
+    }
+    gui.text(handle, x + 18.0, y + 8.0, 12.0, if (active) {
+        TEXT
+    } else {
+        MUTED
+    }, label);
+}
+
+fn draw_topbar(handle: u64) {
+    gui.rect(handle, SIDEBAR_W, 0.0, 1060.0, TOP_H, 0x090e19ffu32);
+    gui.rect(handle, SIDEBAR_W, TOP_H, 1060.0, 1.0, BORDER);
+    gui.text(handle, 248.0, 20.0, 11.0, MUTED, "PLAYBACK");
+    gui.text(handle, 248.0, 40.0, 18.0, TEXT, "Native media cockpit");
+    gui.round_rect(handle, 1010.0, 22.0, 150.0, 32.0, 16.0, PANEL);
+    gui.circle(handle, 1028.0, 38.0, 5.0, GREEN);
+    gui.text(handle, 1042.0, 31.0, 11.0, TEXT, "libvlc connected");
+    gui.round_rect(handle, 1172.0, 22.0, 80.0, 32.0, 16.0, PANEL_2);
+    gui.text(handle, 1190.0, 31.0, 11.0, ACCENT, "open media");
+}
+
+fn draw_video(handle: u64, state: vlc_model.AppState, track: vlc_model.Track) {
+    gui.round_rect(handle, VIDEO_X - 12.0, VIDEO_Y - 12.0, VIDEO_W + 24.0, VIDEO_H + 24.0, 14.0, PANEL);
+    gui.round_rect(handle, VIDEO_X, VIDEO_Y, VIDEO_W, VIDEO_H, 8.0, 0x05080fffu32);
+    if (state.handle != 0 && state.has_frame && track.video) {
+        media.lock_frame(state.handle);
+        gui.image(handle, VIDEO_X, VIDEO_Y, VIDEO_W, VIDEO_H, media.frame_ptr(state.handle), state.frame_width, state.frame_height);
+        media.unlock_frame(state.handle);
+    } else {
+        draw_audio_visual(handle, state, track);
+    }
+    gui.rect(handle, VIDEO_X, VIDEO_Y + VIDEO_H - 84.0, VIDEO_W, 84.0, 0x04070cbbu32);
+    gui.text(handle, VIDEO_X + 24.0, VIDEO_Y + VIDEO_H - 66.0, 18.0, TEXT, track.title);
+    gui.text(handle, VIDEO_X + 24.0, VIDEO_Y + VIDEO_H - 42.0, 11.0, MUTED, f"{track.artist}  /  {track.format}");
+    gui.text(handle, VIDEO_X + VIDEO_W - 132.0, VIDEO_Y + VIDEO_H - 62.0, 10.0, ACCENT, track.codec);
+    gui.text(handle, VIDEO_X + 24.0, VIDEO_Y + 20.0, 10.0, ACCENT, if (track.video) {
+        "VIDEO SURFACE"
+    } else {
+        "AUDIO VISUALIZER"
+    });
+    gui.text(handle, VIDEO_X + VIDEO_W - 112.0, VIDEO_Y + 20.0, 10.0, MUTED, f"{state.frame_width}x{state.frame_height}");
+}
+
+fn draw_audio_visual(handle: u64, state: vlc_model.AppState, track: vlc_model.Track) {
+    var x: f64 = VIDEO_X + 38.0;
+    var i: i32 = 0;
+    while (i < 46) {
+        let phase = state.tick % 41;
+        let phase_i32 = match (phase as? i32) {
+            Some(value) => value,
+            None => 0,
+        };
+        let wave = ((i * 17 + phase_i32) % 41) as f64;
+        let height = 16.0 + wave * 2.2;
+        let color = if (track.video) {
+            ACCENT
+        } else {
+            VIOLET
+        };
+        gui.round_rect(handle, x, VIDEO_Y + 188.0 - height / 2.0, 7.0, height, 3.0, color);
+        x += 14.0;
+        i += 1;
+    }
+    gui.circle(handle, VIDEO_X + VIDEO_W / 2.0, VIDEO_Y + 188.0, 48.0, 0x101a2cffu32);
+    gui.circle(handle, VIDEO_X + VIDEO_W / 2.0, VIDEO_Y + 188.0, 38.0, 0x172945ffu32);
+    if (state.paused) {
+        gui.rect(handle, VIDEO_X + VIDEO_W / 2.0 - 12.0, VIDEO_Y + 170.0, 7.0, 36.0, TEXT);
+        gui.rect(handle, VIDEO_X + VIDEO_W / 2.0 + 5.0, VIDEO_Y + 170.0, 7.0, 36.0, TEXT);
+    } else {
+        gui.circle(handle, VIDEO_X + VIDEO_W / 2.0 + 4.0, VIDEO_Y + 188.0, 22.0, TEXT);
+        gui.rect(handle, VIDEO_X + VIDEO_W / 2.0 + 17.0, VIDEO_Y + 172.0, 18.0, 32.0, 0x05080fffu32);
+    }
+}
+
+fn draw_playlist(handle: u64, state: vlc_model.AppState) {
+    gui.round_rect(handle, LIST_X, LIST_Y, LIST_W, LIST_H, 12.0, PANEL);
+    gui.text(handle, LIST_X + 20.0, LIST_Y + 20.0, 13.0, TEXT, "Up next");
+    gui.text(handle, LIST_X + 20.0, LIST_Y + 42.0, 10.0, MUTED, f"{state.tracks.len()} local files / native");
+    gui.rect(handle, LIST_X + 20.0, LIST_Y + 66.0, LIST_W - 40.0, 1.0, BORDER);
+    var i: usize = 0;
+    var row_y = LIST_Y + 82.0;
+    while (i < state.tracks.len()) {
+        draw_track_row(handle, state, i, row_y);
+        row_y += 78.0;
+        i += 1;
+    }
+    gui.text(handle, LIST_X + 20.0, LIST_Y + LIST_H - 40.0, 10.0, MUTED, "space play / [ ] seek");
+}
+
+fn draw_track_row(handle: u64, state: vlc_model.AppState, index: usize, y: f64) {
+    let track = match (state.tracks.get(index)) {
+        Some(value) => value,
+        None => vlc_model.current(state),
+    };
+    let selected = index == state.selected;
+    if (selected) {
+        gui.round_rect(handle, LIST_X + 12.0, y, LIST_W - 24.0, 64.0, 8.0, PANEL_2);
+        gui.rect(handle, LIST_X + 12.0, y + 12.0, 3.0, 40.0, ACCENT);
+    }
+    gui.circle(handle, LIST_X + 34.0, y + 24.0, 12.0, if (track.video) {
+        ACCENT
+    } else {
+        VIOLET
+    });
+    gui.text(handle, LIST_X + 28.0, y + 17.0, 10.0, 0x071018ffu32, if (track.video) {
+        "V"
+    } else {
+        "A"
+    });
+    gui.text(handle, LIST_X + 54.0, y + 12.0, 11.0, if (selected) {
+        TEXT
+    } else {
+        MUTED
+    }, track.title);
+    gui.text(handle, LIST_X + 54.0, y + 31.0, 9.0, MUTED, track.codec);
+    gui.text(handle, LIST_X + LIST_W - 74.0, y + 21.0, 10.0, MUTED, vlc_model.format_time(track.duration_ms));
+    if (selected && state.playing) {
+        gui.circle(handle, LIST_X + LIST_W - 32.0, y + 24.0, 4.0, GREEN);
+    }
+}
+
+fn draw_transport(handle: u64, state: vlc_model.AppState) {
+    let y = 548.0;
+    gui.round_rect(handle, VIDEO_X, y, 1012.0, 150.0, 12.0, PANEL);
+    let controls_x = 292.0;
+    draw_control(handle, controls_x, y + 18.0, "prev", state.selected > 0);
+    draw_control(handle, controls_x + 54.0, y + 18.0, if (state.paused) {
+        "play"
+    } else {
+        "pause"
+    }, state.handle != 0);
+    draw_control(handle, controls_x + 108.0, y + 18.0, "stop", state.handle != 0);
+    draw_control(handle, controls_x + 162.0, y + 18.0, "next", state.selected + 1 < state.tracks.len());
+    gui.text(handle, 536.0, y + 26.0, 10.0, MUTED, vlc_model.format_time(state.position_ms));
+    gui.text(handle, 536.0, y + 42.0, 11.0, TEXT, vlc_model.current(state).title);
+    gui.text(handle, 1180.0, y + 26.0, 10.0, MUTED, vlc_model.format_time(state.duration_ms));
+    let seek_x = 292.0;
+    let seek_y = y + 88.0;
+    let seek_w = 820.0;
+    gui.round_rect(handle, seek_x, seek_y, seek_w, 6.0, 3.0, 0x263653ffu32);
+    let ratio = vlc_model.progress(state);
+    if (ratio > 0.0) {
+        gui.round_rect(handle, seek_x, seek_y, seek_w * ratio, 6.0, 3.0, ACCENT);
+        gui.circle(handle, seek_x + seek_w * ratio, seek_y + 3.0, 7.0, TEXT);
+    }
+    gui.text(handle, seek_x, seek_y + 16.0, 9.0, MUTED, "CLICK OR DRAG TO SEEK");
+    gui.text(handle, 1100.0, seek_y + 16.0, 9.0, MUTED, f"VOL {state.volume}%");
+    gui.round_rect(handle, 1128.0, seek_y + 2.0, 112.0, 4.0, 2.0, 0x263653ffu32);
+    gui.round_rect(handle, 1128.0, seek_y + 2.0, 112.0 * ((state.volume as f64) / 100.0), 4.0, 2.0, VIOLET);
+    gui.text(handle, 292.0, y + 124.0, 9.0, MUTED, if (state.has_frame) {
+        "video callback active"
+    } else {
+        "audio / callback ready"
+    });
+    gui.text(handle, 830.0, y + 124.0, 9.0, MUTED, "state " + vlc_model.state_label(state));
+}
+
+fn draw_control(handle: u64, x: f64, y: f64, label: Text, enabled: bool) {
+    let color = if (enabled) {
+        PANEL_2
+    } else {
+        0x0c1220ffu32
+    };
+    gui.round_rect(handle, x, y, 44.0, 44.0, 10.0, color);
+    if (label == "play") {
+        gui.circle(handle, x + 22.0, y + 22.0, 10.0, if (enabled) {
+            ACCENT
+        } else {
+            MUTED
+        });
+    } else if (label == "pause") {
+        gui.rect(handle, x + 16.0, y + 14.0, 5.0, 16.0, if (enabled) {
+            ACCENT
+        } else {
+            MUTED
+        });
+        gui.rect(handle, x + 25.0, y + 14.0, 5.0, 16.0, if (enabled) {
+            ACCENT
+        } else {
+            MUTED
+        });
+    } else if (label == "stop") {
+        gui.rect(handle, x + 15.0, y + 15.0, 14.0, 14.0, if (enabled) {
+            TEXT
+        } else {
+            MUTED
+        });
+    } else if (label == "prev") {
+        gui.rect(handle, x + 13.0, y + 15.0, 4.0, 14.0, if (enabled) {
+            TEXT
+        } else {
+            MUTED
+        });
+        gui.circle(handle, x + 26.0, y + 22.0, 7.0, if (enabled) {
+            TEXT
+        } else {
+            MUTED
+        });
+    } else if (label == "next") {
+        gui.circle(handle, x + 20.0, y + 22.0, 7.0, if (enabled) {
+            TEXT
+        } else {
+            MUTED
+        });
+        gui.rect(handle, x + 27.0, y + 15.0, 4.0, 14.0, if (enabled) {
+            TEXT
+        } else {
+            MUTED
+        });
+    }
+    gui.text(handle, x + 4.0, y + 48.0, 8.0, MUTED, label);
+}
+
+fn draw_status(handle: u64, state: vlc_model.AppState, track: vlc_model.Track) {
+    gui.rect(handle, SIDEBAR_W, 782.0, 1060.0, 1.0, BORDER);
+    gui.text(handle, 248.0, 790.0, 9.0, MUTED, f"tick {state.tick}  /  {vlc_model.state_label(state)}  /  {track.format}");
+    gui.text(handle, 1018.0, 790.0, 9.0, GREEN, "cerulean verify: native media");
+}
+
+pub fn click(_handle: u64, state: inout vlc_model.AppState, x: f64, y: f64, headless: bool) {
+    if (y >= 566.0 && y <= 610.0) {
+        if (x >= 292.0 && x < 336.0) {
+            vlc_model.previous(inout state, headless);
+            return;
+        }
+        if (x >= 346.0 && x < 390.0) {
+            vlc_model.toggle_play(inout state);
+            return;
+        }
+        if (x >= 400.0 && x < 444.0) {
+            vlc_model.stop(inout state);
+            return;
+        }
+        if (x >= 454.0 && x < 498.0) {
+            vlc_model.next(inout state, headless);
+            return;
+        }
+    }
+    if (y >= 620.0 && y <= 655.0 && x >= 292.0 && x <= 1112.0) {
+        let ratio = (x - 292.0) / 820.0;
+        let duration = state.duration_ms as? f64;
+        match (duration) {
+            Some(total) => {
+                let target = (total * ratio) as? i64;
+                match (target) {
+                    Some(value) => vlc_model.seek_to(inout state, value),
+                    None => {
+                    },
+                }
+            },
+            None => {
+            },
+        }
+        return;
+    }
+    if (y >= 608.0 && y <= 656.0 && x >= 1100.0 && x <= 1240.0) {
+        let value = (((x - 1128.0) / 112.0) * 100.0) as? i32;
+        match (value) {
+            Some(level) => {
+                state.volume = level;
+                if (state.volume < 0) {
+                    state.volume = 0;
+                }
+                if (state.volume > 100) {
+                    state.volume = 100;
+                }
+                if (state.handle != 0) {
+                    media.set_volume(state.handle, state.volume);
+                }
+            },
+            None => {
+            },
+        }
+        return;
+    }
+    let row_count = state.tracks.len();
+    let row_limit = match (row_count as? f64) {
+        Some(count) => LIST_Y + 76.0 + count * 78.0,
+        None => LIST_Y,
+    };
+    if (x >= LIST_X && x <= LIST_X + LIST_W && y >= LIST_Y + 76.0 && y <= row_limit) {
+        let row = ((y - LIST_Y - 76.0) / 78.0) as? usize;
+        match (row) {
+            Some(index) => vlc_model.select(inout state, index, headless),
+            None => {
+            },
+        }
+    }
+}
+
+pub fn key(handle: u64, state: inout vlc_model.AppState, key: u32, headless: bool) -> bool {
+    if (key == 32) {
+        vlc_model.toggle_play(inout state);
+        return true;
+    }
+    if (key == 115) {
+        vlc_model.stop(inout state);
+        return true;
+    }
+    if (key == 110) {
+        vlc_model.next(inout state, headless);
+        return true;
+    }
+    if (key == 112) {
+        vlc_model.previous(inout state, headless);
+        return true;
+    }
+    if (key == 65363) {
+        vlc_model.seek_relative(inout state, 5000);
+        return true;
+    }
+    if (key == 65361) {
+        vlc_model.seek_relative(inout state, -5000);
+        return true;
+    }
+    if (key == 65362) {
+        vlc_model.change_volume(inout state, 5);
+        return true;
+    }
+    if (key == 65364) {
+        vlc_model.change_volume(inout state, -5);
+        return true;
+    }
+    if (key == 113 || key == 65307) {
+        gui.request_close(handle);
+        return true;
+    }
+    if (key == 102) {
+        state.fullscreen = !state.fullscreen;
+        return true;
+    }
+    return false;
+}
+
+pub fn self_test(handle: u64, state: inout vlc_model.AppState, screenshot: Text) -> bool {
+    var ok = true;
+    var i: usize = 0;
+    while (i < state.tracks.len()) {
+        vlc_model.select(inout state, i, true);
+        let opened = vlc_model.open_current(inout state, true);
+        var waits: i32 = 0;
+        while (waits < 30) {
+            media.wait(100);
+            vlc_model.refresh(inout state);
+            if (state.duration_ms > 0 || state.has_frame) {
+                break;
+            }
+            waits += 1;
+        }
+        vlc_model.refresh(inout state);
+        let track = vlc_model.current(state);
+        print(f"track {i}: {track.format} open={opened} duration={state.duration_ms} state={vlc_model.state_label(state)} frame={state.has_frame}");
+        if (!opened || state.handle == 0) {
+            ok = false;
+        }
+        if (state.duration_ms <= 0) {
+            ok = false;
+        }
+        if (track.video) {
+            var frames: i32 = 0;
+            while (frames < 25 && !state.has_frame) {
+                media.wait(100);
+                vlc_model.refresh(inout state);
+                frames += 1;
+            }
+            if (!state.has_frame) {
+                ok = false;
+            }
+        }
+        vlc_model.change_volume(inout state, 1);
+        if (state.volume < 0 || state.volume > 100) {
+            ok = false;
+        }
+        vlc_model.seek_to(inout state, 500);
+        media.wait(120);
+        vlc_model.refresh(inout state);
+        vlc_model.toggle_play(inout state);
+        media.wait(120);
+        vlc_model.refresh(inout state);
+        if (state.paused && state.status != "paused") {
+            ok = false;
+        }
+        vlc_model.stop(inout state);
+        i += 1;
+    }
+    vlc_model.select(inout state, 2, true);
+    vlc_model.open_current(inout state, true);
+    var seek: i32 = 0;
+    while (seek < 25 && !state.has_frame) {
+        media.wait(100);
+        vlc_model.refresh(inout state);
+        seek += 1;
+    }
+    draw(handle, state);
+    let saved = gui.screenshot(screenshot, 1280, 800);
+    print(f"media self-test: tracks={state.tracks.len()} selected={state.selected} volume={state.volume} screenshot={saved}");
+    if (!saved) {
+        ok = false;
+    }
+    vlc_model.close(inout state);
+    if (ok) {
+        print("vlc self-test: ok");
+    } else {
+        print("vlc self-test: failed");
+    }
+    return ok;
+}

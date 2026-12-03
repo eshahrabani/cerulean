@@ -1,0 +1,73 @@
+module vlc_main;
+
+import std.args;
+import std.gui;
+import std.text;
+import vlc_app;
+import vlc_model;
+
+fn argument(caps: Caps, kind: Text, fallback: Text) -> Text {
+    return match (args.after(caps.args, kind)) {
+        Some(value) => value,
+        None => fallback,
+    };
+}
+
+fn number_argument(caps: Caps, kind: Text, fallback: i64) -> i64 {
+    let value = argument(caps, kind, "");
+    if (value == "") {
+        return fallback;
+    }
+    return match (text.parse_i64(value)) {
+        Ok(parsed) => parsed,
+        Err(_) => fallback,
+    };
+}
+
+fn main(caps: Caps) {
+    let base = argument(caps, "--fixtures", "tests/fixtures/media");
+    let screenshot = argument(caps, "--screenshot", "/tmp/vlc-cerulean.png");
+    let frame_limit = number_argument(caps, "--frames", 0);
+    let self_test = args.has_flag(caps.args, "--self-test");
+    let title = "Cerulean VLC";
+    let handle = gui.init(title, 1280, 800);
+    if (handle == 0) {
+        print("vlc: no display and no headless backend");
+        return;
+    }
+    var state = vlc_model.new_state(base);
+    if (self_test) {
+        let ok = vlc_app.self_test(handle, inout state, screenshot);
+        gui.request_close(handle);
+        if (!ok) {
+            print("vlc: self-test failed");
+        }
+        return;
+    }
+    vlc_model.open_current(inout state, false);
+    var frames: i64 = 0;
+    while (!gui.should_close(handle)) {
+        let events = gui.poll(handle);
+        if (events & gui.EVENT_CLOSE != 0) {
+            break;
+        }
+        if (events & gui.EVENT_PRESS != 0) {
+            vlc_app.click(handle, inout state, gui.click_x(handle), gui.click_y(handle), false);
+        }
+        if (events & gui.EVENT_KEY != 0) {
+            let key = gui.take_key(handle);
+            let _ = vlc_app.key(handle, inout state, key, false);
+        }
+        vlc_model.refresh(inout state);
+        vlc_app.draw(handle, state);
+        frames += 1;
+        if (frame_limit > 0 && frames >= frame_limit) {
+            let saved = gui.screenshot(screenshot, 1280, 800);
+            print(f"vlc: screenshot {screenshot} saved={saved}");
+            break;
+        }
+        gui.wait(16);
+    }
+    vlc_model.close(inout state);
+    print("Cerulean VLC closed cleanly");
+}

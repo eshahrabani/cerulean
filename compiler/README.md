@@ -29,6 +29,8 @@ From the repository root:
 ./ceru run examples/hello.ceru --native
 ./ceru build examples/gui_studio --out build/gui-studio
 ./ceru build examples/gui_studio --out build/gui-studio --backend c
+./ceru build examples/vlc_cerulean --out build/vlc_cerulean
+./ceru build examples/vlc_cerulean --out build/vlc_cerulean --backend c
 ```
 
 The launcher adds `compiler/` to `sys.path`; no installation step is needed.
@@ -67,7 +69,7 @@ compiler/
 |---|---|
 | `ceru check [paths] [--json]` | implemented |
 | `ceru fmt [paths] [--check]` | implemented |
-| `ceru run <file> [--native]` | interpreter by default; `--native` builds and runs the C-backend executable; C/C++ foreign blocks compile with the host compiler |
+| `ceru run <file> [--native]` | interpreter by default; `--native` builds and runs the LLVM-backend executable; C/C++ foreign blocks compile with the host compiler |
 | `ceru test [paths] [--json] [--filter] [--seed]` | implemented |
 | `ceru verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
 | `ceru fix [--dry-run] [--safe] [--all]` | implemented for structured fixes emitted by the checker |
@@ -100,6 +102,7 @@ following observed support, not full conformance:
 | 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
 | 5 — build/determinism | Partial: LLVM IR and C executable generation, deterministic generated IR/C, source/artifact/runtime hashes, manifests, and reproducible `build --repro` comparisons; no WASM backend, package manifest/lockfile system, or incremental cache. |
 | 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic. |
+| 7 — ecosystem/media | Partial: source-first stdlib, ten-language process interop tests, media bindings, and a checked-in LLVM/C VLC-style app. Requires libvlc for playback; external toolchains are host prerequisites. |
 
 Other known deviations:
 
@@ -111,12 +114,12 @@ Other known deviations:
   interpreter.
 - Async/task execution is sequential; there is no executor or data-race
   analysis beyond the explicit `Send`/`Sync` tables.
-- The interpreter runtime provides real `Fs`, `Clock`, `Rng`, `Env`, `Args`,
-  and `Stdin` capability handles; `Net` and `Proc` return explicit errors.
+- The interpreter runtime provides real `Fs`, `Net`, `Clock`, `Rng`, `Env`,
+  `Args`, and `Stdin` capability handles; `Proc` returns an explicit error.
   Tests receive fake handles constructed by test code.
-- The native runtime implements `Fs`, `Args`, `Clock`, `Rng`, `Env`, `Stdin`,
-  and `Proc`; `Net` remains an explicit unimplemented capability. Fake
-  capabilities remain interpreter-only.
+- The native runtime implements `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`,
+  `Stdin`, and `Proc`. TCP connect/listen/read/write and HTTP fetch are
+  exercised by `test_stdlib.py`. Fake capabilities remain interpreter-only.
 - `ceru build` produces an executable for the core language, interfaces with
   runtime dispatch, closures, structured task scopes, collections, and C/C++
   foreign modules. The LLVM and C backends use the same dynamic runtime
@@ -135,13 +138,17 @@ Other known deviations:
 python3 -m unittest discover -s compiler/tests -v
 ```
 
+The suite includes ten-language process interop and the VLC-style media
+application on both native backends.
+
 The suite covers lexer/parser spans, raw blocks, formatter idempotence and
 comment preservation, module/import cycles, visibility, type inference,
 ownership and borrow diagnostics, contract/capability checks, interpreter
 execution, property shrinking, C and C++ FFI, LLVM and C native executable build/run,
 CLI JSON, diagnostics/verify schema validation, fixing, context, caps, audit,
 build determinism, LLVM IR/native execution and differential C/LLVM output,
-standard-library behavior, GTK4 GUI build/self-test, agent RPC, and
+standard-library behavior, ten-language process interop, VLC media
+playback/screenshot tests, GTK4 GUI build/self-test, agent RPC, and
 checkpoint/restore. The GUI and stdlib tests are skipped when their host
 libraries are unavailable.
 
@@ -150,8 +157,8 @@ runtime dependencies.
 
 ## Standard library and native backends
 
-`stdlib/src/std/` is loaded on demand when a source imports `std.*`. `std.gui`
-links GTK4/Cairo through `pkg-config`; `std.math` links `libm`. Native
+`stdlib/src/std/` is loaded on demand when a source imports `std.*`. `std.gui` links GTK4/Cairo through `pkg-config`; `std.media` loads the host
+libvlc codec engine; `std.math` links `libm`. Native
 foreign modules declare includes and link names in their `foreign` block. The
 LLVM backend emits one textual module, assembles it with `llc`
 (`-relocation-model=pic`), compiles the runtime and foreign C/C++ units with

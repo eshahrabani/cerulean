@@ -174,7 +174,19 @@ The compiler is an API:
 | Modules | One file = one module; path-defined names; no re-exports or aliases; acyclic imports |
 | Build | Declarative manifest; no build scripts; lockfile; deterministic; incremental |
 | FFI | C ABI; C++/Rust shims; assembly modules; inline asm; explicit trust boundary |
+| Interop | `Proc`-governed calls to major language runtimes; source-first stdlib; explicit toolchain provenance |
 | Tooling | Stable JSON diagnostics, fixes, context, impact, valid-next, checkpoints, one verification gate |
+
+## 3.8.1 Ecosystem and media
+
+The standard library is written in Cerulean, with foreign code limited to
+platform/runtime bindings. Applications call the broader ecosystem through
+two explicit paths: C ABI foreign modules for C/C++ shims, and `Proc`
+capability-governed process interoperability for the major language runtimes.
+The reference ecosystem profile includes a native Cerulean VLC-style media
+player whose playlist, transport, drawing, and test logic are Cerulean while
+a host codec engine supplies decoding. See
+[`16-ecosystem-and-media.md`](16-ecosystem-and-media.md).
 
 ## 3.9 What Cerulean is not
 

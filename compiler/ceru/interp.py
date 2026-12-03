@@ -14,6 +14,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -602,6 +603,8 @@ class Interpreter:
         self.ffi_cache: dict[str, Any] = {}
         self.static_cache: dict[int, Value] = {}
         self.caps: CapV | None = None
+        self.net_sockets: dict[int, Any] = {}
+        self.net_next_fd: int = 1
 
     # -- public -------------------------------------------------------
     def make_caps(self, real: bool = True, args: list[str] | None = None) -> CapV:
@@ -1706,7 +1709,32 @@ class Interpreter:
                 scope = ScopeV(self)
                 return self.call_value(fn, [scope])
         if recv.kind == "Net":
-            return make_err(self.io_error("network capability is not connected in the reference interpreter"))
+            if name == "scope":
+                return recv
+            if name == "connect":
+                address = render(read_value(args[0]))
+                host, separator, port_text = address.rpartition(":")
+                if not separator:
+                    return make_err(self.net_error("endpoint must be host:port"))
+                try:
+                    sock = socket.create_connection((host, int(port_text)), timeout=5.0)
+                except (OSError, ValueError) as error:
+                    return make_err(self.net_error(str(error)))
+                return make_ok(self.net_conn_value(sock))
+            if name == "listen":
+                address = render(read_value(args[0]))
+                host, separator, port_text = address.rpartition(":")
+                if not separator:
+                    return make_err(self.net_error("endpoint must be host:port"))
+                try:
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind((host, int(port_text)))
+                    sock.listen(16)
+                except (OSError, ValueError) as error:
+                    return make_err(self.net_error(str(error)))
+                return make_ok(self.net_listener_value(sock))
+            return make_err(self.net_error("network method is not implemented"))
         if recv.kind == "Proc":
             return make_err(self.io_error("process capability is not available in the reference interpreter"))
         raise CeruRuntimeError("R0007", f"capability method `{recv.kind}.{name}` is not implemented")
@@ -1724,7 +1752,91 @@ class Interpreter:
             return TaskV(self.call_value(fn, []))
         raise CeruRuntimeError("R0007", f"Scope.{name} is not implemented")
 
+    def net_error(self, message: str) -> Value:
+        td = self.program.types.get("NetError")
+        if td is None:
+            td = TypeDef("NetError", "NetError", "struct", "")
+        return StructV(td, {"message": Cell(TEXT, TextV(message))})
+
+    def net_conn_value(self, sock: Any) -> StructV:
+        fd = self.net_next_fd
+        self.net_next_fd += 1
+        self.net_sockets[fd] = sock
+        td = self.program.types.get("Conn")
+        if td is None:
+            td = TypeDef("Conn", "Conn", "struct", "")
+        return StructV(td, {"fd": Cell(I32, IntV(fd, "i32"))})
+
+    def net_listener_value(self, sock: Any) -> StructV:
+        fd = self.net_next_fd
+        self.net_next_fd += 1
+        self.net_sockets[fd] = sock
+        td = self.program.types.get("Listener")
+        if td is None:
+            td = TypeDef("Listener", "Listener", "struct", "")
+        return StructV(td, {"fd": Cell(I32, IntV(fd, "i32"))})
+
+    def net_native_method(self, name: str, recv: StructV, args: list[Value]) -> Value:
+        fd_value = recv.fields.get("fd")
+        fd = int(fd_value.value.value) if fd_value is not None and isinstance(fd_value.value, IntV) else -1
+        sock = self.net_sockets.get(fd)
+        if sock is None:
+            return make_err(self.net_error("connection is closed"))
+        if recv.td.short == "Listener":
+            if name == "accept":
+                try:
+                    conn, _ = sock.accept()
+                except OSError as error:
+                    return make_err(self.net_error(str(error)))
+                return make_ok(self.net_conn_value(conn))
+            if name == "close":
+                sock.close()
+                self.net_sockets.pop(fd, None)
+                return UNIT_V
+            return make_err(self.net_error("listener method is not implemented"))
+        if name == "close":
+            sock.close()
+            self.net_sockets.pop(fd, None)
+            return UNIT_V
+        if name in ("write", "write_text"):
+            value = read_value(args[0])
+            if isinstance(value, BytesV):
+                data = bytes(value.value)
+            elif isinstance(value, TextV):
+                data = value.value.encode("utf-8")
+            else:
+                return make_err(self.net_error("expected Text or Bytes"))
+            try:
+                sock.sendall(data)
+            except OSError as error:
+                return make_err(self.net_error(str(error)))
+            return make_ok(IntV(len(data), "usize"))
+        if name == "read":
+            limit = int(read_value(args[0]).value) if args else 4096
+            try:
+                data = sock.recv(limit)
+            except OSError as error:
+                return make_err(self.net_error(str(error)))
+            return make_ok(BytesV(bytearray(data)))
+        if name == "read_text":
+            chunks: list[bytes] = []
+            try:
+                while True:
+                    data = sock.recv(4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+            except OSError as error:
+                return make_err(self.net_error(str(error)))
+            try:
+                return make_ok(TextV(b"".join(chunks).decode("utf-8")))
+            except UnicodeDecodeError:
+                return make_err(self.net_error("response is not UTF-8"))
+        return make_err(self.net_error("connection method is not implemented"))
+
     def fake_method(self, name: str, recv: StructV, args: list[Value]) -> Value:
+        if recv.td.short in ("Conn", "Listener"):
+            return self.net_native_method(name, recv, args)
         raise CeruRuntimeError("R0007", f"method `{recv.td.short}.{name}` is not implemented")
 
     def call_value(self, fn: Value, args: list[Value]) -> Value:

@@ -273,6 +273,17 @@ _NET_METHODS = {
     "listen": _m("listen", (TEXT,), result_type(LISTENER, NET_ERROR), capability="Net"),
     "scope": _m("scope", (TEXT, Type("prim", "u16")), result_type(NET, NET_ERROR), capability="Net"),
 }
+_CONN_METHODS = {
+    "write": _m("write", (BYTES,), result_type(Type("prim", "usize"), NET_ERROR)),
+    "write_text": _m("write_text", (TEXT,), result_type(Type("prim", "usize"), NET_ERROR)),
+    "read": _m("read", (Type("prim", "usize"),), result_type(BYTES, NET_ERROR), alloc=True),
+    "read_text": _m("read_text", (), result_type(TEXT, NET_ERROR), alloc=True),
+    "close": _m("close", (), UNIT),
+}
+_LISTENER_METHODS = {
+    "accept": _m("accept", (), result_type(CONN, NET_ERROR)),
+    "close": _m("close", (), UNIT),
+}
 _CLOCK_METHODS = {
     "now": _m("now", ret=INSTANT, capability="Clock"),
     "sleep": _m("sleep", (DURATION,), capability="Clock"),
@@ -425,8 +436,8 @@ def builtin_types() -> dict[str, BuiltinType]:
     add("Duration", "struct", fields={"nanos": Type("prim", "u64")})
     add("Output", "struct", fields={"status": Type("prim", "i32"), "stdout": TEXT, "stderr": TEXT})
     add("File", "struct", fields={})
-    add("Conn", "struct", fields={})
-    add("Listener", "struct", fields={})
+    add("Conn", "struct", fields={}, methods=_CONN_METHODS)
+    add("Listener", "struct", fields={}, methods=_LISTENER_METHODS)
     add("Scope", "struct", fields={})
     add("OpenMode", "enum", variants={"Read": (), "Write": (), "Append": (), "ReadWrite": ()})
     add("CStr", "struct", fields={})

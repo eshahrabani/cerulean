@@ -6,6 +6,11 @@
 #include <time.h>
 #include <errno.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1459,6 +1464,185 @@ static int fs_join(char *out, size_t cap, const char *root, const char *path) {
     return 1;
 }
 
+static CrValue net_error_value(const char *message) {
+    const char *names[] = {"message"};
+    CrValue values[] = {cr_text(message ? message : "network error")};
+    return cr_obj_new("NetError", "", 1, names, values);
+}
+
+static CrValue net_conn_value(int fd) {
+    const char *names[] = {"fd"};
+    CrValue values[] = {cr_int((long long)fd)};
+    return cr_obj_new("Conn", "", 1, names, values);
+}
+
+static CrValue net_listener_value(int fd) {
+    const char *names[] = {"fd"};
+    CrValue values[] = {cr_int((long long)fd)};
+    return cr_obj_new("Listener", "", 1, names, values);
+}
+
+static int net_split_endpoint(const char *address, char *host, size_t host_cap,
+                              char *port, size_t port_cap) {
+    if (!address || !*address) return 0;
+    const char *colon = strrchr(address, ':');
+    if (!colon || colon == address || !colon[1]) return 0;
+    size_t hlen = (size_t)(colon - address);
+    size_t plen = strlen(colon + 1);
+    if (hlen + 1 > host_cap || plen + 1 > port_cap) return 0;
+    memcpy(host, address, hlen);
+    host[hlen] = '\0';
+    memcpy(port, colon + 1, plen + 1);
+    return 1;
+}
+
+static CrValue net_connect_value(const char *address) {
+    char host[1024];
+    char port[32];
+    if (!net_split_endpoint(address, host, sizeof(host), port, sizeof(port)))
+        return cr_err(net_error_value("endpoint must be host:port"));
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *results = NULL;
+    int lookup = getaddrinfo(host, port, &hints, &results);
+    if (lookup != 0) return cr_err(net_error_value(gai_strerror(lookup)));
+    int fd = -1;
+    for (struct addrinfo *it = results; it; it = it->ai_next) {
+        fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, it->ai_addr, it->ai_addrlen) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(results);
+    if (fd < 0) return cr_err(net_error_value("connection failed"));
+    return cr_ok(net_conn_value(fd));
+}
+
+static CrValue net_listen_value(const char *address) {
+    char host[1024];
+    char port[32];
+    if (!net_split_endpoint(address, host, sizeof(host), port, sizeof(port)))
+        return cr_err(net_error_value("endpoint must be host:port"));
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+    struct addrinfo *results = NULL;
+    int lookup = getaddrinfo(host, port, &hints, &results);
+    if (lookup != 0) return cr_err(net_error_value(gai_strerror(lookup)));
+    int fd = -1;
+    for (struct addrinfo *it = results; it; it = it->ai_next) {
+        fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+        if (fd < 0) continue;
+        int yes = 1;
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+        if (bind(fd, it->ai_addr, it->ai_addrlen) == 0 && listen(fd, 16) == 0) break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(results);
+    if (fd < 0) return cr_err(net_error_value("listen failed"));
+    return cr_ok(net_listener_value(fd));
+}
+
+static int net_fd(CrValue receiver) {
+    CrValue fd = cr_field(receiver, "fd");
+    return fd.tag == CR_INT ? (int)fd.u.i : -1;
+}
+
+static CrValue net_conn_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
+    int fd = net_fd(receiver);
+    if (fd < 0) return cr_err(net_error_value("connection is closed"));
+    if (strcmp(name, "close") == 0) {
+        close(fd);
+        CrValue *field = cr_field_ptr(&receiver, "fd");
+        if (field) *field = cr_int(-1);
+        return cr_unit();
+    }
+    if (strcmp(name, "write") == 0 || strcmp(name, "write_text") == 0) {
+        CrValue data = arg_at(args, argc, 0);
+        const unsigned char *bytes = NULL;
+        size_t len = 0;
+        if (data.tag == CR_BYTES) {
+            bytes = data.u.bytes->data;
+            len = data.u.bytes->len;
+        } else if (data.tag == CR_TEXT) {
+            bytes = (const unsigned char *)data.u.str->data;
+            len = data.u.str->len;
+        }
+        if (!bytes) return cr_err(net_error_value("expected Text or Bytes"));
+        size_t sent = 0;
+        while (sent < len) {
+            ssize_t n = send(fd, bytes + sent, len - sent, 0);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return cr_err(net_error_value(strerror(errno)));
+            }
+            sent += (size_t)n;
+        }
+        return cr_ok(cr_int((long long)sent));
+    }
+    if (strcmp(name, "read") == 0) {
+        CrValue size_value = arg_at(args, argc, 0);
+        size_t want = size_value.tag == CR_INT && size_value.u.i > 0
+            ? (size_t)size_value.u.i : 4096;
+        unsigned char *data = (unsigned char *)cr_alloc(want);
+        ssize_t got;
+        do {
+            got = recv(fd, data, want, 0);
+        } while (got < 0 && errno == EINTR);
+        if (got < 0) {
+            free(data);
+            return cr_err(net_error_value(strerror(errno)));
+        }
+        CrValue out = cr_bytes(data, (size_t)got);
+        free(data);
+        return cr_ok(out);
+    }
+    if (strcmp(name, "read_text") == 0) {
+        CrBuf buffer;
+        buf_init(&buffer);
+        char chunk[4096];
+        for (;;) {
+            ssize_t got = recv(fd, chunk, sizeof(chunk), 0);
+            if (got < 0) {
+                if (errno == EINTR) continue;
+                free(buffer.data);
+                return cr_err(net_error_value(strerror(errno)));
+            }
+            if (got == 0) break;
+            buf_putn(&buffer, chunk, (size_t)got);
+        }
+        CrValue out = cr_text_len(buffer.data, buffer.len);
+        free(buffer.data);
+        return cr_ok(out);
+    }
+    return cr_err(net_error_value("connection method is not implemented"));
+}
+
+static CrValue net_listener_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
+    (void)args;
+    (void)argc;
+    int fd = net_fd(receiver);
+    if (strcmp(name, "close") == 0) {
+        if (fd >= 0) close(fd);
+        CrValue *field = cr_field_ptr(&receiver, "fd");
+        if (field) *field = cr_int(-1);
+        return cr_unit();
+    }
+    if (strcmp(name, "accept") == 0) {
+        if (fd < 0) return cr_err(net_error_value("listener is closed"));
+        int conn = accept(fd, NULL, NULL);
+        if (conn < 0) return cr_err(net_error_value(strerror(errno)));
+        return cr_ok(net_conn_value(conn));
+    }
+    return cr_err(net_error_value("listener method is not implemented"));
+}
+
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Fs") == 0) {
         CrValue root_value = cr_field(receiver, "__root");
@@ -1505,6 +1689,24 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         }
         return cr_err(io_error_value("filesystem method is not implemented"));
     }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Net") == 0) {
+        if (strcmp(name, "scope") == 0) return receiver;
+        if (strcmp(name, "connect") == 0) {
+            CrValue address = arg_at(args, argc, 0);
+            const char *text = address.tag == CR_TEXT ? address.u.str->data : "";
+            return net_connect_value(text);
+        }
+        if (strcmp(name, "listen") == 0) {
+            CrValue address = arg_at(args, argc, 0);
+            const char *text = address.tag == CR_TEXT ? address.u.str->data : "";
+            return net_listen_value(text);
+        }
+        return cr_err(net_error_value("network method is not implemented"));
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Conn") == 0)
+        return net_conn_method(receiver, name, args, argc);
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Listener") == 0)
+        return net_listener_method(receiver, name, args, argc);
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Clock") == 0) {
         struct timespec ts;
         if (strcmp(name, "now") == 0) {

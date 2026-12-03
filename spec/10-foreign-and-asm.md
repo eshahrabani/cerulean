@@ -227,3 +227,14 @@ trust = "sandbox"
 - Lower inline asm to a target-specific IR node with explicit inputs, outputs, clobbers, and options; do not model it as an opaque string.
 - Record every foreign symbol, trust mode, ABI hash, unsafe block, and asm block in the build certificate.
 - For sandboxed modules, generate a WASM import list and reject undeclared imports at link time.
+
+## 10.13 Process interoperability
+
+Language runtimes without a stable C ABI are called through the `Proc`
+capability rather than an invented ABI. A process call names an executable and
+an explicit argument vector; the capability returns `Output` with status,
+stdout, and stderr. The reference ecosystem profile and its toolchain tests
+are defined in [`16-ecosystem-and-media.md`](16-ecosystem-and-media.md) §16.3.
+Process authority is not ambient: `Proc` must be supplied by the caller or an
+attenuated parent capability. A process boundary does not make foreign code
+safe, and it is audited like a native foreign island.

@@ -1,0 +1,117 @@
+module std.http;
+
+import std.text;
+
+// Small, allocation-explicit HTTP/1.1 message model.  The transport remains
+// the caller's Net/Conn capability; this module owns URL structure, request
+// encoding, and common header rules so applications do not duplicate them.
+pub struct Url {
+    pub scheme: Text,
+    pub host: Text,
+    pub port: u16,
+    pub path: Text,
+    pub query: Text,
+}
+
+pub const DEFAULT_HTTP_PORT: u16 = 80;
+
+pub const DEFAULT_HTTPS_PORT: u16 = 443;
+
+pub fn url(scheme: Text, host: Text, port: u16, path: Text, query: Text) -> Url {
+    return Url { scheme: scheme, host: host, port: port, path: if (path == "") {
+        "/"
+    } else {
+        path
+    }, query: query };
+}
+
+pub fn http_url(host: Text, path: Text) -> Url {
+    return url("http", host, DEFAULT_HTTP_PORT, path, "");
+}
+
+pub fn https_url(host: Text, path: Text) -> Url {
+    return url("https", host, DEFAULT_HTTPS_PORT, path, "");
+}
+
+pub fn with_query(base: Url, query: Text) -> Url {
+    return Url { scheme: base.scheme, host: base.host, port: base.port, path: base.path, query: query };
+}
+
+pub fn request_line(method: Text, target: Url) -> Text {
+    let path = if (target.query == "") {
+        target.path
+    } else {
+        f"{target.path}?{target.query}"
+    };
+    return f"{method} {path} HTTP/1.1";
+}
+
+pub fn host_header(target: Url) -> Text {
+    let default_http = target.scheme == "http" && target.port == DEFAULT_HTTP_PORT;
+    let default_https = target.scheme == "https" && target.port == DEFAULT_HTTPS_PORT;
+    if (default_http || default_https) {
+        return target.host;
+    }
+    return f"{target.host}:{target.port}";
+}
+
+pub fn request(method: Text, target: Url, headers: [Text], body: Text) -> Text {
+    var lines: List[Text] = List.new();
+    lines.push(request_line(method, target));
+    lines.push(f"Host: {host_header(target)}");
+    for (header in headers) {
+        lines.push(header);
+    }
+    if (body != "") {
+        lines.push(f"Content-Length: {body.len()}");
+    }
+    lines.push("Connection: close");
+    lines.push("");
+    lines.push(body);
+    return text.join_list(lines, "\r\n");
+}
+
+pub fn get(target: Url) -> Text {
+    return request("GET", target, ["Accept: */*"], "");
+}
+
+pub fn post(target: Url, content_type: Text, body: Text) -> Text {
+    return request("POST", target, [f"Content-Type: {content_type}"], body);
+}
+
+pub fn status_line(response: Text) -> Text {
+    let parts = response.split("\r\n");
+    return parts.get(0) ?? "";
+}
+
+pub fn header_value(response: Text, name: Text) -> Option[Text] {
+    let prefix = f"{name}:";
+    for (line in response.split("\r\n")) {
+        if (line.len() >= prefix.len() && text.prefix(line, prefix.len()) == prefix) {
+            return Some(text.trim(text.suffix_from(line, prefix.len())));
+        }
+    }
+    return None;
+}
+
+pub fn fetch(net: Net, target: Url) -> Result[Text, NetError] {
+    let address = f"{target.host}:{target.port}";
+    let connection = match (net.connect(address)) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(error);
+        },
+    };
+    let sent = connection.write_text(get(target));
+    let failed = match (sent) {
+        Ok(_) => false,
+        Err(_) => true,
+    };
+    if (failed) {
+        connection.close();
+        return Err(NetError { message: "request write failed" });
+    }
+    let response = connection.read_text();
+    connection.close();
+    return response;
+}

@@ -312,6 +312,8 @@ class Checker:
             )
             if name == "Drop":
                 td.drop = True
+            if bt.methods:
+                td.methods.update(bt.methods)
             self.program.types[name] = td
         # Prelude values are visible through module symbol lookup fallbacks.
         for fname, bf in BUILTIN_FUNCTIONS.items():

@@ -1,0 +1,52 @@
+module std.net;
+
+// Capability-preserving networking helpers.  The reference runtime exposes the
+// POSIX socket primitives behind `Net`; these wrappers keep authority explicit
+// and make endpoint construction uniform for application code.
+pub fn connect(net: Net, address: Text) -> Result[Conn, NetError] {
+    return net.connect(address);
+}
+
+pub fn listen(net: Net, address: Text) -> Result[Listener, NetError] {
+    return net.listen(address);
+}
+
+pub fn scope(net: Net, host: Text, port: u16) -> Result[Net, NetError] {
+    return net.scope(host, port);
+}
+
+pub fn endpoint(host: Text, port: u16) -> Text {
+    return f"{host}:{port}";
+}
+
+pub fn is_loopback(host: Text) -> bool {
+    return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+pub fn write_text(conn: Conn, value: Text) -> Result[usize, NetError] {
+    return conn.write_text(value);
+}
+
+pub fn write_bytes(conn: Conn, value: Bytes) -> Result[usize, NetError] {
+    return conn.write(value);
+}
+
+pub fn read_text(conn: Conn) -> Result[Text, NetError] {
+    return conn.read_text();
+}
+
+pub fn read_bytes(conn: Conn, limit: usize) -> Result[Bytes, NetError] {
+    return conn.read(limit);
+}
+
+pub fn close(conn: Conn) {
+    conn.close();
+}
+
+pub fn accept(listener: Listener) -> Result[Conn, NetError] {
+    return listener.accept();
+}
+
+pub fn close_listener(listener: Listener) {
+    listener.close();
+}

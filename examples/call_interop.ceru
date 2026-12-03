@@ -1,0 +1,30 @@
+module call_interop;
+
+import std.args;
+import std.interop;
+import std.proc;
+import std.text;
+
+// Calls an executable or interpreter wrapper supplied by the caller.  The
+// wrapper is produced by the target language toolchain; this program is the
+// Cerulean side of the process interop contract.
+fn main(caps: Caps) {
+    let target = match (args.get(caps.args, 0)) {
+        Some(value) => value,
+        None => "",
+    };
+    if (target == "") {
+        print("interop: missing target");
+        return;
+    }
+    match (interop.call(caps.proc, target, [])) {
+        Ok(output) => {
+            if (output.status != 0) {
+                print(f"interop: status {output.status}");
+                return;
+            }
+            print(text.trim(proc.stdout(output)));
+        },
+        Err(error) => print(f"interop: {error.message}"),
+    }
+}

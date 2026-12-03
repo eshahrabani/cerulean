@@ -2,7 +2,7 @@
 
 Cerulean is an agent-first systems programming language: C-like on the surface, statically and soundly typed, memory-safe without lifetime annotations, capability-secured, contract-checked, and designed so that the compiler and its machine-readable protocol are the primary interface for AI coding agents.
 
-This repository contains the **v0.1 specification**, the implementation blueprint, and a **reference implementation** under [`compiler/`](compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source standard library, C/C++ foreign-block execution, and a GTK4 desktop application written in Cerulean. WASM and the full manifest/lockfile build system are not implemented yet.
+This repository contains the **v0.1 specification**, the implementation blueprint, and a **reference implementation** under [`compiler/`](compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source-first standard library with networking, HTTP, JSON, interop, media, and GTK4 bindings, C/C++ foreign-block execution, process interop for major language runtimes, and two native GTK4 applications written in Cerulean, including a VLC-style media player. WASM and the full manifest/lockfile build system are not implemented yet.
 
 ## The claim, precisely
 
@@ -49,6 +49,7 @@ If the dominance contract fails, the design is wrong, not the benchmark.
 │   ├── 13-evaluation.md
 │   ├── 14-comparison.md
 │   ├── 15-risks-and-roadmap.md
+│   ├── 16-ecosystem-and-media.md
 │   ├── appendix-a-grammar.md
 │   ├── appendix-b-diagnostics.md
 │   ├── appendix-c-references.md
@@ -60,9 +61,12 @@ If the dominance contract fails, the design is wrong, not the benchmark.
 │   │   └── catalog.md               initial stable diagnostic codes
 │   └── fixtures/                    schema and diagnostic fixtures
 ├── examples/                         illustrative Cerulean programs
-│   └── gui_studio/                   high-complexity GTK4 desktop application
+│   ├── gui_studio/                   high-complexity GTK4 desktop application
+│   ├── vlc_cerulean/                 native GTK4 VLC-style media player
+│   └── call_interop.ceru             process interop driver
 ├── stdlib/                           source standard library (`std.*`)
 ├── compiler/                         Python reference implementation and tests
+├── tests/fixtures/                   deterministic language, FFI, and media fixtures
 ├── ceru                              `ceru` command launcher
 └── docs/
     └── IMPLEMENTATION.md             compiler/toolchain implementation plan
@@ -92,12 +96,17 @@ If the dominance contract fails, the design is wrong, not the benchmark.
 ./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
 ./ceru build examples/gui_studio --out build/gui_studio
 ./ceru build examples/gui_studio --out build/gui_studio --backend c
+./ceru build examples/vlc_cerulean --out build/vlc_cerulean
+build/vlc_cerulean --self-test --fixtures tests/fixtures/media --screenshot /tmp/vlc.png
+python3 -m unittest discover -s compiler/tests -p 'test_ffi_languages.py' -v
 ```
 
 `ceru build` uses the LLVM IR backend by default and links the checked-in
 runtime; `--backend c` selects the portable C backend. The GUI example uses
 GTK4 through the standard library's `std.gui` native bindings and supports
-`--self-test` for headless verification.
+`--self-test` for headless verification. The VLC-style example uses
+`std.media`/libvlc for decoding while its playlist, transport, state machine,
+and drawing remain Cerulean.
 
 See [`compiler/README.md`](compiler/README.md) for the implemented subset,
 known deviations, commands, and test instructions.
@@ -105,9 +114,9 @@ known deviations, commands, and test instructions.
 ## Status and versioning
 
 - Specification version: **0.1.0**.
-- The reference implementation supports a declared subset of Levels 0–6; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
-- The native pipeline emits LLVM IR as its primary backend and links a checked-in C runtime; the C backend remains as a portability and differential-testing oracle. It compiles the core language, closures, sequential task scopes, interfaces with runtime dispatch, collections, and C/C++ foreign blocks.
-- The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings.
+- The reference implementation supports a declared subset of Levels 0–7; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
+- The native pipeline emits LLVM IR as its primary backend and links a checked-in C runtime; the C backend remains as a portability and differential-testing oracle. It compiles the core language, closures, sequential task scopes, interfaces with runtime dispatch, collections, C/C++ foreign blocks, and process interop.
+- The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.
 - `examples/gui_studio/` is a high-complexity GTK4 desktop dashboard written in Cerulean; it builds through the same LLVM pipeline and has a headless `--self-test` mode.
 - WASM, the full manifest/lockfile build system, an SMT contract prover, native parallel scheduling, Rust/assembly execution, and inline asm execution remain unimplemented. Fake capabilities and some library methods remain interpreter-only.
 - Normative text is under `spec/`; external references and rationale are informative unless explicitly marked normative.

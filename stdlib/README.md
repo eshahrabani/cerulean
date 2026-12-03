@@ -33,20 +33,29 @@ The standard library is never injected implicitly.
 | `std.env` | environment lookups and scoped environments |
 | `std.args` | argument lookup, flags, and following values |
 | `std.proc` | process execution wrappers over `Proc` |
+| `std.interop` | C ABI/process interop helpers for external language runtimes |
+| `std.net` | capability-preserving TCP connect/listen/scope helpers |
+| `std.http` | HTTP/1.1 URL, request, host, and header model |
+| `std.media` | libvlc playback, seek, volume, and decoded frame bindings |
 | `std.json` | recursive JSON value, parser, stringifier, and access helpers |
 | `std.log` | clock-stamped stderr logging |
 | `std.testing` | small assertion helpers |
-| `std.gui` | GTK4 + Cairo native desktop bindings (window, events, drawing) |
+| `std.gui` | GTK4 + Cairo native desktop bindings (window, events, drawing, images, headless screenshots) |
 
 ## Native capabilities
 
-The LLVM/C native runtime implements `Fs`, `Args`, `Clock`, `Rng`, `Env`,
-`Stdin`, and `Proc` handles. `Net` remains an explicit unimplemented
-capability on the native runtime; the interpreter reports explicit errors for
-`Net` and `Proc` operations as documented by the reference implementation.
+The LLVM/C native runtime implements `Fs`, `Net`, `Args`, `Clock`, `Rng`,
+`Env`, `Stdin`, and `Proc` handles. `std.net` exposes TCP connect/listen and
+connection read/write/close; `std.http.fetch` performs a real HTTP/1.1
+request through the capability. The interpreter implements the same `Net`
+surface; `Proc` remains interpreter-only-unavailable as documented by the
+reference implementation.
 
 ## Platform requirements
 
 `std.math` links `libm`. `std.gui` needs GTK4 and Cairo development files and
-is linked through `pkg-config` (`gtk4`, `cairo`). The reference executable
-uses the checked-in runtime; no package manager or registry is required.
+is linked through `pkg-config` (`gtk4`, `cairo`). `std.media` dynamically
+loads the host libvlc codec engine (`libvlc.so.5`), and the checked-in
+`tests/fixtures/media/` WAV/OGG/MP4 files provide deterministic playback
+tests. The reference executable uses the checked-in runtime; no package
+manager or registry is required for the core language or GUI stdlib.

@@ -171,6 +171,26 @@ Tests:
 - checkpoint/restore refusal on dirty or failed state;
 - one-command verify with per-phase results.
 
+### Level 7 — Ecosystem and media
+
+A Level 7 implementation MUST pass Levels 0–6 and MUST provide:
+
+- a source standard library under `stdlib/src/std/` whose application logic
+  is Cerulean, with foreign declarations limited to documented platform
+  bindings (`std.math`, `std.gui`, `std.media`);
+- observable process interop tests for C, C++, Rust, Go, Python, Java,
+  JavaScript/TypeScript, C#/.NET, Swift, and Zig, or a documented missing
+  toolchain reported as an unavailable prerequisite;
+- a checked-in Cerulean media application built by `ceru build` that loads,
+  plays, pauses, seeks, changes volume, advances a playlist, and captures a
+  screenshot;
+- WAV, OGG, and MP4 fixture playback tests, including a decoded video frame;
+- the checks in [`16-ecosystem-and-media.md`](16-ecosystem-and-media.md) §16.5.
+
+A Level 7 claim MUST publish the host toolchain, codec engine, fixture
+formats, and any skipped language or media path. Exit code alone is not
+sufficient evidence.
+
 ## Required artifacts
 
 A conforming distribution must ship:
@@ -263,6 +283,8 @@ tests/
     concurrency/
     build/
     agent/
+    ecosystem/
+    media/
   golden/
     diagnostics/
     verify/

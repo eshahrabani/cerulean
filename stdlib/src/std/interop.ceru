@@ -1,0 +1,22 @@
+module std.interop;
+
+// Process-level foreign interop.  Compiled-language shims can expose a C ABI
+// through `foreign` blocks; this module is the uniform path for interpreters
+// and toolchains that are best invoked as binaries.
+pub fn call(proc: Proc, program: Text, args: [Text]) -> Result[Output, ProcError] {
+    return proc.run(program, args);
+}
+
+pub fn call_text(proc: Proc, program: Text, args: [Text]) -> Text {
+    return match (proc.run(program, args)) {
+        Ok(output) => output.stdout,
+        Err(error) => error.message,
+    };
+}
+
+pub fn succeeded(proc: Proc, program: Text, args: [Text]) -> bool {
+    return match (proc.run(program, args)) {
+        Ok(output) => output.status == 0,
+        Err(_) => false,
+    };
+}

@@ -26,3 +26,13 @@ Caveats:
 | `inline-asm.ceru` | Inline asm expression, outputs, options |
 | `concurrency.ceru` | Structured scope, tasks, borrowed slices |
 | `gui_studio/` | High-complexity native GTK4 desktop application using `std.gui` |
+
+Additional ecosystem examples:
+
+| Path | Demonstrates |
+|---|---|
+| `call_interop.ceru` | Checked-in process interop driven through `std.interop` and `Proc` |
+| `vlc_cerulean/` | Native GTK4 VLC-style player: playlist, transport, seeking, volume, decoded video frames, and headless screenshot tests |
+
+The VLC application uses `std.media`/libvlc for codec/container decoding; all
+application policy and UI logic is Cerulean. See the app README for commands.

@@ -1,0 +1,407 @@
+module std.media;
+
+// Native media playback for the VLC-style application.  The codec/container
+// engine is libvlc; all playlist, state, timing, UI, and policy decisions live
+// in Cerulean.
+foreign "c" vlc {
+    link "dl";
+    link "pthread";
+    pub fn ceru_media_open(path: Text, width: u32, height: u32, headless: bool) -> u64;
+    pub fn ceru_media_close(handle: u64);
+    pub fn ceru_media_play(handle: u64) -> i32;
+    pub fn ceru_media_pause(handle: u64);
+    pub fn ceru_media_resume(handle: u64);
+    pub fn ceru_media_stop(handle: u64);
+    pub fn ceru_media_time(handle: u64) -> i64;
+    pub fn ceru_media_duration(handle: u64) -> i64;
+    pub fn ceru_media_state(handle: u64) -> i32;
+    pub fn ceru_media_seek(handle: u64, milliseconds: i64);
+    pub fn ceru_media_set_volume(handle: u64, volume: i32);
+    pub fn ceru_media_volume(handle: u64) -> i32;
+    pub fn ceru_media_frame_ptr(handle: u64) -> u64;
+    pub fn ceru_media_frame_width(handle: u64) -> u32;
+    pub fn ceru_media_frame_height(handle: u64) -> u32;
+    pub fn ceru_media_has_frame(handle: u64) -> bool;
+    pub fn ceru_media_lock(handle: u64);
+    pub fn ceru_media_unlock(handle: u64);
+    pub fn ceru_media_wait(milliseconds: u32);
+    code C
+    #include <dlfcn.h>
+    #include <pthread.h>
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <unistd.h>
+
+    typedef struct libvlc_instance_t libvlc_instance_t;
+    typedef struct libvlc_media_t libvlc_media_t;
+    typedef struct libvlc_media_player_t libvlc_media_player_t;
+    typedef long long libvlc_time_t;
+
+    typedef void *(*cr_vlc_lock_cb)(void *, void **);
+    typedef void (*cr_vlc_unlock_cb)(void *, void *, void *const *);
+    typedef void (*cr_vlc_display_cb)(void *, void *);
+
+    typedef struct CrMedia {
+        pthread_mutex_t lock;
+        unsigned char *frame;
+        unsigned int width;
+        unsigned int height;
+        unsigned int pitch;
+        int has_frame;
+        libvlc_instance_t *instance;
+        libvlc_media_t *media;
+        libvlc_media_player_t *player;
+    } CrMedia;
+
+    static void *cr_vlc_handle = NULL;
+    static libvlc_instance_t *(*cr_p_new)(int, const char *const *);
+    static void (*cr_p_release)(libvlc_instance_t *);
+    static libvlc_media_t *(*cr_p_media_new_path)(libvlc_instance_t *, const char *);
+    static void (*cr_p_media_release)(libvlc_media_t *);
+    static libvlc_media_player_t *(*cr_p_player_new)(libvlc_media_t *);
+    static void (*cr_p_player_release)(libvlc_media_player_t *);
+    static int (*cr_p_play)(libvlc_media_player_t *);
+    static void (*cr_p_pause)(libvlc_media_player_t *);
+    static void (*cr_p_stop)(libvlc_media_player_t *);
+    static libvlc_time_t (*cr_p_time)(libvlc_media_player_t *);
+    static libvlc_time_t (*cr_p_length)(libvlc_media_player_t *);
+    static int (*cr_p_state)(libvlc_media_player_t *);
+    static int (*cr_p_set_pause)(libvlc_media_player_t *, int);
+    static void (*cr_p_set_time)(libvlc_media_player_t *, libvlc_time_t);
+    static int (*cr_p_set_volume)(libvlc_media_player_t *, int);
+    static int (*cr_p_get_volume)(libvlc_media_player_t *);
+    static int (*cr_p_set_callbacks)(libvlc_media_player_t *, cr_vlc_lock_cb,
+                                     cr_vlc_unlock_cb, cr_vlc_display_cb, void *);
+    static void (*cr_p_set_format)(libvlc_media_player_t *, const char *,
+                                   unsigned int, unsigned int, unsigned int);
+
+    static int cr_vlc_bind(void) {
+        if (cr_vlc_handle) return 1;
+        cr_vlc_handle = dlopen("libvlc.so.5", RTLD_NOW);
+        if (!cr_vlc_handle) cr_vlc_handle = dlopen("libvlc.so", RTLD_NOW);
+        if (!cr_vlc_handle) return 0;
+        *(void **)(&cr_p_new) = dlsym(cr_vlc_handle, "libvlc_new");
+        *(void **)(&cr_p_release) = dlsym(cr_vlc_handle, "libvlc_release");
+        *(void **)(&cr_p_media_new_path) = dlsym(cr_vlc_handle, "libvlc_media_new_path");
+        *(void **)(&cr_p_media_release) = dlsym(cr_vlc_handle, "libvlc_media_release");
+        *(void **)(&cr_p_player_new) = dlsym(cr_vlc_handle, "libvlc_media_player_new_from_media");
+        *(void **)(&cr_p_player_release) = dlsym(cr_vlc_handle, "libvlc_media_player_release");
+        *(void **)(&cr_p_play) = dlsym(cr_vlc_handle, "libvlc_media_player_play");
+        *(void **)(&cr_p_pause) = dlsym(cr_vlc_handle, "libvlc_media_player_pause");
+        *(void **)(&cr_p_stop) = dlsym(cr_vlc_handle, "libvlc_media_player_stop");
+        *(void **)(&cr_p_time) = dlsym(cr_vlc_handle, "libvlc_media_player_get_time");
+        *(void **)(&cr_p_length) = dlsym(cr_vlc_handle, "libvlc_media_player_get_length");
+        *(void **)(&cr_p_state) = dlsym(cr_vlc_handle, "libvlc_media_player_get_state");
+        *(void **)(&cr_p_set_pause) = dlsym(cr_vlc_handle, "libvlc_media_player_set_pause");
+        *(void **)(&cr_p_set_time) = dlsym(cr_vlc_handle, "libvlc_media_player_set_time");
+        *(void **)(&cr_p_set_volume) = dlsym(cr_vlc_handle, "libvlc_audio_set_volume");
+        *(void **)(&cr_p_get_volume) = dlsym(cr_vlc_handle, "libvlc_audio_get_volume");
+        *(void **)(&cr_p_set_callbacks) = dlsym(cr_vlc_handle, "libvlc_video_set_callbacks");
+        *(void **)(&cr_p_set_format) = dlsym(cr_vlc_handle, "libvlc_video_set_format");
+        return cr_p_new && cr_p_release && cr_p_media_new_path && cr_p_media_release
+            && cr_p_player_new && cr_p_player_release && cr_p_play && cr_p_pause
+            && cr_p_stop && cr_p_time && cr_p_length && cr_p_state && cr_p_set_pause
+            && cr_p_set_time && cr_p_set_volume && cr_p_set_callbacks && cr_p_set_format;
+    }
+
+    static void *cr_vlc_lock_frame(void *opaque, void **planes) {
+        CrMedia *m = (CrMedia *)opaque;
+        pthread_mutex_lock(&m->lock);
+        planes[0] = m->frame;
+        return m->frame;
+    }
+
+    static void cr_vlc_unlock_frame(void *opaque, void *picture, void *const *planes) {
+        (void)opaque;
+        (void)picture;
+        (void)planes;
+    }
+
+    static void cr_vlc_display_frame(void *opaque, void *picture) {
+        CrMedia *m = (CrMedia *)opaque;
+        (void)picture;
+        m->has_frame = 1;
+        pthread_mutex_unlock(&m->lock);
+    }
+
+    static CrMedia *cr_media_cast(uint64_t handle) {
+        return (CrMedia *)(uintptr_t)handle;
+    }
+
+    uint64_t ceru_media_open(const char *path, unsigned int width, unsigned int height, int headless) {
+        if (!path || !*path || !cr_vlc_bind()) return 0;
+        CrMedia *m = (CrMedia *)calloc(1, sizeof(CrMedia));
+        if (!m) return 0;
+        pthread_mutex_init(&m->lock, NULL);
+        m->width = width ? width : 640;
+        m->height = height ? height : 360;
+        m->pitch = m->width * 4;
+        m->frame = (unsigned char *)calloc((size_t)m->pitch, (size_t)m->height);
+        if (!m->frame) {
+            pthread_mutex_destroy(&m->lock);
+            free(m);
+            return 0;
+        }
+        const char *options[3];
+        int option_count = 0;
+        options[option_count++] = "--no-video-title-show";
+        options[option_count++] = "--quiet";
+        if (headless) options[option_count++] = "--aout=dummy";
+        m->instance = cr_p_new(option_count, options);
+        if (!m->instance) {
+            free(m->frame);
+            pthread_mutex_destroy(&m->lock);
+            free(m);
+            return 0;
+        }
+        m->media = cr_p_media_new_path(m->instance, path);
+        m->player = m->media ? cr_p_player_new(m->media) : NULL;
+        if (!m->player) {
+            if (m->media) cr_p_media_release(m->media);
+            cr_p_release(m->instance);
+            free(m->frame);
+            pthread_mutex_destroy(&m->lock);
+            free(m);
+            return 0;
+        }
+        cr_p_set_callbacks(m->player, cr_vlc_lock_frame, cr_vlc_unlock_frame,
+                           cr_vlc_display_frame, m);
+        cr_p_set_format(m->player, "RV32", m->width, m->height, m->pitch);
+        return (uint64_t)(uintptr_t)m;
+    }
+
+    void ceru_media_close(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (!m) return;
+        if (m->player) {
+            cr_p_stop(m->player);
+            cr_p_player_release(m->player);
+        }
+        if (m->media) cr_p_media_release(m->media);
+        if (m->instance) cr_p_release(m->instance);
+        pthread_mutex_destroy(&m->lock);
+        free(m->frame);
+        free(m);
+    }
+
+    int ceru_media_play(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m && m->player ? cr_p_play(m->player) : -1;
+    }
+
+    void ceru_media_pause(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m && m->player) cr_p_pause(m->player);
+    }
+
+    void ceru_media_resume(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m && m->player) cr_p_set_pause(m->player, 0);
+    }
+
+    void ceru_media_stop(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m && m->player) cr_p_stop(m->player);
+    }
+
+    int64_t ceru_media_time(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m && m->player ? (int64_t)cr_p_time(m->player) : 0;
+    }
+
+    int64_t ceru_media_duration(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m && m->player ? (int64_t)cr_p_length(m->player) : 0;
+    }
+
+    int ceru_media_state(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m && m->player ? cr_p_state(m->player) : 0;
+    }
+
+    void ceru_media_seek(uint64_t handle, int64_t milliseconds) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m && m->player) cr_p_set_time(m->player, (libvlc_time_t)milliseconds);
+    }
+
+    void ceru_media_set_volume(uint64_t handle, int volume) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m && m->player) cr_p_set_volume(m->player, volume);
+    }
+
+    int ceru_media_volume(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m && m->player && cr_p_get_volume ? cr_p_get_volume(m->player) : 0;
+    }
+
+    uint64_t ceru_media_frame_ptr(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m ? (uint64_t)(uintptr_t)m->frame : 0;
+    }
+
+    unsigned int ceru_media_frame_width(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m ? m->width : 0;
+    }
+
+    unsigned int ceru_media_frame_height(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        return m ? m->height : 0;
+    }
+
+    int ceru_media_has_frame(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (!m) return 0;
+        pthread_mutex_lock(&m->lock);
+        int value = m->has_frame;
+        pthread_mutex_unlock(&m->lock);
+        return value;
+    }
+
+    void ceru_media_lock(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m) pthread_mutex_lock(&m->lock);
+    }
+
+    void ceru_media_unlock(uint64_t handle) {
+        CrMedia *m = cr_media_cast(handle);
+        if (m) pthread_mutex_unlock(&m->lock);
+    }
+
+    void ceru_media_wait(unsigned int milliseconds) {
+        usleep((useconds_t)milliseconds * 1000u);
+    }
+    end C
+}
+
+pub const STATE_NOTHING: i32 = 0;
+
+pub const STATE_OPENING: i32 = 1;
+
+pub const STATE_BUFFERING: i32 = 2;
+
+pub const STATE_PLAYING: i32 = 3;
+
+pub const STATE_PAUSED: i32 = 4;
+
+pub const STATE_STOPPED: i32 = 5;
+
+pub const STATE_ENDED: i32 = 6;
+
+pub const STATE_ERROR: i32 = 7;
+
+pub fn open(path: Text, width: u32, height: u32, headless: bool) -> u64 {
+    unsafe "libvlc reads a copied path and hands back an opaque player handle" {
+        return vlc.ceru_media_open(path, width, height, headless);
+    }
+}
+
+pub fn close(handle: u64) {
+    unsafe "the handle is owned by the native media engine" {
+        vlc.ceru_media_close(handle);
+    }
+}
+
+pub fn play(handle: u64) -> i32 {
+    unsafe "the native player owns its codec threads" {
+        return vlc.ceru_media_play(handle);
+    }
+}
+
+pub fn pause(handle: u64) {
+    unsafe "the native player owns its codec threads" {
+        vlc.ceru_media_pause(handle);
+    }
+}
+
+pub fn resume(handle: u64) {
+    unsafe "the native player owns its codec threads" {
+        vlc.ceru_media_resume(handle);
+    }
+}
+
+pub fn stop(handle: u64) {
+    unsafe "the native player owns its codec threads" {
+        vlc.ceru_media_stop(handle);
+    }
+}
+
+pub fn time(handle: u64) -> i64 {
+    unsafe "reads an atomic native playback clock" {
+        return vlc.ceru_media_time(handle);
+    }
+}
+
+pub fn duration(handle: u64) -> i64 {
+    unsafe "reads native media metadata" {
+        return vlc.ceru_media_duration(handle);
+    }
+}
+
+pub fn state(handle: u64) -> i32 {
+    unsafe "reads native player state" {
+        return vlc.ceru_media_state(handle);
+    }
+}
+
+pub fn seek(handle: u64, milliseconds: i64) {
+    unsafe "the native player validates the seek target" {
+        vlc.ceru_media_seek(handle, milliseconds);
+    }
+}
+
+pub fn set_volume(handle: u64, volume: i32) {
+    unsafe "the native player clamps the volume" {
+        vlc.ceru_media_set_volume(handle, volume);
+    }
+}
+
+pub fn volume(handle: u64) -> i32 {
+    unsafe "reads native player volume" {
+        return vlc.ceru_media_volume(handle);
+    }
+}
+
+pub fn frame_ptr(handle: u64) -> u64 {
+    unsafe "the pointer is valid until close; callers hold the frame lock" {
+        return vlc.ceru_media_frame_ptr(handle);
+    }
+}
+
+pub fn frame_width(handle: u64) -> u32 {
+    unsafe "reads native frame dimensions" {
+        return vlc.ceru_media_frame_width(handle);
+    }
+}
+
+pub fn frame_height(handle: u64) -> u32 {
+    unsafe "reads native frame dimensions" {
+        return vlc.ceru_media_frame_height(handle);
+    }
+}
+
+pub fn has_frame(handle: u64) -> bool {
+    unsafe "the native engine synchronizes the frame flag" {
+        return vlc.ceru_media_has_frame(handle);
+    }
+}
+
+pub fn lock_frame(handle: u64) {
+    unsafe "the caller must release the lock with unlock_frame" {
+        vlc.ceru_media_lock(handle);
+    }
+}
+
+pub fn unlock_frame(handle: u64) {
+    unsafe "releases the native frame lock" {
+        vlc.ceru_media_unlock(handle);
+    }
+}
+
+pub fn wait(milliseconds: u32) {
+    unsafe "sleeps the media thread" {
+        vlc.ceru_media_wait(milliseconds);
+    }
+}
