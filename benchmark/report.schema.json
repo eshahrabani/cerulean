@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cerulean.dev/schemas/benchmark.schema.json",
-  "title": "Cerulean benchmark report v1",
+  "$id": "https://cerulean.dev/schemas/benchmark.v2.schema.json",
+  "title": "Cerulean benchmark report v2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,7 @@
     "summary"
   ],
   "properties": {
-    "schema": { "const": "cerulean.benchmark.v1" },
+    "schema": { "const": "cerulean.benchmark.v2" },
     "generated_at": { "type": "string", "format": "date-time" },
     "environment": {
       "type": "object",
@@ -71,10 +71,17 @@
         "startup_repetitions",
         "build_repetitions",
         "measurement_order",
+        "pairing",
+        "statistical_test",
+        "multiple_comparison_correction",
+        "confidence_level",
+        "bootstrap_rounds",
+        "alpha",
         "affinity",
         "internal_timing",
         "external_timing",
         "checksum_validation",
+        "build_statistics",
         "compiler_flags",
         "source_sha256",
         "expected_checksums"
@@ -94,10 +101,17 @@
         "startup_repetitions": { "type": "integer", "minimum": 1 },
         "build_repetitions": { "type": "integer", "minimum": 1 },
         "measurement_order": { "type": "string", "minLength": 1 },
+        "pairing": { "type": "string", "minLength": 1 },
+        "statistical_test": { "type": "string", "minLength": 1 },
+        "multiple_comparison_correction": { "type": "string", "minLength": 1 },
+        "confidence_level": { "const": 0.95 },
+        "bootstrap_rounds": { "type": "integer", "minimum": 100 },
+        "alpha": { "const": 0.05 },
         "affinity": { "type": "string" },
         "internal_timing": { "type": "string" },
         "external_timing": { "type": "string" },
         "checksum_validation": { "type": "string" },
+        "build_statistics": { "type": "string", "minLength": 1 },
         "compiler_flags": {
           "type": "object",
           "additionalProperties": false,
@@ -145,16 +159,27 @@
       "additionalProperties": false,
       "required": [
         "runtime_geomean_ratio_vs_best_baseline",
+        "runtime_geomean_ratio_ci95",
+        "runtime_geomean_ratio_ci95_method",
         "runtime_target_ratio",
         "runtime_target_met",
         "startup_ratio",
+        "primary_comparisons",
         "notes"
       ],
       "properties": {
         "runtime_geomean_ratio_vs_best_baseline": { "type": ["number", "null"] },
+        "runtime_geomean_ratio_ci95": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "runtime_geomean_ratio_ci95_method": { "type": "string", "minLength": 1 },
         "runtime_target_ratio": { "const": 1.1 },
         "runtime_target_met": { "type": "boolean" },
         "startup_ratio": { "type": ["number", "null"] },
+        "primary_comparisons": { "$ref": "#/$defs/primary" },
         "notes": { "type": "array", "items": { "type": "string" } }
       }
     }
@@ -163,7 +188,16 @@
     "build": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["command", "durations_ms", "median_ms", "binary_bytes", "artifact"],
+      "required": [
+        "command",
+        "durations_ms",
+        "median_ms",
+        "mean_ms",
+        "stdev_ms",
+        "ci95_ms",
+        "binary_bytes",
+        "artifact"
+      ],
       "properties": {
         "command": { "type": "string" },
         "durations_ms": {
@@ -172,6 +206,14 @@
           "items": { "type": "number", "minimum": 0 }
         },
         "median_ms": { "type": "number", "minimum": 0 },
+        "mean_ms": { "type": "number", "minimum": 0 },
+        "stdev_ms": { "type": "number", "minimum": 0 },
+        "ci95_ms": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0 }
+        },
         "binary_bytes": { "type": "integer", "minimum": 1 },
         "artifact": { "type": "string" }
       }
@@ -188,7 +230,9 @@
         "checksums",
         "measurements",
         "best_baseline_median",
-        "cerulean_ratio"
+        "best_baseline_language",
+        "cerulean_ratio",
+        "comparisons"
       ],
       "properties": {
         "name": { "type": "string" },
@@ -217,7 +261,17 @@
           }
         },
         "best_baseline_median": { "type": ["number", "null"] },
-        "cerulean_ratio": { "type": ["number", "null"] }
+        "best_baseline_language": { "type": ["string", "null"] },
+        "cerulean_ratio": { "type": ["number", "null"] },
+        "comparisons": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "c": { "$ref": "#/$defs/comparison" },
+            "cpp": { "$ref": "#/$defs/comparison" },
+            "rust": { "$ref": "#/$defs/comparison" }
+          }
+        }
       }
     },
     "measurement": {
@@ -234,13 +288,31 @@
     "stats": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["median", "mean", "min", "max", "stdev", "ci95", "samples"],
+      "required": [
+        "n",
+        "median",
+        "mean",
+        "min",
+        "max",
+        "stdev",
+        "stderr",
+        "cv",
+        "iqr",
+        "median_abs_dev",
+        "ci95",
+        "samples"
+      ],
       "properties": {
+        "n": { "type": "integer", "minimum": 1 },
         "median": { "type": "number" },
         "mean": { "type": "number" },
         "min": { "type": "number" },
         "max": { "type": "number" },
         "stdev": { "type": "number", "minimum": 0 },
+        "stderr": { "type": "number", "minimum": 0 },
+        "cv": { "type": "number", "minimum": 0 },
+        "iqr": { "type": "number", "minimum": 0 },
+        "median_abs_dev": { "type": "number", "minimum": 0 },
         "ci95": {
           "type": "array",
           "minItems": 2,
@@ -252,6 +324,98 @@
           "minItems": 1,
           "items": { "type": "number" }
         }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline",
+        "family",
+        "metric",
+        "n_pairs",
+        "cerulean_median",
+        "baseline_median",
+        "ratio_of_medians",
+        "median_ratio",
+        "median_ratio_ci95",
+        "geometric_mean_ratio",
+        "median_difference",
+        "median_difference_ci95",
+        "statistic",
+        "p_value",
+        "w_plus",
+        "w_minus",
+        "n_nonzero",
+        "zero_differences",
+        "effect_size_rank_biserial",
+        "direction",
+        "p_value_holm",
+        "significant_holm_0_05",
+        "test",
+        "paired"
+      ],
+      "properties": {
+        "baseline": { "type": "string" },
+        "family": { "enum": ["primary", "context"] },
+        "metric": { "enum": ["internal_ns", "external_ms"] },
+        "n_pairs": { "type": "integer", "minimum": 1 },
+        "cerulean_median": { "type": "number", "minimum": 0 },
+        "baseline_median": { "type": "number", "minimum": 0 },
+        "ratio_of_medians": { "type": ["number", "null"] },
+        "median_ratio": { "type": "number", "minimum": 0 },
+        "median_ratio_ci95": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0 }
+        },
+        "geometric_mean_ratio": { "type": "number", "minimum": 0 },
+        "median_difference": { "type": "number" },
+        "median_difference_ci95": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "statistic": { "type": "number", "minimum": 0 },
+        "p_value": { "type": "number", "minimum": 0, "maximum": 1 },
+        "w_plus": { "type": "number", "minimum": 0 },
+        "w_minus": { "type": "number", "minimum": 0 },
+        "n_nonzero": { "type": "integer", "minimum": 0 },
+        "zero_differences": { "type": "integer", "minimum": 0 },
+        "effect_size_rank_biserial": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "direction": { "enum": ["faster", "slower", "tie"] },
+        "p_value_holm": { "type": "number", "minimum": 0, "maximum": 1 },
+        "significant_holm_0_05": { "type": "boolean" },
+        "test": { "type": "string", "minLength": 1 },
+        "paired": { "const": true }
+      }
+    },
+    "primary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "tests",
+        "alpha",
+        "correction",
+        "significant_faster",
+        "significant_slower",
+        "not_significant"
+      ],
+      "properties": {
+        "family": { "type": "string", "minLength": 1 },
+        "tests": { "type": "integer", "minimum": 0 },
+        "alpha": { "const": 0.05 },
+        "correction": { "const": "Holm-Bonferroni" },
+        "significant_faster": { "type": "integer", "minimum": 0 },
+        "significant_slower": { "type": "integer", "minimum": 0 },
+        "not_significant": { "type": "integer", "minimum": 0 }
       }
     }
   }

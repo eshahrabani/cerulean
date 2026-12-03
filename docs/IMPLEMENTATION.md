@@ -384,5 +384,6 @@ language/runtime features listed as deviations. LLVM, C, and WASM artifacts
 are tested on the core examples and standard library; LLVM and C backends are
 checked for differential output. The benchmark report is
 [`../benchmark/results/latest.md`](../benchmark/results/latest.md); it records
-the current runtime geometric-mean ratio, per-domain results, and any failures
-rather than suppressing them.
+the current runtime geometric-mean ratio with its confidence interval,
+paired effect sizes, raw and Holm-adjusted exact Wilcoxon p-values, per-domain
+results, and any failures rather than suppressing them.

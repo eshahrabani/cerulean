@@ -4,7 +4,9 @@
 The runner builds one native executable per language, validates that every
 kernel produces the same checksum, then measures the kernel's own
 CLOCK_MONOTONIC / Instant / Clock timing and the external process wall time.
-Warmups are discarded. Medians and bootstrap confidence intervals are reported.
+Warmups are discarded. Samples from the same repetition block are paired;
+medians, bootstrap confidence intervals, exact paired Wilcoxon signed-rank
+tests, effect sizes, and Holm-adjusted p-values are reported.
 
 This is a microbenchmark suite for runtime/toolchain performance, not the CADS
 agent-dominance evaluation in spec/13-evaluation.md.
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import random
@@ -33,6 +36,14 @@ BENCH = Path(__file__).resolve().parent
 BUILD = ROOT / "build" / "bench"
 IO_PATH = BUILD / "io.txt"
 RESULT_RE = re.compile(r"^RESULT (-?\d+) (\d+)$", re.MULTILINE)
+CONFIDENCE_LEVEL = 0.95
+ALPHA = 0.05
+BOOTSTRAP_ROUNDS = 10_000
+STATISTICAL_TEST = (
+    "exact two-sided Wilcoxon signed-rank (sign-flip distribution over paired "
+    "samples; average ranks for ties, zero differences dropped)"
+)
+PAIRING = "paired by repetition block; rotating language order is balanced across rounds"
 
 LANGUAGES = ("cerulean", "c", "cpp", "rust")
 SOURCE_PATHS = {
@@ -320,6 +331,13 @@ def build_one(language: str, reps: int) -> dict:
         "command": display,
         "durations_ms": durations,
         "median_ms": statistics.median(durations),
+        "mean_ms": statistics.mean(durations),
+        "stdev_ms": statistics.stdev(durations) if len(durations) > 1 else 0.0,
+        "ci95_ms": bootstrap_ci(
+            durations,
+            seed=stable_seed("build", language),
+            rounds=BOOTSTRAP_ROUNDS,
+        ),
         "binary_bytes": EXE_PATHS[language].stat().st_size,
         "artifact": str(EXE_PATHS[language].relative_to(ROOT)),
     }
@@ -409,29 +427,226 @@ def validate_all(languages: list[str], domains: list[str], no_pin: bool) -> list
     return rows
 
 
-def bootstrap_ci(samples: list[float], seed: int = 20261203, rounds: int = 2000) -> list[float]:
-    if len(samples) < 2:
-        return [float(samples[0]), float(samples[0])] if samples else [0.0, 0.0]
+def stable_seed(*parts: object) -> int:
+    digest = hashlib.sha256("\0".join(str(part) for part in parts).encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def percentile(sorted_values: list[float], fraction: float) -> float:
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return float(sorted_values[0])
+    position = (len(sorted_values) - 1) * fraction
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return float(sorted_values[lower])
+    weight = position - lower
+    return sorted_values[lower] * (1.0 - weight) + sorted_values[upper] * weight
+
+
+def bootstrap_ci(
+    samples: list[float],
+    seed: int = 20261203,
+    rounds: int = BOOTSTRAP_ROUNDS,
+    statistic=statistics.median,
+) -> list[float]:
+    """Percentile bootstrap interval for an estimator.
+
+    The interval is over resampled observations, not over model fits. It makes
+    no normality assumption and preserves the observed sample size.
+    """
+    values = [float(value) for value in samples]
+    if not values:
+        return [0.0, 0.0]
+    if len(values) < 2:
+        point = statistic(values)
+        return [float(point), float(point)]
     rng = random.Random(seed)
-    medians = []
+    estimates = []
     for _ in range(rounds):
-        medians.append(statistics.median(rng.choices(samples, k=len(samples))))
-    medians.sort()
-    low = medians[int(rounds * 0.025)]
-    high = medians[min(rounds - 1, int(rounds * 0.975))]
-    return [low, high]
+        draw = [values[rng.randrange(len(values))] for _ in values]
+        estimate = statistic(draw)
+        if estimate is not None:
+            estimates.append(float(estimate))
+    if not estimates:
+        point = statistic(values)
+        return [float(point), float(point)]
+    estimates.sort()
+    tail = (1.0 - CONFIDENCE_LEVEL) / 2.0
+    return [
+        percentile(estimates, tail),
+        percentile(estimates, 1.0 - tail),
+    ]
 
 
 def summarize(samples: list[float], seed: int) -> dict:
+    values = [float(value) for value in samples]
+    median = statistics.median(values)
+    mean = statistics.mean(values)
+    stdev = statistics.stdev(values) if len(values) > 1 else 0.0
     return {
-        "median": statistics.median(samples),
-        "mean": statistics.mean(samples),
-        "min": min(samples),
-        "max": max(samples),
-        "stdev": statistics.stdev(samples) if len(samples) > 1 else 0.0,
-        "ci95": bootstrap_ci(samples, seed=seed),
-        "samples": samples,
+        "n": len(values),
+        "median": median,
+        "mean": mean,
+        "min": min(values),
+        "max": max(values),
+        "stdev": stdev,
+        "stderr": stdev / math.sqrt(len(values)),
+        "cv": (stdev / mean) if mean else 0.0,
+        "iqr": percentile(sorted(values), 0.75) - percentile(sorted(values), 0.25),
+        "median_abs_dev": statistics.median(abs(value - median) for value in values),
+        "ci95": bootstrap_ci(values, seed=seed, rounds=BOOTSTRAP_ROUNDS),
+        "samples": values,
     }
+
+
+def rank_values(values: list[float]) -> list[float]:
+    """Average ranks for ties, matching the Wilcoxon signed-rank convention."""
+    order = sorted(range(len(values)), key=lambda index: values[index])
+    ranks = [0.0] * len(values)
+    index = 0
+    while index < len(order):
+        end = index + 1
+        while end < len(order) and values[order[end]] == values[order[index]]:
+            end += 1
+        average_rank = ((index + 1) + end) / 2.0
+        for position in range(index, end):
+            ranks[order[position]] = average_rank
+        index = end
+    return ranks
+
+
+def exact_wilcoxon_signed_rank(cerulean: list[float], baseline: list[float]) -> dict:
+    """Exact two-sided paired sign-flip Wilcoxon signed-rank test.
+
+    The null distribution is generated by all sign assignments to the observed
+    paired differences. Average ranks handle ties; zero differences are dropped.
+    This avoids a normal approximation and remains valid for small n.
+    """
+    pairs = list(zip(cerulean, baseline))[: min(len(cerulean), len(baseline))]
+    differences = [left - right for left, right in pairs if left != right]
+    zero_differences = len(pairs) - len(differences)
+    if not differences:
+        return {
+            "p_value": 1.0,
+            "statistic": 0.0,
+            "w_plus": 0.0,
+            "w_minus": 0.0,
+            "n_nonzero": 0,
+            "zero_differences": zero_differences,
+            "effect_size_rank_biserial": 0.0,
+        }
+    ranks = rank_values([abs(value) for value in differences])
+    doubled_ranks = [int(round(rank * 2.0)) for rank in ranks]
+    total = sum(doubled_ranks)
+    w_plus_doubled = sum(
+        rank for rank, difference in zip(doubled_ranks, differences) if difference > 0
+    )
+    counts = [0] * (total + 1)
+    counts[0] = 1
+    for rank in doubled_ranks:
+        for value in range(total - rank, -1, -1):
+            if counts[value]:
+                counts[value + rank] += counts[value]
+    assignments = 1 << len(differences)
+    left_tail = sum(counts[: w_plus_doubled + 1])
+    right_tail = sum(counts[w_plus_doubled:])
+    p_value = min(1.0, 2.0 * min(left_tail, right_tail) / assignments)
+    w_plus = w_plus_doubled / 2.0
+    w_minus = (total - w_plus_doubled) / 2.0
+    return {
+        "p_value": p_value,
+        "statistic": min(w_plus, w_minus),
+        "w_plus": w_plus,
+        "w_minus": w_minus,
+        "n_nonzero": len(differences),
+        "zero_differences": zero_differences,
+        "effect_size_rank_biserial": (
+            (w_plus - w_minus) / (w_plus + w_minus) if w_plus + w_minus else 0.0
+        ),
+    }
+
+
+def paired_comparison(
+    cerulean: list[float],
+    baseline: list[float],
+    *,
+    baseline_name: str,
+    domain: str,
+    metric: str,
+    family: str,
+) -> dict:
+    count = min(len(cerulean), len(baseline))
+    cerulean = cerulean[:count]
+    baseline = baseline[:count]
+    if count == 0:
+        raise BenchmarkError(f"no paired samples for {domain}/{baseline_name}")
+    ratios = [
+        left / right
+        for left, right in zip(cerulean, baseline)
+        if right > 0 and left > 0
+    ]
+    differences = [left - right for left, right in zip(cerulean, baseline)]
+    if not ratios:
+        ratios = [1.0]
+    cerulean_median = statistics.median(cerulean)
+    baseline_median = statistics.median(baseline)
+    seed = stable_seed("paired", domain, baseline_name)
+    ratio_ci = bootstrap_ci(
+        ratios,
+        seed=seed,
+        rounds=BOOTSTRAP_ROUNDS,
+    )
+    difference_ci = bootstrap_ci(
+        differences,
+        seed=seed ^ 0x9E3779B97F4A7C15,
+        rounds=BOOTSTRAP_ROUNDS,
+    )
+    test = exact_wilcoxon_signed_rank(cerulean, baseline)
+    median_ratio = statistics.median(ratios)
+    if median_ratio < 1.0:
+        direction = "faster"
+    elif median_ratio > 1.0:
+        direction = "slower"
+    else:
+        direction = "tie"
+    return {
+        "baseline": baseline_name,
+        "family": family,
+        "metric": metric,
+        "n_pairs": count,
+        "cerulean_median": cerulean_median,
+        "baseline_median": baseline_median,
+        "ratio_of_medians": (
+            cerulean_median / baseline_median if baseline_median else None
+        ),
+        "median_ratio": median_ratio,
+        "median_ratio_ci95": ratio_ci,
+        "geometric_mean_ratio": math.exp(
+            math.fsum(math.log(value) for value in ratios) / len(ratios)
+        ),
+        "median_difference": statistics.median(differences),
+        "median_difference_ci95": difference_ci,
+        **test,
+        "direction": direction,
+        "test": STATISTICAL_TEST,
+        "paired": True,
+    }
+
+
+def holm_adjust(p_values: dict[str, float]) -> dict[str, float]:
+    """Holm-Bonferroni adjusted p-values, monotone and capped at 1."""
+    ordered = sorted(p_values.items(), key=lambda item: (item[1], item[0]))
+    count = len(ordered)
+    adjusted = {}
+    running = 0.0
+    for index, (key, p_value) in enumerate(ordered):
+        corrected = min(1.0, max(running, p_value * (count - index)))
+        adjusted[key] = corrected
+        running = corrected
+    return adjusted
 
 
 def measure_all(languages: list[str], domain: str, reps: int, warmups: int, no_pin: bool) -> dict[str, dict]:
@@ -491,9 +706,23 @@ def display_path(path: Path) -> str:
         return str(path)
 
 
+def format_p(value: float) -> str:
+    if value == 0.0:
+        return "0"
+    if value < 0.001:
+        return f"{value:.1e}"
+    return f"{value:.3f}"
+
+
+def format_ratio_ci(comparison: dict) -> str:
+    low, high = comparison["median_ratio_ci95"]
+    return f"{comparison['median_ratio']:.3f} [{low:.3f}, {high:.3f}]"
+
+
 def write_markdown(report: dict, path: Path, raw_name: str = "latest.json") -> None:
     env = report["environment"]
     build = report["builds"]
+    methodology = report["methodology"]
     lines = [
         "# Cerulean cross-language performance benchmark",
         "",
@@ -504,22 +733,32 @@ def write_markdown(report: dict, path: Path, raw_name: str = "latest.json") -> N
         f"- Kernel: {env['kernel']}",
         f"- Python: {env['python']}",
         f"- Git: `{env['git'] or 'working tree'}`",
-        f"- Warmups per kernel/language: {report['methodology']['warmups']}",
-        f"- Timed reps per kernel/language: {report['methodology']['repetitions']}",
+        f"- Warmups per kernel/language: {methodology['warmups']}",
+        f"- Timed reps per kernel/language: {methodology['repetitions']}",
+        "- Stopping rule: fixed block count; no optional stopping or exclusions",
+        f"- Pairing: {methodology['pairing']}",
+        f"- Test: {methodology['statistical_test']}",
+        f"- Confidence level: {methodology['confidence_level']:.0%}; bootstrap rounds: {methodology['bootstrap_rounds']:,}",
+        f"- Multiplicity: {methodology['multiple_comparison_correction']}",
         "",
         "## Build",
         "",
-        "| Language | Median build (ms) | Binary size (bytes) |",
-        "|---|---:|---:|",
+        "Build latency is descriptive because builds are not paired and are repeated "
+        "fewer times than runtime kernels.",
+        "",
+        "| Language | Median build (ms) | 95% CI (ms) | Binary size (bytes) |",
+        "|---|---:|---:|---:|",
     ]
     for language in LANGUAGES:
         row = build.get(language)
         if row:
+            ci = row.get("ci95_ms")
+            ci_text = f"{ci[0]:.2f} – {ci[1]:.2f}" if ci else "n/a"
             lines.append(
-                f"| {language} | {row['median_ms']:.2f} | {row['binary_bytes']:,} |"
+                f"| {language} | {row['median_ms']:.2f} | {ci_text} | {row['binary_bytes']:,} |"
             )
         else:
-            lines.append(f"| {language} | skipped | skipped |")
+            lines.append(f"| {language} | skipped | skipped | skipped |")
     lines += [
         "",
         "## Runtime",
@@ -548,20 +787,80 @@ def write_markdown(report: dict, path: Path, raw_name: str = "latest.json") -> N
         lines.append(
             f"| {kernel['name']} | {' | '.join(values)} | {ratio_text} |"
         )
+    lines += [
+        "",
+        "## Paired comparisons",
+        "",
+        "Each ratio is Cerulean divided by the baseline, paired by repetition block. "
+        "A ratio below 1.0 favors Cerulean. Bracketed values are percentile bootstrap "
+        "95% confidence intervals for the median paired ratio. P-values are exact "
+        "two-sided Wilcoxon signed-rank tests, Holm-adjusted within the primary C/Rust "
+        "family or the contextual C++ family. A star marks Holm-adjusted `p <= 0.05`.",
+        "",
+        "| Domain | vs C ratio [95% CI] | p (Holm) | vs Rust ratio [95% CI] | p (Holm) | vs C++ ratio [95% CI] | p (Holm) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for kernel in report["kernels"]:
+        cells = []
+        for baseline in ("c", "rust", "cpp"):
+            comparison = kernel.get("comparisons", {}).get(baseline)
+            if not comparison:
+                cells.extend(["n/a", "n/a"])
+                continue
+            significance = "*" if comparison.get("significant_holm_0_05") else ""
+            cells.extend([
+                format_ratio_ci(comparison),
+                f"{format_p(comparison['p_value_holm'])}{significance}",
+            ])
+        lines.append(f"| {kernel['name']} | {' | '.join(cells)} |")
+    lines += [
+        "",
+        "### Effect sizes",
+        "",
+        "Rank-biserial correlation from the paired signed-rank test. Positive values "
+        "mean Cerulean was slower in more of the ranked paired differences; negative "
+        "values favor Cerulean. Effect sizes are descriptive and are not multiplicity-adjusted.",
+        "",
+        "| Domain | vs C | vs Rust | vs C++ |",
+        "|---|---:|---:|---:|",
+    ]
+    for kernel in report["kernels"]:
+        values = []
+        for baseline in ("c", "rust", "cpp"):
+            comparison = kernel.get("comparisons", {}).get(baseline)
+            values.append(
+                f"{comparison['effect_size_rank_biserial']:.2f}"
+                if comparison
+                else "n/a"
+            )
+        lines.append(f"| {kernel['name']} | {' | '.join(values)} |")
     summary = report["summary"]
+    primary = summary.get("primary_comparisons", {})
+    geomean_ci = summary.get("runtime_geomean_ratio_ci95")
+    geomean_ci_text = (
+        f" [{geomean_ci[0]:.3f}, {geomean_ci[1]:.3f}]" if geomean_ci else ""
+    )
     lines += [
         "",
         "## Summary",
         "",
-        f"- Runtime geometric-mean ratio vs. best baseline: **{format_ratio(summary['runtime_geomean_ratio_vs_best_baseline'])}**",
+        f"- Runtime geometric-mean ratio vs. best baseline: **{format_ratio(summary['runtime_geomean_ratio_vs_best_baseline'])}{geomean_ci_text}**",
         f"- Spec 13 runtime target (<= 1.10x): **{'PASS' if summary['runtime_target_met'] else 'FAIL'}**",
         f"- Startup median ratio vs. best baseline: **{format_ratio(summary['startup_ratio'])}**",
+        f"- Primary paired tests (Cerulean vs C/Rust): **{primary.get('tests', 0)}**, "
+        f"significant faster **{primary.get('significant_faster', 0)}**, "
+        f"significant slower **{primary.get('significant_slower', 0)}**, "
+        f"not significant **{primary.get('not_significant', 0)}**.",
         "",
-        "The benchmark validates every language's checksum before timing. These are native "
-        "microbenchmarks, not CADS agent-dominance results. See `benchmark/README.md` for "
-        "the domain definitions, build flags, and limitations.",
+        "The geometric-mean interval resamples runtime domains as units; it reflects "
+        "between-domain variation, not only within-kernel sampling error. "
+        "Non-significance is not evidence of equivalence. The benchmark validates every "
+        "language's checksum before timing. These are native microbenchmarks, not CADS "
+        "agent-dominance results. See `benchmark/README.md` for domain definitions, "
+        "flags, and limitations.",
         "",
-        f"Raw samples and confidence intervals: [`{raw_name}`]({raw_name}).",
+        f"Raw samples, per-language medians, IQR/MAD/CV, effect sizes, unadjusted "
+        f"p-values, and confidence intervals: [`{raw_name}`]({raw_name}).",
         "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -573,7 +872,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--kernels", default=",".join(DOMAINS), help="comma-separated kernel names")
     parser.add_argument("--reps", type=int, default=21, help="timed repetitions per kernel/language")
     parser.add_argument("--warmups", type=int, default=2, help="discarded warmup runs per kernel/language")
-    parser.add_argument("--build-reps", type=int, default=3, help="build repetitions per language")
+    parser.add_argument("--build-reps", type=int, default=5, help="build repetitions per language")
     parser.add_argument("--quick", action="store_true", help="three timed reps and one build rep")
     parser.add_argument("--validate-only", action="store_true", help="build and checksum-check without timing")
     parser.add_argument("--no-pin", action="store_true", help="do not pin processes with taskset")
@@ -651,23 +950,35 @@ def main(argv: list[str] | None = None) -> int:
         }
         # The objective baseline is C and Rust. C++ remains measured and
         # reported for context, but is not part of the pass/fail ratio.
-        base = [
-            measurements[language]
-            for language in ("c", "rust")
-            if language in measurements
+        base_languages = [
+            language for language in ("c", "rust") if language in measurements
         ]
         if domain_spec["internal_timing"]:
-            best = min(
-                (row["internal_ns"]["median"] for row in base if "internal_ns" in row),
+            metric = "internal_ns"
+            best_language = min(
+                base_languages,
+                key=lambda language: measurements[language][metric]["median"],
                 default=None,
             )
-            cerulean = measurements.get("cerulean", {}).get("internal_ns", {}).get("median")
+            best = (
+                measurements[best_language][metric]["median"]
+                if best_language is not None
+                else None
+            )
+            cerulean = measurements.get("cerulean", {}).get(metric, {}).get("median")
         else:
-            best = min(
-                (row["external_ms"]["median"] for row in base),
+            metric = "external_ms"
+            best_language = min(
+                base_languages,
+                key=lambda language: measurements[language][metric]["median"],
                 default=None,
             )
-            cerulean = measurements.get("cerulean", {}).get("external_ms", {}).get("median")
+            best = (
+                measurements[best_language][metric]["median"]
+                if best_language is not None
+                else None
+            )
+            cerulean = measurements.get("cerulean", {}).get(metric, {}).get("median")
         ratio = (cerulean / best) if cerulean and best else None
         if domain == "startup" and ratio is not None:
             startup_ratio = ratio
@@ -685,13 +996,86 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 "measurements": measurements,
                 "best_baseline_median": best,
+                "best_baseline_language": best_language,
                 "cerulean_ratio": ratio,
+                "comparisons": {},
             }
         )
 
+    # Pair by repetition block: every language runs once in each block, so the
+    # same round under the same host conditions forms a matched pair.
+    primary_p_values: dict[str, float] = {}
+    context_p_values: dict[str, float] = {}
+    for kernel in kernels:
+        domain = kernel["name"]
+        measurements = kernel["measurements"]
+        metric = "internal_ns" if kernel["internal_timing"] else "external_ms"
+        cerulean_measurement = measurements.get("cerulean")
+        if not cerulean_measurement or metric not in cerulean_measurement:
+            continue
+        for baseline in ("c", "cpp", "rust"):
+            baseline_measurement = measurements.get(baseline)
+            if not baseline_measurement or metric not in baseline_measurement:
+                continue
+            family = "primary" if baseline in ("c", "rust") else "context"
+            comparison = paired_comparison(
+                cerulean_measurement[metric]["samples"],
+                baseline_measurement[metric]["samples"],
+                baseline_name=baseline,
+                domain=domain,
+                metric=metric,
+                family=family,
+            )
+            kernel["comparisons"][baseline] = comparison
+            key = f"{domain}:{baseline}"
+            if family == "primary":
+                primary_p_values[key] = comparison["p_value"]
+            else:
+                context_p_values[key] = comparison["p_value"]
+
+    primary_adjusted = holm_adjust(primary_p_values)
+    context_adjusted = holm_adjust(context_p_values)
+    primary_comparisons = []
+    for kernel in kernels:
+        for baseline, comparison in kernel["comparisons"].items():
+            key = f"{kernel['name']}:{baseline}"
+            adjusted = (
+                primary_adjusted[key]
+                if comparison["family"] == "primary"
+                else context_adjusted[key]
+            )
+            comparison["p_value_holm"] = adjusted
+            comparison["significant_holm_0_05"] = adjusted <= ALPHA
+            if comparison["family"] == "primary":
+                primary_comparisons.append(comparison)
+
+    significant_faster = sum(
+        1
+        for comparison in primary_comparisons
+        if comparison["significant_holm_0_05"] and comparison["median_ratio"] < 1.0
+    )
+    significant_slower = sum(
+        1
+        for comparison in primary_comparisons
+        if comparison["significant_holm_0_05"] and comparison["median_ratio"] > 1.0
+    )
+    not_significant = (
+        len(primary_comparisons) - significant_faster - significant_slower
+    )
+
     geomean = geometric_mean(ratios)
+    geomean_ci = (
+        bootstrap_ci(
+            ratios,
+            seed=stable_seed("runtime-geomean"),
+            rounds=BOOTSTRAP_ROUNDS,
+            statistic=geometric_mean,
+        )
+        if ratios
+        else None
+    )
     report = {
-        "schema": "cerulean.benchmark.v1",
+        "schema": "cerulean.benchmark.v2",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "environment": environment(),
         "methodology": {
@@ -702,11 +1086,26 @@ def main(argv: list[str] | None = None) -> int:
             "repetitions": args.reps,
             "startup_repetitions": DOMAINS["startup"].get("repetitions", args.reps),
             "build_repetitions": max(1, args.build_reps),
-            "measurement_order": "interleaved-round-robin",
+            "measurement_order": "interleaved-round-robin; balanced rotation",
+            "pairing": PAIRING,
+            "statistical_test": STATISTICAL_TEST,
+            "multiple_comparison_correction": (
+                f"Holm-Bonferroni within the {len(primary_p_values)}-test "
+                "Cerulean-vs-C/Rust primary family and within the "
+                f"{len(context_p_values)}-test Cerulean-vs-C++ contextual family"
+            ),
+            "confidence_level": CONFIDENCE_LEVEL,
+            "bootstrap_rounds": BOOTSTRAP_ROUNDS,
+            "alpha": ALPHA,
             "affinity": "none" if args.no_pin else "taskset",
             "internal_timing": "kernel monotonic-clock elapsed time, excluding process startup",
             "external_timing": "parent wall-clock time including process startup",
             "checksum_validation": "every language is run once before timing",
+            "build_statistics": (
+                "descriptive median, mean, standard deviation, and percentile "
+                "bootstrap 95% interval; no significance test is assigned to "
+                "build latency because builds are not paired and n is small"
+            ),
             "compiler_flags": {
                 "cerulean": "ceru build --release (opt O2, llc -O2, runtime O2, no-pie, gc-sections)",
                 "c": "-O2 -std=gnu11 -pthread -DNDEBUG",
@@ -714,20 +1113,36 @@ def main(argv: list[str] | None = None) -> int:
                 "rust": "-O -C opt-level=2 -C panic=abort --edition 2021",
             },
             "source_sha256": {
-            language: hashlib.sha256(SOURCE_PATHS[language].read_bytes()).hexdigest()
-            for language in LANGUAGES
-        },
-        "expected_checksums": {name: spec["expected"] for name, spec in DOMAINS.items()},
+                language: hashlib.sha256(SOURCE_PATHS[language].read_bytes()).hexdigest()
+                for language in LANGUAGES
+            },
+            "expected_checksums": {name: spec["expected"] for name, spec in DOMAINS.items()},
         },
         "builds": builds,
         "kernels": kernels,
         "summary": {
             "runtime_geomean_ratio_vs_best_baseline": geomean,
+            "runtime_geomean_ratio_ci95": geomean_ci,
+            "runtime_geomean_ratio_ci95_method": (
+                "percentile bootstrap over runtime-domain ratios; domains are "
+                "resampled as units"
+            ),
             "runtime_target_ratio": 1.10,
             "runtime_target_met": geomean is not None and geomean <= 1.10,
             "startup_ratio": startup_ratio,
+            "primary_comparisons": {
+                "family": "Cerulean-vs-C-and-Rust runtime domains",
+                "tests": len(primary_comparisons),
+                "alpha": ALPHA,
+                "correction": "Holm-Bonferroni",
+                "significant_faster": significant_faster,
+                "significant_slower": significant_slower,
+                "not_significant": not_significant,
+            },
             "notes": [
                 "Ratios compare Cerulean with the fastest C or Rust median for the same kernel; C++ is contextual.",
+                "P-values are from exact paired sign-flip Wilcoxon signed-rank tests; Holm adjustment controls the family-wise error rate across the stated C/Rust family.",
+                "Confidence intervals are percentile bootstrap intervals; they describe uncertainty in the reported estimator, not practical significance.",
                 "The suite is a native microbenchmark suite, not CADS or an agent-cost claim.",
                 "Cerulean uses typed scalar and i64-container fast paths in its LLVM backend; these results do not claim full conformance.",
             ],

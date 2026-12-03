@@ -244,8 +244,24 @@ requires rerunning and republishing the suite.
 - Validate every checksum before timing. A mismatch invalidates the run.
 - Measure kernel-internal monotonic time to exclude process startup, and
   process wall time separately. Report both.
-- Discard warmups. Report the median and a bootstrap 95% confidence interval
-  over repeated runs; single runs are not evidence.
+- Discard warmups. Report the median, mean, standard deviation, standard
+  error, coefficient of variation, IQR, median absolute deviation, raw samples,
+  and a bootstrap 95% confidence interval over repeated runs; single runs are
+  not evidence.
+- Treat each repetition as a complete block and pair the same block across
+  languages. Report paired bootstrap confidence intervals for the median ratio
+  and median difference, an exact two-sided Wilcoxon signed-rank p-value, and
+  a rank-biserial effect size. Report both raw and multiple-comparison-adjusted
+  p-values; do not report only significance stars.
+- Pre-register the comparison families. For this suite the primary family is
+  Cerulean versus C and Rust over the runtime domains; C++ is a separate
+  contextual family. Use Holm-Bonferroni adjustment within each family and
+  publish the family size and alpha.
+- Report a bootstrap confidence interval for the runtime geometric mean. State
+  whether resampling is over samples or over domains; the two answer different
+  questions.
+- Do not interpret a non-significant result as equivalence, and do not remove
+  domains or baselines after seeing the results.
 - Pin single-threaded kernels to one CPU when the host supports affinity; pin
   the concurrency kernel to the same four physical cores for every language.
 - Interleave repetitions across languages in rotating order so CPU-frequency
@@ -257,9 +273,11 @@ requires rerunning and republishing the suite.
 
 The §13.2 runtime hypothesis is the geometric mean of Cerulean median time
 divided by the best C/Rust median for the runtime domains, excluding
-startup and build time. The initial target is `<= 1.10`. If the target is not
-met, report the failure; do not drop slow kernels or substitute a weaker
-baseline.
+startup and build time. The initial target is `<= 1.10`. The point estimate
+determines pass/fail, but the report must also publish its confidence interval.
+If the interval crosses the target or parity, do not describe the pass as an
+established overall win. If the target is not met, report the failure; do not
+drop slow kernels or substitute a weaker baseline.
 
 ## 13.11 Reporting template
 
@@ -268,7 +286,8 @@ Every result should report:
 - hypothesis and pre-registered threshold;
 - models, harnesses, versions, dates;
 - task suite and contamination controls;
-- per-track success and cost with confidence intervals;
+- per-track success and cost with confidence intervals, effect sizes, exact
+  or documented tests, raw and multiplicity-adjusted p-values;
 - repair turns and error categories;
 - safety/audit findings;
 - runtime and binary size;

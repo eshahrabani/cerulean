@@ -20,7 +20,7 @@ Requirements:
 - a Rust compiler (`rustup`/`rustc`). Cargo is not required.
 
 ```bash
-# Full run: 21 timed samples per kernel/language, 2 warmups, 3 builds.
+# Full run: 21 timed samples per kernel/language, 2 warmups, 5 builds.
 python3 benchmark/run_benchmarks.py
 
 # Fast wiring/validation check; keep scratch reports out of results/.
@@ -35,12 +35,13 @@ python3 benchmark/run_benchmarks.py --languages cerulean,c,rust --kernels intege
 
 Reports are written to:
 
-- `benchmark/results/latest.json` — raw samples, confidence intervals, build
-  records, environment, and schema-validated report;
+- `benchmark/results/latest.json` — raw samples, confidence intervals, paired
+  tests, adjusted p-values, effect sizes, build records, environment, and
+  schema-validated report;
 - `benchmark/results/latest.md` — human-readable tables and summary.
 
 The JSON contract is [`report.schema.json`](report.schema.json),
-`cerulean.benchmark.v1`.
+`cerulean.benchmark.v2`.
 
 If Rust is not on `PATH`, the runner also checks `~/.cargo/bin`. Override tools
 with `CC`, `CXX`, or `RUSTC`. Missing toolchains are an error, not a silently
@@ -84,7 +85,9 @@ and the byte-oriented baselines read the same contents.
 
 No `-march=native`, profile-guided optimization, LTO, or third-party
 dependencies are used. Build latency is measured by cleanly rebuilding each
-executable; the median of three builds is reported. The `--release` profile
+executable; the median of five builds and a descriptive percentile bootstrap
+95% interval are reported. Builds are not paired and use a small sample, so
+build latency is not assigned a significance test. The `--release` profile
 wraps Cerulean `+`, `-`, and `*`; indexing, division, shifts, and memory safety
 remain checked.
 
@@ -99,10 +102,41 @@ RESULT <checksum> <kernel_elapsed_ns>
 The runner also records external wall time, which includes process startup and
 argument dispatch. Runtime tables use the internal measurement; startup uses
 external wall time and 21 timed samples because process launch is short. Each
-result reports the median and a 2,000-round bootstrap 95% confidence interval.
+result reports the median, mean, minimum, maximum, standard deviation, standard
+error, coefficient of variation, IQR, median absolute deviation, raw samples,
+and a 10,000-round percentile bootstrap 95% confidence interval for the median.
 Warmups are discarded. Languages are measured in interleaved, rotating order
 so CPU-frequency and scheduler state do not systematically favor one
 implementation.
+
+### Statistical analysis
+
+Each round is a complete block: every language runs once under the same host
+conditions. Samples with the same block index are paired for Cerulean-versus-
+baseline comparisons. The primary family is the 18 Cerulean-versus-C and
+Cerulean-versus-Rust tests across the nine runtime domains; the nine
+Cerulean-versus-C++ tests form a separate contextual family.
+
+- **Effect size:** the median paired ratio and geometric-mean paired ratio, plus
+  the rank-biserial correlation from the signed-rank test. Ratios below 1.0
+  favor Cerulean because the metric is elapsed time.
+- **Confidence intervals:** 10,000-round percentile bootstrap intervals for the
+  median paired ratio and median paired difference. Intervals are deterministic
+  for a given seed and sample.
+- **Significance:** an exact two-sided Wilcoxon signed-rank test using the
+  sign-flip distribution over all paired differences, average ranks for ties,
+  and zero differences dropped. No normal approximation is used. Holm-Bonferroni
+  adjustment controls the family-wise error rate at alpha = 0.05 within each
+  family. The report publishes both raw and adjusted p-values.
+- **Geometric mean:** the summary reports a percentile bootstrap interval over
+  runtime-domain ratios, resampling domains as units. This interval reflects
+  between-domain variation as well as within-kernel sampling error.
+
+A p-value answers whether the observed paired timing shift is compatible with
+the null of symmetric within-block differences. It does not establish practical
+importance, and a non-significant result is not evidence of equivalence.
+Publication does not permit selecting a favorable subgroup after seeing the
+results; all measured domains are reported.
 
 Single-threaded kernels are pinned with `taskset` to one allowed CPU; the
 concurrency kernel uses the same four allowed CPUs for every language. Use
@@ -116,7 +150,9 @@ The runner records:
 - OS, kernel, architecture, CPU model, logical CPU count, and affinity;
 - Python, GCC, G++, Rust, LLVM, and Cerulean versions;
 - git revision, compiler flags, workload constants, and raw source files;
-- all internal and external samples, build samples, and binary sizes.
+- all internal and external samples, build samples, and binary sizes;
+- per-measurement dispersion, confidence intervals, paired effect sizes, raw
+  and Holm-adjusted p-values, and the complete statistical method.
 
 Run it on an otherwise idle machine; publish the report file rather than only
 summarized numbers.
@@ -127,12 +163,17 @@ The checked-in report is [`results/latest.md`](results/latest.md) with raw data
 in [`results/latest.json`](results/latest.json). The current run passes the
 §13.2 runtime target against the best C and Rust medians. C++ remains in the
 tables as a contextual baseline and is not part of the pass/fail ratio.
-In the checked-in run the Cerulean geometric mean is **0.927×** the best
-C/Rust median. It is faster on memory, text, and map; startup, integer, float,
-sort, concurrency, and I/O are between 1.02× and 1.29× slower in that run.
-Every value is published with its confidence interval. CPU frequency,
-scheduler state, and process startup account for part of the spread; the
-report is regenerated, not hand-edited.
+In the checked-in run the Cerulean geometric mean is **0.942×** the best
+C/Rust median, with a domain-bootstrap 95% interval of **0.795–1.073**. The
+interval includes parity, so the suite-level pass on the point estimate is not
+a claim of a significant overall win. Of 18 primary Cerulean-vs-C/Rust tests,
+3 are significantly faster after Holm correction, 0 are significantly slower,
+and 15 are not significant; the three significant wins are map versus C and
+Rust and memory versus Rust. Every domain reports a paired 95% confidence
+interval, exact Wilcoxon p-value, Holm-adjusted p-value, and rank-biserial
+effect size. CPU frequency, scheduler state, process startup, and
+between-domain variation account for part of the spread; the report is
+regenerated, not hand-edited.
 
 The generated summary reports the geometric mean of `Cerulean median / best
 C or Rust median` over runtime domains. Startup and build time are reported
@@ -159,6 +200,17 @@ separately and do not enter that geometric mean.
   Those require platform-specific counters and are outside this contract.
 - Results from shared or active machines are not pre-registered evidence. Use
   the environment and raw samples to judge noise.
+- The exact Wilcoxon test assumes exchangeability of signs within paired
+  differences under the null. Rotating order and interleaved blocks reduce,
+  but do not eliminate, order and drift effects.
+- Twenty-one samples detect large shifts reliably but have limited power for
+  small effects. The intervals, not only the significance stars, are part of
+  the result.
+- The 18-test primary family is fixed before analysis. Investigators must not
+  remove domains or baselines after seeing p-values.
+- The summary geometric mean interval resamples eight runtime domains as units.
+  It is wider than a within-kernel sampling interval and should not be read as
+  a confidence interval for any single domain.
 
 ## Adding a domain
 
