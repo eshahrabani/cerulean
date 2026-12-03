@@ -1,0 +1,102 @@
+module std.encoding;
+
+fn hex_char(value: u8) -> Text {
+    if (value < 10) {
+        return f"{value}";
+    }
+    if (value == 10) {
+        return "a";
+    }
+    if (value == 11) {
+        return "b";
+    }
+    if (value == 12) {
+        return "c";
+    }
+    if (value == 13) {
+        return "d";
+    }
+    if (value == 14) {
+        return "e";
+    }
+    return "f";
+}
+
+fn hex_value(value: u8) -> u8 {
+    if (value >= 48 && value <= 57) {
+        return value - 48u8;
+    }
+    if (value >= 65 && value <= 70) {
+        return value - 55u8;
+    }
+    if (value >= 97 && value <= 102) {
+        return value - 87u8;
+    }
+    return 255u8;
+}
+
+pub fn hex_encode(value: Bytes) -> Text {
+    var out = "";
+    var i: usize = 0;
+    while (i < value.len()) {
+        let byte = value.get(i) ?? 0;
+        out = f"{out}{hex_char(byte / 16u8)}{hex_char(byte % 16u8)}";
+        i += 1;
+    }
+    return out;
+}
+
+pub fn hex_decode(value: Text) -> Result[Bytes, ParseError] {
+    let bytes = value.bytes();
+    if (bytes.len() % 2 != 0) {
+        return Err(ParseError { message: "hex input has an odd number of digits" });
+    }
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let high = hex_value(bytes.get(i) ?? 0);
+        let low = hex_value(bytes.get(i + 1) ?? 0);
+        if (high == 255u8 || low == 255u8) {
+            return Err(ParseError { message: "invalid hex digit" });
+        }
+        out.push(high * 16u8 + low);
+        i += 2;
+    }
+    return Ok(out);
+}
+
+pub fn base64_encode(value: Bytes) -> Text {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let chars = alphabet.chars();
+    var out = "";
+    var i: usize = 0;
+    while (i < value.len()) {
+        let remaining = value.len() - i;
+        let a = value.get(i) ?? 0;
+        let b = if (remaining > 1) {
+            value.get(i + 1) ?? 0
+        } else {
+            0u8
+        };
+        let c = if (remaining > 2) {
+            value.get(i + 2) ?? 0
+        } else {
+            0u8
+        };
+        let n = ((a as u32) << 16) | ((b as u32) << 8) | (c as u32);
+        out = f"{out}{chars.get((n >> 18) as usize % 64) ?? "A"}";
+        out = f"{out}{chars.get((n >> 12) as usize % 64) ?? "A"}";
+        if (remaining > 1) {
+            out = f"{out}{chars.get((n >> 6) as usize % 64) ?? "A"}";
+        } else {
+            out = f"{out}=";
+        }
+        if (remaining > 2) {
+            out = f"{out}{chars.get(n as usize % 64) ?? "A"}";
+        } else {
+            out = f"{out}=";
+        }
+        i += 3;
+    }
+    return out;
+}

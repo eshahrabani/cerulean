@@ -1,0 +1,21 @@
+module std.proc;
+
+pub fn run(proc: Proc, program: Text, args: [Text]) -> Result[Output, ProcError] {
+    return proc.run(program, args);
+}
+
+pub fn success(output: Output) -> bool {
+    return output.status == 0;
+}
+
+pub fn stdout(output: Output) -> Text {
+    return output.stdout;
+}
+
+pub fn stderr(output: Output) -> Text {
+    return output.stderr;
+}
+
+pub fn scoped(proc: Proc, allowed: [Text]) -> Proc {
+    return proc.scope(allowed);
+}

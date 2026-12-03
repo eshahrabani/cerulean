@@ -1,0 +1,116 @@
+module std.collections;
+
+pub fn sum_i64(values: [i64]) -> i64 {
+    var total: i64 = 0;
+    for (value in values) {
+        total += value;
+    }
+    return total;
+}
+
+pub fn sum_i32(values: [i32]) -> i32 {
+    var total: i32 = 0;
+    for (value in values) {
+        total += value;
+    }
+    return total;
+}
+
+pub fn contains_i64(values: [i64], needle: i64) -> bool {
+    for (value in values) {
+        if (value == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn max_i64(values: [i64]) -> Option[i64] {
+    if (values.is_empty()) {
+        return None;
+    }
+    var best = values.get(0) ?? 0;
+    for (value in values) {
+        if (value > best) {
+            best = value;
+        }
+    }
+    return Some(best);
+}
+
+pub fn min_i64(values: [i64]) -> Option[i64] {
+    if (values.is_empty()) {
+        return None;
+    }
+    var best = values.get(0) ?? 0;
+    for (value in values) {
+        if (value < best) {
+            best = value;
+        }
+    }
+    return Some(best);
+}
+
+pub fn list_sum(values: List[i64]) -> i64 {
+    var total: i64 = 0;
+    for (value in values) {
+        total += value;
+    }
+    return total;
+}
+
+pub fn list_max(values: List[i64]) -> Option[i64] {
+    if (values.is_empty()) {
+        return None;
+    }
+    var best = values.get(0) ?? 0;
+    for (value in values) {
+        if (value > best) {
+            best = value;
+        }
+    }
+    return Some(best);
+}
+
+pub fn list_join(values: List[Text], separator: Text) -> Text {
+    var out = "";
+    var first = true;
+    for (value in values) {
+        if (!first) {
+            out = f"{out}{separator}";
+        }
+        out = f"{out}{value}";
+        first = false;
+    }
+    return out;
+}
+
+pub fn reverse_i64(values: inout List[i64]) {
+    var left: usize = 0;
+    var right = values.len();
+    while (left < right && right > 0) {
+        right -= 1;
+        if (left >= right) {
+            break;
+        }
+        let a = values.get(left) ?? 0;
+        let b = values.get(right) ?? 0;
+        values.set(left, b);
+        values.set(right, a);
+        left += 1;
+    }
+}
+
+pub fn fill_i64(count: usize, value: i64) -> List[i64] {
+    var out: List[i64] = List.new();
+    var i: usize = 0;
+    while (i < count) {
+        out.push(value);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn map_text_i64(values: Map[Text, i64]) -> List[Text] {
+    return values.keys();
+}

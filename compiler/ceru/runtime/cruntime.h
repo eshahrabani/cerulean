@@ -1,0 +1,218 @@
+/* Cerulean native runtime (bring-up C backend).
+ *
+ * Values are dynamically tagged. The generated program uses this runtime for
+ * text, sequences, user-defined structs/enums, Option/Result, contracts, and
+ * the builtin prelude. Allocation is intentionally arena-free: an executable
+ * process owns its values until exit, matching the bring-up backend's scope.
+ */
+#ifndef CERULEAN_CRUNTIME_H
+#define CERULEAN_CRUNTIME_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    CR_UNIT = 0,
+    CR_BOOL,
+    CR_INT,
+    CR_FLOAT,
+    CR_CHAR,
+    CR_TEXT,
+    CR_BYTES,
+    CR_TUPLE,
+    CR_SEQ,
+    CR_SLICE,
+    CR_OBJ,
+    CR_UNKNOWN,
+    CR_RANGE,
+    CR_CLOSURE,
+    CR_MAP,
+    CR_SET
+} CrTag;
+
+typedef struct CrValue CrValue;
+typedef struct CrStr CrStr;
+typedef struct CrBytes CrBytes;
+typedef struct CrSeq CrSeq;
+typedef struct CrSlice CrSlice;
+typedef struct CrTuple CrTuple;
+typedef struct CrObj CrObj;
+typedef struct CrRange CrRange;
+typedef struct CrClosure CrClosure;
+typedef struct CrMap CrMap;
+typedef struct CrSet CrSet;
+
+struct CrStr {
+    size_t len;
+    char *data;
+};
+
+struct CrBytes {
+    size_t len;
+    unsigned char *data;
+};
+
+struct CrSeq {
+    size_t len;
+    size_t cap;
+    CrValue *items;
+};
+
+struct CrSlice {
+    size_t len;
+    CrValue *items;
+};
+
+struct CrTuple {
+    size_t len;
+    CrValue *items;
+};
+
+struct CrMap {
+    size_t len;
+    size_t cap;
+    CrValue *keys;
+    CrValue *values;
+};
+
+struct CrSet {
+    size_t len;
+    size_t cap;
+    CrValue *items;
+};
+
+struct CrObj {
+    const char *type;
+    const char *variant;
+    size_t len;
+    const char **names; /* NULL means positional fields */
+    CrValue *fields;
+};
+
+struct CrRange {
+    CrValue *start;
+    CrValue *end;
+    int inclusive;
+};
+
+struct CrValue {
+    CrTag tag;
+    union {
+        int b;
+        long long i;
+        double f;
+        unsigned int c;
+        CrStr *str;
+        CrBytes *bytes;
+        CrSeq *seq;
+        CrSlice slice;
+        CrTuple *tuple;
+        CrObj *obj;
+        struct {
+            const char *tag;
+            CrValue *payload;
+        } unknown;
+        CrRange *range;
+        CrClosure *closure;
+        CrMap *map;
+        CrSet *set;
+    } u;
+};
+
+typedef CrValue (*CrClosureFn)(CrValue *args, size_t argc, CrValue env);
+
+struct CrClosure {
+    CrClosureFn fn;
+    CrValue env;
+};
+
+#define CR_IS_TAG(v, t) ((v).tag == (t))
+
+void cr_fail(const char *code, const char *fmt, ...);
+
+CrValue cr_unit(void);
+CrValue cr_bool(int value);
+CrValue cr_int(long long value);
+CrValue cr_float(double value);
+CrValue cr_char(unsigned int codepoint);
+CrValue cr_text(const char *text);
+CrValue cr_text_len(const char *text, size_t len);
+CrValue cr_text_str(CrStr *text);
+CrValue cr_bytes(const unsigned char *data, size_t len);
+CrValue cr_bytes_new(void);
+CrValue cr_seq_new(void);
+CrValue cr_seq_from(size_t len, CrValue *items);
+CrValue cr_tuple_new(size_t len, CrValue *items);
+CrValue cr_slice(CrValue value, size_t start, size_t end);
+CrValue cr_obj_new(const char *type, const char *variant, size_t len,
+                   const char **names, CrValue *fields);
+CrValue cr_enum_new(const char *type, const char *variant, size_t len,
+                    const char **names, CrValue *fields);
+CrValue cr_none(void);
+CrValue cr_some(CrValue value);
+CrValue cr_ok(CrValue value);
+CrValue cr_err(CrValue value);
+CrValue cr_unknown(const char *tag, CrValue payload);
+CrValue cr_null(void);
+CrValue cr_range(CrValue start, CrValue end, int inclusive);
+CrValue cr_caps(void);
+CrValue cr_closure_new(CrClosureFn fn, CrValue env);
+CrValue cr_call_value(CrValue fn, CrValue *args, size_t argc);
+void cr_set_args(int argc, char **argv);
+
+CrStr *cr_render(CrValue value);
+CrValue cr_concat(CrValue left, CrValue right);
+void cr_print(CrValue value, int to_stderr);
+void cr_assert(CrValue cond, CrValue message);
+void cr_assume(CrValue cond);
+void cr_panic(CrValue message);
+
+CrValue cr_field(CrValue base, const char *name);
+CrValue cr_optional_field(CrValue base, const char *name);
+CrValue *cr_field_ptr(CrValue *base, const char *name);
+void cr_field_assign(CrValue *base, const char *name, CrValue value);
+CrValue cr_index(CrValue base, CrValue index);
+CrValue *cr_index_ptr(CrValue *base, CrValue index);
+void cr_index_assign(CrValue *base, CrValue index, CrValue value);
+size_t cr_len(CrValue value);
+CrValue cr_item(CrValue value, size_t index);
+
+size_t cr_iter_len(CrValue value);
+CrValue cr_iter_get(CrValue value, size_t index);
+CrValue *cr_iter_ptr(CrValue value, size_t index);
+
+int cr_truth(CrValue value);
+CrValue cr_not(CrValue value);
+CrValue cr_neg(CrValue value);
+CrValue cr_binary(const char *op, CrValue left, CrValue right);
+int cr_equal(CrValue left, CrValue right);
+int cr_compare(CrValue left, CrValue right); /* -1, 0, 1 */
+
+CrValue cr_cast(CrValue value, const char *target);
+CrValue cr_cast_checked(CrValue value, const char *target);
+CrValue cr_cast_force(CrValue value, const char *target);
+CrValue cr_is(CrValue value, const char *target);
+int cr_is_variant(CrValue value, const char *variant);
+CrValue cr_unknown_payload(CrValue value);
+CrValue cr_coalesce(CrValue value, CrValue fallback);
+
+CrValue cr_call_builtin(const char *name, CrValue *args, size_t argc);
+CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc);
+CrValue cr_optional_method(CrValue receiver, const char *name, CrValue *args, size_t argc);
+CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t argc);
+
+/* FFI marshaling (C ABI subset). */
+long long cr_to_i64(CrValue value);
+uint64_t cr_to_u64(CrValue value);
+double cr_to_f64(CrValue value);
+float cr_to_f32(CrValue value);
+int cr_to_bool(CrValue value);
+const char *cr_to_cstr(CrValue value);
+CrValue cr_from_i64(long long value);
+CrValue cr_from_u64(uint64_t value);
+CrValue cr_from_f64(double value);
+CrValue cr_from_f32(float value);
+CrValue cr_from_bool(int value);
+CrValue cr_from_cstr(const char *value);
+
+#endif

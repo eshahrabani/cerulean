@@ -1,0 +1,156 @@
+module std.math;
+
+foreign "c" math {
+    include "math.h";
+    link "m";
+    pub fn ceru_math_sqrt(x: f64) -> f64;
+    pub fn ceru_math_pow(x: f64, y: f64) -> f64;
+    pub fn ceru_math_sin(x: f64) -> f64;
+    pub fn ceru_math_cos(x: f64) -> f64;
+    pub fn ceru_math_tan(x: f64) -> f64;
+    pub fn ceru_math_atan2(y: f64, x: f64) -> f64;
+    pub fn ceru_math_exp(x: f64) -> f64;
+    pub fn ceru_math_log(x: f64) -> f64;
+    pub fn ceru_math_floor(x: f64) -> f64;
+    pub fn ceru_math_ceil(x: f64) -> f64;
+    pub fn ceru_math_round(x: f64) -> f64;
+    pub fn ceru_math_hypot(x: f64, y: f64) -> f64;
+    code C
+    #include <math.h>
+    double ceru_math_sqrt(double x) { return sqrt(x); }
+    double ceru_math_pow(double x, double y) { return pow(x, y); }
+    double ceru_math_sin(double x) { return sin(x); }
+    double ceru_math_cos(double x) { return cos(x); }
+    double ceru_math_tan(double x) { return tan(x); }
+    double ceru_math_atan2(double y, double x) { return atan2(y, x); }
+    double ceru_math_exp(double x) { return exp(x); }
+    double ceru_math_log(double x) { return log(x); }
+    double ceru_math_floor(double x) { return floor(x); }
+    double ceru_math_ceil(double x) { return ceil(x); }
+    double ceru_math_round(double x) { return round(x); }
+    double ceru_math_hypot(double x, double y) { return hypot(x, y); }
+    end C
+}
+
+pub const PI: f64 = 3.141592653589793;
+
+pub const TAU: f64 = 6.283185307179586;
+
+pub const E: f64 = 2.718281828459045;
+
+pub fn sqrt(x: f64) -> f64
+  requires x >= 0.0
+{
+    unsafe "ceru_math_sqrt is recorded as total for non-negative finite inputs" {
+        return math.ceru_math_sqrt(x);
+    }
+}
+
+pub fn pow(x: f64, y: f64) -> f64 {
+    unsafe "ceru_math_pow follows the C math library's documented domain" {
+        return math.ceru_math_pow(x, y);
+    }
+}
+
+pub fn sin(x: f64) -> f64 {
+    unsafe "ceru_math_sin has no pointer arguments" {
+        return math.ceru_math_sin(x);
+    }
+}
+
+pub fn cos(x: f64) -> f64 {
+    unsafe "ceru_math_cos has no pointer arguments" {
+        return math.ceru_math_cos(x);
+    }
+}
+
+pub fn tan(x: f64) -> f64 {
+    unsafe "ceru_math_tan has no pointer arguments" {
+        return math.ceru_math_tan(x);
+    }
+}
+
+pub fn atan2(y: f64, x: f64) -> f64 {
+    unsafe "ceru_math_atan2 has no pointer arguments" {
+        return math.ceru_math_atan2(y, x);
+    }
+}
+
+pub fn exp(x: f64) -> f64 {
+    unsafe "ceru_math_exp has no pointer arguments" {
+        return math.ceru_math_exp(x);
+    }
+}
+
+pub fn log(x: f64) -> f64
+  requires x > 0.0
+{
+    unsafe "ceru_math_log has no pointer arguments" {
+        return math.ceru_math_log(x);
+    }
+}
+
+pub fn floor(x: f64) -> f64 {
+    unsafe "ceru_math_floor has no pointer arguments" {
+        return math.ceru_math_floor(x);
+    }
+}
+
+pub fn ceil(x: f64) -> f64 {
+    unsafe "ceru_math_ceil has no pointer arguments" {
+        return math.ceru_math_ceil(x);
+    }
+}
+
+pub fn round(x: f64) -> f64 {
+    unsafe "ceru_math_round has no pointer arguments" {
+        return math.ceru_math_round(x);
+    }
+}
+
+pub fn hypot(x: f64, y: f64) -> f64 {
+    unsafe "ceru_math_hypot has no pointer arguments" {
+        return math.ceru_math_hypot(x, y);
+    }
+}
+
+pub fn abs_i64(x: i64) -> i64 {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
+}
+
+pub fn min_i64(a: i64, b: i64) -> i64 {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+pub fn max_i64(a: i64, b: i64) -> i64 {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+pub fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64
+  requires lo <= hi
+{
+    if (x < lo) {
+        return lo;
+    }
+    if (x > hi) {
+        return hi;
+    }
+    return x;
+}
+
+pub fn degrees(radians: f64) -> f64 {
+    return radians * 180.0 / PI;
+}
+
+pub fn radians(degrees_value: f64) -> f64 {
+    return degrees_value * PI / 180.0;
+}

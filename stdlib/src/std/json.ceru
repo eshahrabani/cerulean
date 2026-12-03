@@ -1,0 +1,463 @@
+module std.json;
+
+pub struct JsonError {
+    pub message: Text,
+    pub position: usize,
+}
+
+pub enum Json {
+    Null,
+    Bool { value: bool },
+    Int { value: i64 },
+    Float { value: f64 },
+    Text { value: Text },
+    Array { items: List[Json] },
+    Object { fields: Map[Text, Json] },
+}
+
+struct JsonParser {
+    text: Text,
+    bytes: Bytes,
+    pos: usize,
+}
+
+fn error(message: Text, position: usize) -> JsonError {
+    return JsonError { message: message, position: position };
+}
+
+fn is_space(byte: u8) -> bool {
+    return byte == 32 || byte == 9 || byte == 10 || byte == 13;
+}
+
+fn is_digit(byte: u8) -> bool {
+    return byte >= 48 && byte <= 57;
+}
+
+fn hex_value(byte: u8) -> u8 {
+    if (byte >= 48 && byte <= 57) {
+        return byte - 48u8;
+    }
+    if (byte >= 65 && byte <= 70) {
+        return byte - 55u8;
+    }
+    if (byte >= 97 && byte <= 102) {
+        return byte - 87u8;
+    }
+    return 255u8;
+}
+
+fn skip_space(parser: inout JsonParser) {
+    while (parser.pos < parser.bytes.len()) {
+        let byte = parser.bytes.get(parser.pos) ?? 0;
+        if (!is_space(byte)) {
+            return;
+        }
+        parser.pos += 1;
+    }
+}
+
+fn peek(parser: JsonParser) -> u8 {
+    return parser.bytes.get(parser.pos) ?? 0;
+}
+
+fn advance(parser: inout JsonParser) -> u8 {
+    let byte = parser.bytes.get(parser.pos) ?? 0;
+    if (parser.pos < parser.bytes.len()) {
+        parser.pos += 1;
+    }
+    return byte;
+}
+
+fn push_utf8(out: inout Bytes, codepoint: u32) {
+    if (codepoint <= 127u32) {
+        unsafe "JSON unicode escapes are range-checked to a single byte here" {
+            out.push(codepoint as! u8);
+        }
+    } else if (codepoint <= 2047u32) {
+        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
+            out.push((192u32 + (codepoint >> 6)) as! u8);
+            out.push((128u32 + (codepoint & 63u32)) as! u8);
+        }
+    } else if (codepoint <= 65535u32) {
+        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
+            out.push((224u32 + (codepoint >> 12)) as! u8);
+            out.push((128u32 + ((codepoint >> 6) & 63u32)) as! u8);
+            out.push((128u32 + (codepoint & 63u32)) as! u8);
+        }
+    } else {
+        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
+            out.push((240u32 + (codepoint >> 18)) as! u8);
+            out.push((128u32 + ((codepoint >> 12) & 63u32)) as! u8);
+            out.push((128u32 + ((codepoint >> 6) & 63u32)) as! u8);
+            out.push((128u32 + (codepoint & 63u32)) as! u8);
+        }
+    }
+}
+
+fn parse_string(parser: inout JsonParser) -> Result[Text, JsonError] {
+    let start = parser.pos;
+    if (advance(inout parser) != 34) {
+        return Err(error("expected a string", start));
+    }
+    var out = Bytes.new();
+    while (parser.pos < parser.bytes.len()) {
+        let byte = advance(inout parser);
+        if (byte == 34) {
+            return match (Text.from_utf8(out)) {
+                Ok(value) => Ok(value),
+                Err(_) => Err(error("invalid UTF-8 in string", start)),
+            };
+        }
+        if (byte == 92) {
+            if (parser.pos >= parser.bytes.len()) {
+                return Err(error("unterminated escape", parser.pos));
+            }
+            let escaped = advance(inout parser);
+            if (escaped == 34) {
+                out.push(34);
+            } else if (escaped == 92) {
+                out.push(92);
+            } else if (escaped == 47) {
+                out.push(47);
+            } else if (escaped == 98) {
+                out.push(8);
+            } else if (escaped == 102) {
+                out.push(12);
+            } else if (escaped == 110) {
+                out.push(10);
+            } else if (escaped == 114) {
+                out.push(13);
+            } else if (escaped == 116) {
+                out.push(9);
+            } else if (escaped == 117) {
+                if (parser.pos + 4 > parser.bytes.len()) {
+                    return Err(error("short unicode escape", parser.pos));
+                }
+                var codepoint: u32 = 0;
+                var count: usize = 0;
+                while (count < 4) {
+                    let digit = hex_value(advance(inout parser));
+                    if (digit == 255u8) {
+                        return Err(error("invalid unicode escape", parser.pos));
+                    }
+                    codepoint = codepoint * 16u32 + (digit as u32);
+                    count += 1;
+                }
+                push_utf8(inout out, codepoint);
+            } else {
+                return Err(error("invalid escape sequence", parser.pos));
+            }
+        } else if (byte < 32) {
+            return Err(error("unescaped control byte in string", parser.pos));
+        } else {
+            out.push(byte);
+        }
+    }
+    return Err(error("unterminated string", start));
+}
+
+fn parse_number(parser: inout JsonParser) -> Result[Json, JsonError] {
+    let start = parser.pos;
+    var negative = false;
+    if (peek(parser) == 45) {
+        negative = true;
+        parser.pos += 1;
+    }
+    if (parser.pos >= parser.bytes.len() || !is_digit(peek(parser))) {
+        return Err(error("expected a number", start));
+    }
+    var integer: i64 = 0;
+    var integer_float: f64 = 0.0;
+    while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
+        let byte = advance(inout parser);
+        let digit = (byte as i64) - 48;
+        integer = integer * 10 + digit;
+        integer_float = integer_float * 10.0 + (((byte as i32) - 48) as f64);
+    }
+    if (parser.pos < parser.bytes.len() && peek(parser) == 46) {
+        parser.pos += 1;
+        if (parser.pos >= parser.bytes.len() || !is_digit(peek(parser))) {
+            return Err(error("expected fractional digits", parser.pos));
+        }
+        var fraction: f64 = 0.0;
+        var scale: f64 = 1.0;
+        while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
+            let byte = advance(inout parser);
+            let digit = (byte as i64) - 48;
+            fraction = fraction * 10.0 + (((byte as i32) - 48) as f64);
+            scale = scale * 10.0;
+        }
+        var value = integer_float + fraction / scale;
+        if (parser.pos < parser.bytes.len() && (peek(parser) == 101 || peek(parser) == 69)) {
+            parser.pos += 1;
+            var exponent_negative = false;
+            if (peek(parser) == 43 || peek(parser) == 45) {
+                exponent_negative = peek(parser) == 45;
+                parser.pos += 1;
+            }
+            if (parser.pos >= parser.bytes.len() || !is_digit(peek(parser))) {
+                return Err(error("expected exponent digits", parser.pos));
+            }
+            var exponent: i64 = 0;
+            while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
+                let byte = advance(inout parser);
+                exponent = exponent * 10 + ((byte as i64) - 48);
+            }
+            var i: i64 = 0;
+            while (i < exponent) {
+                if (exponent_negative) {
+                    value = value * 0.1;
+                } else {
+                    value = value * 10.0;
+                }
+                i += 1;
+            }
+        }
+        let signed = if (negative) {
+            -value
+        } else {
+            value
+        };
+        return Ok(Json.Float { value: signed });
+    }
+    if (parser.pos < parser.bytes.len() && (peek(parser) == 101 || peek(parser) == 69)) {
+        parser.pos += 1;
+        var exponent_negative = false;
+        if (peek(parser) == 43 || peek(parser) == 45) {
+            exponent_negative = peek(parser) == 45;
+            parser.pos += 1;
+        }
+        if (parser.pos >= parser.bytes.len() || !is_digit(peek(parser))) {
+            return Err(error("expected exponent digits", parser.pos));
+        }
+        var exponent: i64 = 0;
+        while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
+            let byte = advance(inout parser);
+            exponent = exponent * 10 + ((byte as i64) - 48);
+        }
+        var value = integer_float;
+        var i: i64 = 0;
+        while (i < exponent) {
+            if (exponent_negative) {
+                value = value * 0.1;
+            } else {
+                value = value * 10.0;
+            }
+            i += 1;
+        }
+        if (negative) {
+            value = -value;
+        }
+        return Ok(Json.Float { value: value });
+    }
+    let signed = if (negative) {
+        -integer
+    } else {
+        integer
+    };
+    return Ok(Json.Int { value: signed });
+}
+
+fn parse_array(parser: inout JsonParser) -> Result[Json, JsonError] {
+    let _start = parser.pos;
+    parser.pos += 1;
+    var items: List[Json] = List.new();
+    skip_space(inout parser);
+    if (peek(parser) == 93) {
+        parser.pos += 1;
+        return Ok(Json.Array { items: items });
+    }
+    loop {
+        let value = try parse_value(inout parser);
+        items.push(value);
+        skip_space(inout parser);
+        let byte = advance(inout parser);
+        if (byte == 93) {
+            return Ok(Json.Array { items: items });
+        }
+        if (byte != 44) {
+            return Err(error("expected `,` or `]` in array", parser.pos));
+        }
+        skip_space(inout parser);
+    }
+}
+
+fn parse_object(parser: inout JsonParser) -> Result[Json, JsonError] {
+    let _start = parser.pos;
+    parser.pos += 1;
+    var fields: Map[Text, Json] = Map.new();
+    skip_space(inout parser);
+    if (peek(parser) == 125) {
+        parser.pos += 1;
+        return Ok(Json.Object { fields: fields });
+    }
+    loop {
+        skip_space(inout parser);
+        if (peek(parser) != 34) {
+            return Err(error("expected an object key", parser.pos));
+        }
+        let key = try parse_string(inout parser);
+        skip_space(inout parser);
+        if (advance(inout parser) != 58) {
+            return Err(error("expected `:` after object key", parser.pos));
+        }
+        let value = try parse_value(inout parser);
+        fields.insert(key, value);
+        skip_space(inout parser);
+        let byte = advance(inout parser);
+        if (byte == 125) {
+            return Ok(Json.Object { fields: fields });
+        }
+        if (byte != 44) {
+            return Err(error("expected `,` or `}` in object", parser.pos));
+        }
+        skip_space(inout parser);
+    }
+}
+
+fn parse_literal(parser: inout JsonParser, text: Text, value: Json) -> Result[Json, JsonError] {
+    let bytes = text.bytes();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        if (advance(inout parser) != (bytes.get(i) ?? 0)) {
+            return Err(error("invalid literal", parser.pos));
+        }
+        i += 1;
+    }
+    return Ok(value);
+}
+
+fn parse_value(parser: inout JsonParser) -> Result[Json, JsonError] {
+    skip_space(inout parser);
+    if (parser.pos >= parser.bytes.len()) {
+        return Err(error("unexpected end of input", parser.pos));
+    }
+    let byte = peek(parser);
+    if (byte == 123) {
+        return parse_object(inout parser);
+    }
+    if (byte == 91) {
+        return parse_array(inout parser);
+    }
+    if (byte == 34) {
+        let value = try parse_string(inout parser);
+        return Ok(Json.Text { value: value });
+    }
+    if (byte == 45 || is_digit(byte)) {
+        return parse_number(inout parser);
+    }
+    if (byte == 116) {
+        return parse_literal(inout parser, "true", Json.Bool { value: true });
+    }
+    if (byte == 102) {
+        return parse_literal(inout parser, "false", Json.Bool { value: false });
+    }
+    if (byte == 110) {
+        return parse_literal(inout parser, "null", Json.Null);
+    }
+    return Err(error("unexpected token", parser.pos));
+}
+
+pub fn parse(text: Text) -> Result[Json, JsonError] {
+    var parser = JsonParser { text: text, bytes: text.bytes(), pos: 0 };
+    let value = try parse_value(inout parser);
+    skip_space(inout parser);
+    if (parser.pos != parser.bytes.len()) {
+        return Err(error("trailing input", parser.pos));
+    }
+    return Ok(value);
+}
+
+fn hex_digit(value: u8) -> Text {
+    if (value < 10) {
+        return f"{value}";
+    }
+    if (value == 10) {
+        return "a";
+    }
+    if (value == 11) {
+        return "b";
+    }
+    if (value == 12) {
+        return "c";
+    }
+    if (value == 13) {
+        return "d";
+    }
+    if (value == 14) {
+        return "e";
+    }
+    return "f";
+}
+
+fn quote(value: Text) -> Text {
+    var out = "\"";
+    for (ch in value.chars()) {
+        if (ch == "\"") {
+            out = out + "\\\"";
+        } else if (ch == "\\") {
+            out = out + "\\\\";
+        } else if (ch == "\t") {
+            out = out + "\\t";
+        } else if (ch == "\n") {
+            out = out + "\\n";
+        } else if (ch == "\r") {
+            out = out + "\\r";
+        } else {
+            out = out + ch;
+        }
+    }
+    return out + "\"";
+}
+
+pub fn stringify(value: Json) -> Text {
+    return match (value) {
+        Json.Null => "null",
+        Json.Bool { value: flag } => if (flag) {
+            "true"
+        } else {
+            "false"
+        },
+        Json.Int { value: number } => f"{number}",
+        Json.Float { value: number } => f"{number}",
+        Json.Text { value: text } => quote(text),
+        Json.Array { items: items } => {
+            var out = "[";
+            var first = true;
+            for (item in items) {
+                if (!first) {
+                    out = f"{out},";
+                }
+                out = f"{out}{stringify(item)}";
+                first = false;
+            }
+            f"{out}]"
+        },
+        Json.Object { fields: fields } => {
+            var out = "{";
+            var first = true;
+            for (key in fields.keys()) {
+                if (!first) {
+                    out = f"{out},";
+                }
+                out = f"{out}{quote(key)}:{stringify(fields.get(key) ?? Json.Null)}";
+                first = false;
+            }
+            f"{out}}"
+        },
+    };
+}
+
+pub fn get(value: Json, key: Text) -> Option[Json] {
+    return match (value) {
+        Json.Object { fields: fields } => fields.get(key),
+        _ => None,
+    };
+}
+
+pub fn at(value: Json, index: usize) -> Option[Json] {
+    return match (value) {
+        Json.Array { items: items } => items.get(index),
+        _ => None,
+    };
+}

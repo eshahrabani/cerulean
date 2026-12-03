@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from . import ast
@@ -25,6 +26,13 @@ from .driver import (
     program_source_hash,
     verify_report,
     write_ir,
+)
+from .cbackend import BackendError, build_executable, generate_c, program_source_hash
+from .llvmbackend import (
+    BackendError as LLVMBackendError,
+    build_llvm_executable,
+    generate_llvm,
+    program_source_hash as llvm_program_source_hash,
 )
 from .format import Formatter
 from .interp import CeruRuntimeError, Interpreter
@@ -155,6 +163,24 @@ def cmd_run(args) -> int:
         else:
             _print_diags(outcome)
         return 1
+    if getattr(args, "native", False):
+        try:
+            with tempfile.TemporaryDirectory(prefix="ceru-run-") as td:
+                result = _build_native(outcome.program, Path(td) / "program", args)
+                run = subprocess.run([str(result.executable), *(args.program_args or [])], capture_output=True, text=True)
+        except (BackendError, LLVMBackendError) as exc:
+            return _backend_fail(outcome, exc, bool(args.json))
+        output = run.stdout
+        if args.json:
+            report = verify_report(
+                outcome,
+                [{"name": "main", "status": "passed" if run.returncode == 0 else "failed", "duration_ms": 0.0, "message": output}],
+            )
+            print(json.dumps(report, indent=2, sort_keys=True))
+        else:
+            sys.stdout.write(output)
+            sys.stderr.write(run.stderr)
+        return 0 if run.returncode == 0 else 1
     interp = Interpreter(outcome.program)
     try:
         ok, output = interp.run_main(args.program_args or [])
@@ -236,21 +262,186 @@ def cmd_verify(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def _native_backend(args) -> str:
+    return getattr(args, "backend", None) or "llvm"
+
+
+def _build_native(program, out, args):
+    """Build with the selected native backend, defaulting to LLVM."""
+    backend = _native_backend(args)
+    if backend == "c":
+        return build_executable(program, out, cc=getattr(args, "cc", None), keep_c=getattr(args, "keep_c", False))
+    try:
+        return build_llvm_executable(
+            program,
+            out,
+            cc=getattr(args, "cc", None),
+            keep_ir=getattr(args, "keep_ir", False),
+        )
+    except LLVMBackendError as exc:
+        # Keep the C backend as a portability escape hatch when explicitly
+        # requested. The default path is LLVM and does not silently change
+        # backends for a whole-program build.
+        raise exc
+
+
+def _build_emit(args) -> str:
+    if args.emit:
+        return "exe" if args.emit == "native" else args.emit
+    if args.out and str(args.out).endswith(".ir.json"):
+        return "ir"
+    if args.out and str(args.out).endswith(".c"):
+        return "c"
+    if args.out and str(args.out).endswith(".ll"):
+        return "llvm"
+    return "exe"
+
+
+def _backend_fail(outcome, exc: BackendError, json_mode: bool = False) -> int:
+    span = exc.span or Span(
+        outcome.program.modules[next(iter(outcome.program.modules))].path
+        if outcome.program.modules else ".",
+        0,
+        0,
+    )
+    outcome.sink.error(exc.code, exc.message, span)
+    if json_mode:
+        print(json.dumps(outcome.diagnostics_json(), indent=2, sort_keys=True))
+    else:
+        _print_diags(outcome)
+    return 1
+
+
 def cmd_build(args) -> int:
+    json_mode = bool(getattr(args, "json", False))
     outcome = analyze(_paths(args), _options(args, fmt=False))
     if not outcome.sink.ok:
-        _print_diags(outcome)
+        if json_mode:
+            print(json.dumps(outcome.diagnostics_json(), indent=2, sort_keys=True))
+        else:
+            _print_diags(outcome)
         return 1
-    out = args.out or "build/program.ir.json"
-    payload = write_ir(outcome, out)
-    print(f"wrote {out} ({payload['artifact_hash']})")
+    emit = _build_emit(args)
+    if emit == "ir":
+        out = args.out or "build/program.ir.json"
+        payload = write_ir(outcome, out)
+        if args.repro:
+            second = analyze(_paths(args), _options(args, fmt=False))
+            hash2 = program_artifact_hash(second)
+            if hash2 != payload["artifact_hash"]:
+                if json_mode:
+                    print(json.dumps({"schema": "cerulean.build.v1", "emit": "ir", "ok": False, "out": str(out), "artifact_hash": payload["artifact_hash"]}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+            payload["reproducible"] = True
+        if json_mode:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(f"wrote {out} ({payload['artifact_hash']})")
+            if args.repro:
+                print("reproducible")
+        return 0
+    if emit == "c":
+        try:
+            cprog = generate_c(outcome.program)
+        except BackendError as exc:
+            return _backend_fail(outcome, exc, json_mode)
+        out = Path(args.out or "build/program.c")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(cprog.source, encoding="utf-8")
+        payload = {
+            "schema": "cerulean.build.v1",
+            "backend": "c",
+            "emit": "c",
+            "ok": True,
+            "out": str(out),
+            "artifact_hash": cprog.artifact_hash,
+            "c_hash": cprog.c_hash,
+        }
+        if args.repro:
+            second = analyze(_paths(args), _options(args, fmt=False))
+            cprog2 = generate_c(second.program)
+            payload["reproducible"] = cprog2.source == cprog.source
+            if not payload["reproducible"]:
+                if json_mode:
+                    print(json.dumps({**payload, "ok": False}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+        if json_mode:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(f"wrote {out} ({cprog.artifact_hash})")
+            if args.repro:
+                print("reproducible")
+        return 0
+    if emit == "llvm":
+        try:
+            lp = generate_llvm(outcome.program)
+        except LLVMBackendError as exc:
+            return _backend_fail(outcome, exc, json_mode)
+        out = Path(args.out or "build/program.ll")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(lp.ir, encoding="utf-8")
+        payload = {
+            "schema": "cerulean.build.v1",
+            "backend": "llvm",
+            "emit": "llvm",
+            "ok": True,
+            "out": str(out),
+            "artifact_hash": lp.artifact_hash,
+            "llvm_ir_hash": lp.ir_hash,
+        }
+        if args.repro:
+            second = analyze(_paths(args), _options(args, fmt=False))
+            lp2 = generate_llvm(second.program)
+            payload["reproducible"] = lp2.ir == lp.ir
+            if not payload["reproducible"]:
+                if json_mode:
+                    print(json.dumps({**payload, "ok": False}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+        if json_mode:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(f"wrote {out} ({lp.artifact_hash})")
+            if args.repro:
+                print("reproducible")
+        return 0
+    out = Path(args.out or "build/program")
+    try:
+        result = _build_native(outcome.program, out, args)
+    except (BackendError, LLVMBackendError) as exc:
+        return _backend_fail(outcome, exc, json_mode)
+    manifest = result.manifest
     if args.repro:
-        second = analyze(_paths(args), _options(args, fmt=False))
-        hash2 = program_artifact_hash(second)
-        if hash2 != payload["artifact_hash"]:
-            print("build is not reproducible", file=sys.stderr)
-            return 1
-        print("reproducible")
+        with tempfile.TemporaryDirectory(prefix="ceru-repro-", dir=str(out.parent)) as td:
+            try:
+                second = _build_native(
+                    analyze(_paths(args), _options(args, fmt=False)).program,
+                    Path(td) / "program",
+                    args,
+                )
+            except (BackendError, LLVMBackendError) as exc:
+                return _backend_fail(outcome, exc, json_mode)
+            manifest["reproducible"] = manifest["executable_hash"] == second.manifest["executable_hash"]
+            if not manifest["reproducible"]:
+                if json_mode:
+                    print(json.dumps({**manifest, "ok": False}, indent=2, sort_keys=True))
+                else:
+                    print("build is not reproducible", file=sys.stderr)
+                return 1
+            Path(str(out) + ".manifest.json").write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+    if json_mode:
+        print(json.dumps(manifest, indent=2, sort_keys=True))
+    else:
+        print(f"wrote {out} ({manifest['artifact_hash']})")
+        if args.repro:
+            print("reproducible")
     return 0
 
 
@@ -681,6 +872,8 @@ def cmd_doctor(args) -> int:
         "target": target_triple(),
         "gcc": shutil.which("gcc") or "missing",
         "g++": shutil.which("g++") or "missing",
+        "llc": shutil.which("llc") or "missing",
+        "opt": shutil.which("opt") or "missing",
         "rustc": shutil.which("rustc") or "missing",
     }
     payload = {
@@ -694,10 +887,10 @@ def cmd_doctor(args) -> int:
                 "Level 2 (ownership) — implemented subset",
                 "Level 3 (contracts/capabilities) — implemented subset",
                 "Level 4 (C/C++ FFI) — C and C++ implemented; Rust/asm execution partial",
-                "Level 5 (build) — typed IR and hashes only; no native backend",
+                "Level 5 (build) — LLVM IR executable generation, C backend, typed IR and hashes",
                 "Level 6 (agent protocol) — subset",
             ],
-            "native_backend": False,
+            "native_backend": True,
             "interpreter": True,
         },
     }
@@ -902,6 +1095,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("run", help="check and run main")
     common(p)
+    p.add_argument("--native", action="store_true", help="build and run the native executable")
+    p.add_argument("--backend", choices=["llvm", "c"], default="llvm")
     p.add_argument("program_args", nargs="*")
 
     p = sub.add_parser("test", help="check and run tests")
@@ -915,9 +1110,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--filter")
     p.add_argument("--seed", type=int, default=0)
 
-    p = sub.add_parser("build", help="check and emit typed IR")
+    p = sub.add_parser("build", help="check and build a native executable")
     common(p)
     p.add_argument("--out")
+    p.add_argument("--emit", choices=["exe", "native", "c", "llvm", "ir"])
+    p.add_argument("--backend", choices=["llvm", "c"], default="llvm")
+    p.add_argument("--cc")
+    p.add_argument("--keep-c", action="store_true")
+    p.add_argument("--keep-ir", action="store_true")
     p.add_argument("--repro", action="store_true")
 
     p = sub.add_parser("fix", help="apply structured fixes")

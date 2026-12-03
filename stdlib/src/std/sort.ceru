@@ -1,0 +1,84 @@
+module std.sort;
+
+pub fn sort_i64(values: inout List[i64]) {
+    var i: usize = 1;
+    while (i < values.len()) {
+        let item = values.get(i) ?? 0;
+        var j = i;
+        while (j > 0) {
+            let previous = values.get(j - 1) ?? 0;
+            if (previous <= item) {
+                break;
+            }
+            values.set(j, previous);
+            j -= 1;
+        }
+        values.set(j, item);
+        i += 1;
+    }
+}
+
+pub fn sort_i32(values: inout List[i32]) {
+    var i: usize = 1;
+    while (i < values.len()) {
+        let item = values.get(i) ?? 0;
+        var j = i;
+        while (j > 0) {
+            let previous = values.get(j - 1) ?? 0;
+            if (previous <= item) {
+                break;
+            }
+            values.set(j, previous);
+            j -= 1;
+        }
+        values.set(j, item);
+        i += 1;
+    }
+}
+
+pub fn sort_text(values: inout List[Text]) {
+    var i: usize = 1;
+    while (i < values.len()) {
+        let item = values.get(i) ?? "";
+        var j = i;
+        while (j > 0) {
+            let previous = values.get(j - 1) ?? "";
+            if (previous <= item) {
+                break;
+            }
+            values.set(j, previous);
+            j -= 1;
+        }
+        values.set(j, item);
+        i += 1;
+    }
+}
+
+pub fn binary_search_i64(values: [i64], needle: i64) -> usize {
+    var low: usize = 0;
+    var high = values.len();
+    while (low < high) {
+        let mid = low + (high - low) / 2;
+        let value = values.get(mid) ?? 0;
+        if (value == needle) {
+            return mid;
+        }
+        if (value < needle) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return values.len();
+}
+
+pub fn is_sorted_i64(values: [i64]) -> bool {
+    var i: usize = 1;
+    while (i < values.len()) {
+        if ((values.get(i - 1) ?? 0) > (values.get(i) ?? 0)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}

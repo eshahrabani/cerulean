@@ -1,0 +1,677 @@
+module app;
+
+import model;
+import std.gui;
+
+const TOP: f64 = 72.0;
+
+const SIDEBAR: f64 = 236.0;
+
+const PAD: f64 = 24.0;
+
+fn index(value: i32) -> usize {
+    unsafe "layout indexes are constructed from non-negative loop counters" {
+        return value as! usize;
+    }
+}
+
+fn color_alpha(color: u32, alpha: u8) -> u32 {
+    return (color & 0xffffff00u32) | (alpha as u32);
+}
+
+fn dark_panel(state: model.AppState) -> u32 {
+    return if (model.is_dark(state)) {
+        0x111827ffu32
+    } else {
+        0xffffffffu32
+    };
+}
+
+fn usize_f(value: usize) -> f64 {
+    unsafe "layout counters are bounded by the current screen size" {
+        return value as! f64;
+    }
+}
+
+fn f64_index(value: f64) -> i32 {
+    unsafe "layout coordinates are checked by the containing rectangle" {
+        return value as! i32;
+    }
+}
+
+pub fn draw(handle: u64, state: model.AppState) {
+    let width = gui.width(handle);
+    let height = gui.height(handle);
+    let selected = model.view_index(state);
+    gui.begin(handle, model.theme_bg(state));
+    draw_sidebar(handle, state, height, selected);
+    draw_topbar(handle, state, width);
+    let content_x = SIDEBAR + PAD;
+    let content_w = width - content_x - PAD;
+    draw_heading(handle, state, content_x, content_w);
+    match (state.view) {
+        model.View.Dashboard => draw_dashboard(handle, state, content_x, content_w, height),
+        model.View.Agents => draw_agents(handle, state, content_x, content_w, height),
+        model.View.Builds => draw_builds(handle, state, content_x, content_w, height),
+        model.View.Packages => draw_packages(handle, state, content_x, content_w, height),
+        model.View.Settings => draw_settings(handle, state, content_x, content_w, height),
+    }
+    draw_status(handle, state, width, height);
+    if (state.palette_open) {
+        draw_palette(handle, state, width, height);
+    }
+    if (state.help_open) {
+        draw_help(handle, state, width, height);
+    }
+    gui.end(handle);
+}
+
+fn draw_sidebar(handle: u64, state: model.AppState, height: f64, selected: usize) {
+    let surface = model.theme_surface(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let accent = model.theme_accent(state);
+    let border = model.theme_border(state);
+    gui.rect(handle, 0.0, 0.0, SIDEBAR, height, surface);
+    gui.line(handle, SIDEBAR, 0.0, SIDEBAR, height, 1.0, border);
+    gui.round_rect(handle, 20.0, 20.0, 40.0, 40.0, 12.0, accent);
+    gui.text_center(handle, 20.0, 22.0, 40.0, 20.0, 0xffffffffu32, "C");
+    gui.text(handle, 72.0, 24.0, 17.0, text, "Cerulean");
+    gui.text(handle, 72.0, 44.0, 11.0, muted, "command center");
+    gui.text(handle, 20.0, 98.0, 10.0, muted, "WORKSPACE");
+    var i: usize = 0;
+    while (i < 5) {
+        let y = 118.0 + nav_offset(i);
+        let active = i == selected;
+        if (active) {
+            gui.round_rect(handle, 14.0, y - 8.0, SIDEBAR - 28.0, 40.0, 10.0, model.theme_surface_alt(state));
+            gui.rect(handle, 14.0, y - 2.0, 3.0, 28.0, accent);
+        }
+        gui.circle(handle, 34.0, y + 12.0, 5.0, if (active) {
+            accent
+        } else {
+            muted
+        });
+        gui.text(handle, 50.0, y + 2.0, 13.0, if (active) {
+            text
+        } else {
+            muted
+        }, nav_title(i));
+        i += 1;
+    }
+    gui.text(handle, 20.0, height - 150.0, 10.0, muted, "ACTIVE AGENT");
+    gui.round_rect(handle, 16.0, height - 128.0, SIDEBAR - 32.0, 66.0, 12.0, model.theme_surface_alt(state));
+    gui.circle(handle, 34.0, height - 95.0, 8.0, 0x2ec4b6ffu32);
+    gui.text(handle, 50.0, height - 108.0, 13.0, text, "atlas");
+    gui.text(handle, 50.0, height - 90.0, 10.0, muted, "ownership checker");
+    gui.round_rect(handle, 50.0, height - 76.0, 126.0, 5.0, 2.0, model.theme_border(state));
+    gui.round_rect(handle, 50.0, height - 76.0, 98.0, 5.0, 2.0, 0x4cc9f0ffu32);
+    gui.text(handle, 20.0, height - 36.0, 10.0, muted, "v0.1.0  ·  LLVM");
+}
+
+fn nav_offset(index: usize) -> f64 {
+    return match (index) {
+        0 => 0.0,
+        1 => 52.0,
+        2 => 104.0,
+        3 => 156.0,
+        _ => 208.0,
+    };
+}
+
+fn nav_title(index: usize) -> Text {
+    return match (index) {
+        0 => "Dashboard",
+        1 => "Agents",
+        2 => "Builds",
+        3 => "Packages",
+        _ => "Settings",
+    };
+}
+
+fn draw_topbar(handle: u64, state: model.AppState, width: f64) {
+    let surface = model.theme_surface(state);
+    let text = model.theme_text(state);
+    let muted = model.theme_muted(state);
+    let border = model.theme_border(state);
+    let accent = model.theme_accent(state);
+    gui.rect(handle, SIDEBAR, 0.0, width - SIDEBAR, TOP, surface);
+    gui.line(handle, SIDEBAR, TOP, width, TOP, 1.0, border);
+    gui.round_rect(handle, SIDEBAR + 24.0, 18.0, 360.0, 36.0, 10.0, model.theme_surface_alt(state));
+    gui.text(handle, SIDEBAR + 40.0, 27.0, 12.0, if (state.search.is_empty()) {
+        muted
+    } else {
+        text
+    }, if (state.search.is_empty()) {
+        "Search commands, files, agents..."
+    } else {
+        state.search
+    });
+    gui.text(handle, width - 300.0, 27.0, 11.0, muted, "Ctrl K  palette");
+    gui.round_rect(handle, width - 184.0, 18.0, 76.0, 36.0, 10.0, model.theme_surface_alt(state));
+    gui.text_center(handle, width - 184.0, 27.0, 76.0, 11.0, accent, "theme");
+    gui.round_rect(handle, width - 96.0, 18.0, 64.0, 36.0, 10.0, accent);
+    gui.text_center(handle, width - 96.0, 27.0, 64.0, 11.0, 0xffffffffu32, "new");
+}
+
+fn draw_heading(handle: u64, state: model.AppState, x: f64, width: f64) {
+    let text = model.theme_text(state);
+    let muted = model.theme_muted(state);
+    gui.text(handle, x, 98.0, 25.0, text, model.view_title(state));
+    gui.text(handle, x, 130.0, 11.0, muted, "A live, native view of agent work, build health, and capability policy.");
+    gui.text(handle, x + width - 180.0, 102.0, 11.0, model.theme_accent(state), if (state.tick % 2 == 0) {
+        "* live"
+    } else {
+        "o live"
+    });
+    gui.text(handle, x + width - 74.0, 102.0, 11.0, muted, f"tick {state.tick}");
+}
+
+fn draw_dashboard(handle: u64, state: model.AppState, x: f64, width: f64, height: f64) {
+    let gap = 14.0;
+    let card_w = (width - gap * 3.0) / 4.0;
+    var i: usize = 0;
+    while (i < 4) {
+        draw_metric_card(handle, state, x + metric_offset(i, card_w, gap), 158.0, card_w, 112.0, i);
+        i += 1;
+    }
+    draw_chart(handle, state, x, 292.0, width * 0.62 - 12.0, 218.0);
+    draw_agent_panel(handle, state, x + width * 0.62, 292.0, width * 0.38 - 4.0, 218.0);
+    draw_event_panel(handle, state, x, 528.0, width, height - 566.0);
+}
+
+fn metric_offset(index: usize, card_w: f64, gap: f64) -> f64 {
+    return match (index) {
+        0 => 0.0,
+        1 => card_w + gap,
+        2 => (card_w + gap) * 2.0,
+        _ => (card_w + gap) * 3.0,
+    };
+}
+
+fn draw_metric_card(handle: u64, state: model.AppState, x: f64, y: f64, w: f64, h: f64, index: usize) {
+    let metric = model.metric_at(state, index);
+    let surface = model.theme_surface(state);
+    let alt = model.theme_surface_alt(state);
+    let text = model.theme_text(state);
+    let muted = model.theme_muted(state);
+    gui.round_rect(handle, x, y, w, h, 14.0, surface);
+    gui.rect(handle, x, y, 4.0, h, metric.accent);
+    gui.text(handle, x + 18.0, y + 16.0, 11.0, muted, metric.label);
+    gui.text(handle, x + 18.0, y + 38.0, 26.0, text, f"{metric.value}{metric.suffix}");
+    gui.round_rect(handle, x + 18.0, y + 78.0, 54.0, 20.0, 7.0, alt);
+    gui.text(handle, x + 25.0, y + 81.0, 10.0, if (metric.delta >= 0) {
+        0x2ec4b6ffu32
+    } else {
+        0xf72585ffu32
+    }, model.format_delta(metric.delta));
+    gui.text(handle, x + 82.0, y + 81.0, 10.0, muted, "vs last week");
+}
+
+fn draw_chart(handle: u64, state: model.AppState, x: f64, y: f64, w: f64, h: f64) {
+    let surface = model.theme_surface(state);
+    let muted = model.theme_muted(state);
+    let border = model.theme_border(state);
+    let text = model.theme_text(state);
+    let accent = model.theme_accent(state);
+    gui.round_rect(handle, x, y, w, h, 14.0, surface);
+    gui.text(handle, x + 18.0, y + 16.0, 14.0, text, "Build throughput");
+    gui.text(handle, x + w - 116.0, y + 18.0, 10.0, muted, "last 20 samples");
+    var grid: i32 = 0;
+    while (grid < 4) {
+        let gy = y + 58.0 + (grid as f64) * ((h - 92.0) / 3.0);
+        gui.line(handle, x + 18.0, gy, x + w - 18.0, gy, 1.0, border);
+        grid += 1;
+    }
+    let count = state.history.len();
+    var i: usize = 1;
+    while (i < count) {
+        let px = x + 18.0 + (usize_f(i) / (usize_f(count) - 1.0)) * (w - 36.0);
+        let prev = x + 18.0 + (usize_f(i - 1) / (usize_f(count) - 1.0)) * (w - 36.0);
+        let py = y + h - 26.0 - ((model.history_at(state, i - 1) as f64) / 100.0) * (h - 92.0);
+        let cy = y + h - 26.0 - ((model.history_at(state, i) as f64) / 100.0) * (h - 92.0);
+        gui.line(handle, prev, py, px, cy, 2.0, accent);
+        i += 1;
+    }
+    gui.round_rect(handle, x + w - 80.0, y + h - 34.0, 62.0, 18.0, 6.0, model.theme_surface_alt(state));
+    gui.text(handle, x + w - 72.0, y + h - 31.0, 10.0, muted, "+18.4%");
+}
+
+fn draw_agent_panel(handle: u64, state: model.AppState, x: f64, y: f64, w: f64, h: f64) {
+    let surface = model.theme_surface(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let border = model.theme_border(state);
+    gui.round_rect(handle, x, y, w, h, 14.0, surface);
+    gui.text(handle, x + 18.0, y + 16.0, 14.0, text, "Agent fleet");
+    gui.text(handle, x + w - 72.0, y + 18.0, 10.0, muted, "12 online");
+    var i: usize = 0;
+    while (i < 4) {
+        let agent = model.agent_at(state, i);
+        let row_y = y + 48.0 + usize_f(i) * 40.0;
+        gui.circle(handle, x + 26.0, row_y + 10.0, 4.0, if (agent.healthy) {
+            0x2ec4b6ffu32
+        } else {
+            0xf72585ffu32
+        });
+        gui.text(handle, x + 40.0, row_y + 2.0, 11.0, text, agent.name);
+        gui.text(handle, x + 100.0, row_y + 2.0, 10.0, muted, agent.phase);
+        gui.round_rect(handle, x + 40.0, row_y + 20.0, w - 70.0, 4.0, 2.0, border);
+        gui.round_rect(handle, x + 40.0, row_y + 20.0, (w - 70.0) * ((agent.progress as f64) / 100.0), 4.0, 2.0, model.theme_accent(state));
+        i += 1;
+    }
+}
+
+fn draw_event_panel(handle: u64, state: model.AppState, x: f64, y: f64, w: f64, h: f64) {
+    let surface = model.theme_surface(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let border = model.theme_border(state);
+    gui.round_rect(handle, x, y, w, h, 14.0, surface);
+    gui.text(handle, x + 18.0, y + 16.0, 14.0, text, "Live events");
+    gui.text(handle, x + w - 122.0, y + 18.0, 10.0, muted, "scroll to inspect");
+    var i: usize = 0;
+    while (i < state.events.len() && i < 6) {
+        let event = model.event_at(state, i);
+        let row_y = y + 50.0 + usize_f(i) * 28.0 - state.scroll * 0.4;
+        if (row_y > y + 42.0 && row_y < y + h - 12.0) {
+            gui.circle(handle, x + 24.0, row_y + 5.0, 3.0, model.level_color(event.level));
+            gui.text(handle, x + 36.0, row_y - 1.0, 10.0, muted, f"#{event.tick}");
+            gui.text(handle, x + 78.0, row_y - 1.0, 11.0, if (event.level == "warn") {
+                0xffb703ffu32
+            } else {
+                text
+            }, event.text);
+        }
+        i += 1;
+    }
+    gui.line(handle, x + 18.0, y + h - 12.0, x + w - 18.0, y + h - 12.0, 1.0, border);
+}
+
+fn draw_agents(handle: u64, state: model.AppState, x: f64, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let alt = model.theme_surface_alt(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let good = 0x2ec4b6ffu32;
+    let bad = 0xf72585ffu32;
+    let card_w = (width - 16.0) / 2.0;
+    var i: usize = 0;
+    while (i < state.agents.len()) {
+        let agent = model.agent_at(state, i);
+        let col = i % 2;
+        let row = i / 2;
+        let cx = x + (usize_f(col) * (card_w + 16.0));
+        let cy = 174.0 + usize_f(row) * 172.0;
+        gui.round_rect(handle, cx, cy, card_w, 156.0, 14.0, surface);
+        if (i == state.selected_agent) {
+            gui.round_rect(handle, cx, cy, card_w, 156.0, 14.0, color_alpha(model.theme_accent(state), 24));
+        }
+        gui.circle(handle, cx + 26.0, cy + 28.0, 9.0, if (agent.healthy) {
+            good
+        } else {
+            bad
+        });
+        gui.text(handle, cx + 44.0, cy + 16.0, 14.0, text, agent.name);
+        gui.text(handle, cx + 44.0, cy + 35.0, 10.0, muted, f"{agent.role} · {agent.phase}");
+        gui.text(handle, cx + 18.0, cy + 64.0, 10.0, muted, "progress");
+        gui.text(handle, cx + card_w - 48.0, cy + 64.0, 10.0, text, f"{agent.progress}%");
+        gui.round_rect(handle, cx + 18.0, cy + 82.0, card_w - 36.0, 7.0, 3.0, model.theme_border(state));
+        gui.round_rect(handle, cx + 18.0, cy + 82.0, (card_w - 36.0) * ((agent.progress as f64) / 100.0), 7.0, 3.0, if (agent.healthy) {
+            good
+        } else {
+            bad
+        });
+        gui.round_rect(handle, cx + 18.0, cy + 104.0, 126.0, 28.0, 8.0, alt);
+        gui.text(handle, cx + 30.0, cy + 112.0, 10.0, muted, f"{model.format_tokens(agent.tokens)} tokens");
+        gui.text(handle, cx + card_w - 90.0, cy + 112.0, 10.0, if (agent.healthy) {
+            good
+        } else {
+            bad
+        }, if (agent.healthy) {
+            "healthy"
+        } else {
+            "attention"
+        });
+        i += 1;
+    }
+    let detail_y = 174.0 + (usize_f((state.agents.len() + 1) / 2) * 172.0) + 16.0;
+    if (detail_y < height - 80.0) {
+        gui.round_rect(handle, x, detail_y, width, height - detail_y - 54.0, 14.0, surface);
+        let agent = model.agent_at(state, state.selected_agent);
+        gui.text(handle, x + 20.0, detail_y + 18.0, 12.0, text, f"Selected: {agent.name}");
+        gui.text(handle, x + 20.0, detail_y + 42.0, 11.0, muted, "The agent is operating under a least-authority policy with a scoped Fs capability.");
+        gui.round_rect(handle, x + 20.0, detail_y + 72.0, 116.0, 28.0, 8.0, alt);
+        gui.text(handle, x + 32.0, detail_y + 80.0, 10.0, muted, "open trace");
+    }
+}
+
+fn draw_builds(handle: u64, state: model.AppState, x: f64, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let alt = model.theme_surface_alt(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    gui.round_rect(handle, x, 168.0, width, height - 222.0, 14.0, surface);
+    gui.text(handle, x + 18.0, 188.0, 10.0, muted, "BUILD");
+    gui.text(handle, x + 130.0, 188.0, 10.0, muted, "TARGET");
+    gui.text(handle, x + 360.0, 188.0, 10.0, muted, "STATUS");
+    gui.text(handle, x + 470.0, 188.0, 10.0, muted, "DURATION");
+    gui.text(handle, x + 610.0, 188.0, 10.0, muted, "CACHE");
+    gui.line(handle, x + 18.0, 208.0, x + width - 18.0, 208.0, 1.0, model.theme_border(state));
+    var i: usize = 0;
+    while (i < state.builds.len()) {
+        let build = model.build_at(state, i);
+        let row_y = 224.0 + usize_f(i) * 46.0;
+        if (i == state.selected_build) {
+            gui.round_rect(handle, x + 10.0, row_y - 8.0, width - 20.0, 38.0, 8.0, alt);
+            gui.rect(handle, x + 10.0, row_y - 4.0, 3.0, 30.0, model.theme_accent(state));
+        }
+        gui.text(handle, x + 20.0, row_y, 11.0, text, build.id);
+        gui.text(handle, x + 130.0, row_y, 11.0, muted, build.target);
+        gui.circle(handle, x + 365.0, row_y + 6.0, 4.0, model.status_color(build.status));
+        gui.text(handle, x + 378.0, row_y, 11.0, model.status_color(build.status), build.status);
+        gui.text(handle, x + 470.0, row_y, 11.0, muted, f"{build.millis} ms");
+        gui.text(handle, x + 610.0, row_y, 11.0, muted, if (build.cached) {
+            "hit"
+        } else {
+            "miss"
+        });
+        i += 1;
+    }
+    let detail = model.build_at(state, state.selected_build);
+    gui.text(handle, x + 20.0, height - 92.0, 11.0, muted, f"selected {detail.id} · {detail.target} · hash sha256:{detail.id}");
+}
+
+fn draw_packages(handle: u64, state: model.AppState, x: f64, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let accent = model.theme_accent(state);
+    let alt = model.theme_surface_alt(state);
+    gui.round_rect(handle, x, 168.0, width, height - 222.0, 14.0, surface);
+    gui.text(handle, x + 18.0, 188.0, 10.0, muted, "PACKAGE");
+    gui.text(handle, x + 238.0, 188.0, 10.0, muted, "VERSION");
+    gui.text(handle, x + 350.0, 188.0, 10.0, muted, "LICENSE");
+    gui.text(handle, x + 505.0, 188.0, 10.0, muted, "TRUST");
+    gui.text(handle, x + 650.0, 188.0, 10.0, muted, "STATUS");
+    gui.line(handle, x + 18.0, 208.0, x + width - 18.0, 208.0, 1.0, model.theme_border(state));
+    var i: usize = 0;
+    while (i < state.packages.len()) {
+        let package = model.package_at(state, i);
+        let row_y = 226.0 + usize_f(i) * 42.0;
+        if (i == state.selected_package) {
+            gui.round_rect(handle, x + 10.0, row_y - 8.0, width - 20.0, 34.0, 8.0, alt);
+        }
+        gui.text(handle, x + 20.0, row_y, 11.0, text, package.name);
+        gui.text(handle, x + 238.0, row_y, 11.0, muted, package.version);
+        gui.text(handle, x + 350.0, row_y, 11.0, muted, package.license);
+        gui.text(handle, x + 505.0, row_y, 11.0, if (package.trust == "verified") {
+            0x2ec4b6ffu32
+        } else if (package.trust == "review") {
+            0xffb703ffu32
+        } else {
+            accent
+        }, package.trust);
+        gui.text(handle, x + 650.0, row_y, 11.0, muted, if (package.used) {
+            "in graph"
+        } else {
+            "available"
+        });
+        i += 1;
+    }
+}
+
+fn draw_settings(handle: u64, state: model.AppState, x: f64, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let alt = model.theme_surface_alt(state);
+    let muted = model.theme_muted(state);
+    let text = model.theme_text(state);
+    let accent = model.theme_accent(state);
+    let left = width * 0.56;
+    gui.round_rect(handle, x, 168.0, left - 12.0, height - 222.0, 14.0, surface);
+    gui.text(handle, x + 20.0, 190.0, 14.0, text, "Appearance");
+    gui.text(handle, x + 20.0, 218.0, 10.0, muted, "Theme is applied to the native canvas immediately.");
+    gui.round_rect(handle, x + 20.0, 244.0, 170.0, 34.0, 9.0, alt);
+    gui.text(handle, x + 34.0, 253.0, 11.0, text, if (model.is_dark(state)) {
+        "Dark canvas"
+    } else {
+        "Light canvas"
+    });
+    gui.text(handle, x + 20.0, 302.0, 14.0, text, "Capability policy");
+    gui.text(handle, x + 20.0, 330.0, 10.0, muted, "deny net, proc · require least authority · native FFI audited");
+    gui.round_rect(handle, x + 20.0, 356.0, 220.0, 34.0, 9.0, alt);
+    gui.text(handle, x + 34.0, 365.0, 11.0, 0x2ec4b6ffu32, "policy: enforced");
+    gui.text(handle, x + 20.0, 426.0, 14.0, text, "Agent protocol");
+    gui.text(handle, x + 20.0, 454.0, 10.0, muted, "JSON-RPC after every successful check.");
+    gui.text(handle, x + 20.0, 474.0, 10.0, accent, "transport: stdio");
+    let right_x = x + left + 12.0;
+    gui.round_rect(handle, right_x, 168.0, width - left - 12.0, 220.0, 14.0, surface);
+    gui.text(handle, right_x + 20.0, 190.0, 14.0, text, "Keyboard");
+    gui.text(handle, right_x + 20.0, 220.0, 10.0, muted, "1-5  switch workspace");
+    gui.text(handle, right_x + 20.0, 242.0, 10.0, muted, "T    toggle theme");
+    gui.text(handle, right_x + 20.0, 264.0, 10.0, muted, "K    command palette");
+    gui.text(handle, right_x + 20.0, 286.0, 10.0, muted, "?    overlay help");
+    gui.text(handle, right_x + 20.0, 308.0, 10.0, muted, "Q    quit");
+    gui.round_rect(handle, x, 410.0, width, height - 464.0, 14.0, surface);
+    gui.text(handle, x + 20.0, 432.0, 14.0, text, "Build certificate");
+    gui.text(handle, x + 20.0, 460.0, 10.0, muted, "source hash  sha256:99dc9d3e7c01…   artifact  sha256:5d2a…");
+    gui.text(handle, x + 20.0, 482.0, 10.0, muted, "target x86_64-unknown-linux-gnu · llvm 21.1.8 · gtk 4.22.4");
+    gui.round_rect(handle, x + 20.0, 514.0, 132.0, 28.0, 8.0, accent);
+    gui.text_center(handle, x + 20.0, 521.0, 132.0, 10.0, 0xffffffffu32, "export report");
+}
+
+fn draw_status(handle: u64, state: model.AppState, width: f64, height: f64) {
+    let muted = model.theme_muted(state);
+    let border = model.theme_border(state);
+    gui.line(handle, SIDEBAR, height - 28.0, width, height - 28.0, 1.0, border);
+    gui.text(handle, SIDEBAR + 24.0, height - 21.0, 9.0, muted, f"{state.frame_ms} ms frame  ·  {model.format_tokens(state.total_tokens)} tokens  ·  {state.total_builds} builds");
+    gui.text(handle, width - 220.0, height - 21.0, 9.0, muted, "cerulean verify: green");
+}
+
+fn draw_palette(handle: u64, state: model.AppState, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let text = model.theme_text(state);
+    let muted = model.theme_muted(state);
+    let accent = model.theme_accent(state);
+    gui.rect(handle, 0.0, 0.0, width, height, 0x050810a0u32);
+    let px = width / 2.0 - 280.0;
+    let py = 150.0;
+    gui.round_rect(handle, px, py, 560.0, 286.0, 16.0, surface);
+    gui.text(handle, px + 22.0, py + 20.0, 16.0, text, "Command palette");
+    gui.round_rect(handle, px + 20.0, py + 54.0, 520.0, 38.0, 9.0, model.theme_surface_alt(state));
+    gui.text(handle, px + 34.0, py + 65.0, 12.0, if (state.search.is_empty()) {
+        muted
+    } else {
+        text
+    }, if (state.search.is_empty()) {
+        "Type a command or agent name"
+    } else {
+        state.search
+    });
+    gui.text(handle, px + 22.0, py + 114.0, 10.0, muted, "JUMP");
+    gui.text(handle, px + 22.0, py + 138.0, 12.0, text, "  Dashboard");
+    gui.text(handle, px + 22.0, py + 162.0, 12.0, text, "  Agents");
+    gui.text(handle, px + 22.0, py + 186.0, 12.0, text, "  Builds");
+    gui.text(handle, px + 22.0, py + 210.0, 12.0, text, "  Packages");
+    gui.text(handle, px + 292.0, py + 114.0, 10.0, muted, "ACTIONS");
+    gui.text(handle, px + 292.0, py + 138.0, 12.0, accent, "  Toggle theme");
+    gui.text(handle, px + 292.0, py + 162.0, 12.0, text, "  Run verification");
+    gui.text(handle, px + 292.0, py + 186.0, 12.0, text, "  Open build certificate");
+    gui.text(handle, px + 22.0, py + 254.0, 10.0, muted, "Esc closes  ·  Enter accepts");
+}
+
+fn draw_help(handle: u64, state: model.AppState, width: f64, height: f64) {
+    let surface = model.theme_surface(state);
+    let text = model.theme_text(state);
+    let muted = model.theme_muted(state);
+    gui.rect(handle, 0.0, 0.0, width, height, 0x050810a0u32);
+    let px = width / 2.0 - 250.0;
+    let py = 180.0;
+    gui.round_rect(handle, px, py, 500.0, 300.0, 16.0, surface);
+    gui.text(handle, px + 24.0, py + 22.0, 18.0, text, "Native desktop controls");
+    gui.text(handle, px + 24.0, py + 58.0, 11.0, muted, "This window is rendered by GTK4 and Cairo through Cerulean FFI.");
+    gui.text(handle, px + 24.0, py + 90.0, 12.0, text, "1–5     switch view");
+    gui.text(handle, px + 24.0, py + 116.0, 12.0, text, "T       toggle theme");
+    gui.text(handle, px + 24.0, py + 142.0, 12.0, text, "K       command palette");
+    gui.text(handle, px + 24.0, py + 168.0, 12.0, text, "?       this panel");
+    gui.text(handle, px + 24.0, py + 194.0, 12.0, text, "Q       quit");
+    gui.text(handle, px + 24.0, py + 232.0, 10.0, muted, "Esc closes overlays.");
+    gui.round_rect(handle, px + 24.0, py + 256.0, 100.0, 28.0, 8.0, model.theme_accent(state));
+    gui.text_center(handle, px + 24.0, py + 263.0, 100.0, 10.0, 0xffffffffu32, "close");
+}
+
+pub fn handle_event(handle: u64, state: inout model.AppState, events: u64) {
+    if (events & gui.EVENT_KEY != 0) {
+        let key = gui.take_key(handle);
+        if (key == 65307) {
+            model.close_overlays(inout state);
+        } else if (key == 107 && !state.palette_open) {
+            model.palette_open(inout state);
+        } else if (key == 63) {
+            model.toggle_help(inout state);
+        } else if (key == 116) {
+            model.toggle_theme(inout state);
+        } else if (key == 113) {
+            gui.request_close(handle);
+        } else if (key == 49) {
+            model.set_view(inout state, 0);
+        } else if (key == 50) {
+            model.set_view(inout state, 1);
+        } else if (key == 51) {
+            model.set_view(inout state, 2);
+        } else if (key == 52) {
+            model.set_view(inout state, 3);
+        } else if (key == 53) {
+            model.set_view(inout state, 4);
+        } else if (state.palette_open && key == 65288) {
+            model.backspace_search(inout state);
+        } else if (state.palette_open && key == 65293) {
+            model.palette_open(inout state);
+        } else if (state.palette_open) {
+            let character = key_text(key);
+            if (!character.is_empty()) {
+                model.append_search(inout state, character);
+            }
+        }
+    }
+    if (events & gui.EVENT_PRESS != 0) {
+        let x = gui.click_x(handle);
+        let y = gui.click_y(handle);
+        handle_click(handle, inout state, x, y);
+    }
+    if (events & gui.EVENT_SCROLL != 0) {
+        model.scroll_events(inout state, gui.scroll_y(handle));
+    }
+}
+
+fn handle_click(_handle: u64, state: inout model.AppState, x: f64, y: f64) {
+    if (state.palette_open) {
+        if (y > 150.0 && y < 436.0 && x > 300.0 && x < 860.0) {
+            return;
+        }
+        model.palette_open(inout state);
+        return;
+    }
+    if (state.help_open) {
+        model.toggle_help(inout state);
+        return;
+    }
+    if (y < TOP) {
+        if (x > 760.0 && x < 860.0) {
+            model.toggle_theme(inout state);
+        }
+        return;
+    }
+    if (x < SIDEBAR) {
+        if (y >= 110.0 && y < 158.0) {
+            model.set_view(inout state, 0);
+        } else if (y >= 162.0 && y < 210.0) {
+            model.set_view(inout state, 1);
+        } else if (y >= 214.0 && y < 262.0) {
+            model.set_view(inout state, 2);
+        } else if (y >= 266.0 && y < 314.0) {
+            model.set_view(inout state, 3);
+        } else if (y >= 318.0 && y < 366.0) {
+            model.set_view(inout state, 4);
+        }
+        return;
+    }
+    let view = model.view_index(state);
+    match (view) {
+        1 => {
+            if (y > 174.0 && y < 500.0) {
+                let row = f64_index((y - 174.0) / 172.0);
+                let col = if (x > 700.0) {
+                    1
+                } else {
+                    0
+                };
+                select_agent_click(inout state, row, col);
+            }
+        },
+        2 => {
+            if (y > 216.0 && y < 216.0 + 46.0 * 6.0) {
+                let row = f64_index((y - 216.0) / 46.0);
+                select_build_index(inout state, row);
+            }
+        },
+        3 => {
+            if (y > 216.0 && y < 216.0 + 42.0 * 5.0) {
+                let row = f64_index((y - 216.0) / 42.0);
+                select_package_index(inout state, row);
+            }
+        },
+        4 => {
+            if (y > 244.0 && y < 278.0) {
+                model.toggle_theme(inout state);
+            }
+        },
+        _ => {
+        },
+    }
+}
+
+fn select_agent_click(state: inout model.AppState, row: i32, col: i32) {
+    if (row < 0) {
+        return;
+    }
+    let index_value = row * 2 + col;
+    model.select_agent(inout state, index(index_value));
+}
+
+fn select_build_index(state: inout model.AppState, row: i32) {
+    if (row >= 0) {
+        model.select_build(inout state, index(row));
+    }
+}
+
+fn select_package_index(state: inout model.AppState, row: i32) {
+    if (row >= 0) {
+        model.select_package(inout state, index(row));
+    }
+}
+
+pub fn key_text(key: u32) -> Text {
+    if (key < 32u32 || key > 126u32) {
+        return "";
+    }
+    var buffer = Bytes.new();
+    unsafe "the keyval is range-checked to printable ASCII before truncation" {
+        buffer.push(key as! u8);
+    }
+    return match (Text.from_utf8(buffer)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+pub fn self_test() -> bool {
+    let state = model.new_state();
+    if (gui.EVENT_KEY != 16) {
+        return false;
+    }
+    if (state.agents.len() != 5) {
+        return false;
+    }
+    return true;
+}

@@ -170,6 +170,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0806` | Invalid manifest | No |
 | `E0807` | Foreign source/header changed without cache invalidation | Yes |
 | `E0808` | Policy/feature mismatch across target | No |
+| `E0809` | Construct is not supported by the selected backend | No |
 
 ## Foreign toolchain diagnostics
 

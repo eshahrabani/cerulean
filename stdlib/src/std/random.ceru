@@ -1,0 +1,47 @@
+module std.random;
+
+foreign "c" random {
+    link "m";
+    pub fn ceru_random_byte(value: u64) -> u8;
+    code C
+    unsigned char ceru_random_byte(uint64_t value) {
+        return (unsigned char)(value & 255ULL);
+    }
+    end C
+}
+
+pub fn next_bounded(rng: Rng, bound: u64) -> u64
+  requires bound > 0
+{
+    return rng.next_u64() % bound;
+}
+
+pub fn shuffle_i64(rng: Rng, values: inout List[i64]) {
+    var i = values.len();
+    while (i > 1) {
+        i -= 1;
+        let pick = next_bounded(rng, (i + 1) as u64) as usize;
+        let a = values.get(i) ?? 0;
+        let b = values.get(pick) ?? 0;
+        values.set(i, b);
+        values.set(pick, a);
+    }
+}
+
+pub fn choose(rng: Rng, count: usize) -> usize
+  requires count > 0
+{
+    return next_bounded(rng, count as u64) as usize;
+}
+
+pub fn bytes(rng: Rng, count: usize) -> Bytes {
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < count) {
+        unsafe "ceru_random_byte truncates an integer to one byte without retaining state" {
+            out.push(random.ceru_random_byte(rng.next_u64() % 256));
+        }
+        i += 1;
+    }
+    return out;
+}

@@ -139,6 +139,13 @@ class Loader:
         self._queue: list[ModuleInfo] = []
 
     def load(self, paths: list[str]) -> ProgramInfo:
+        # The standard library is a source tree shipped with the compiler.
+        # It is searched only when a user module imports a `std.*` module; it
+        # is never silently injected into the program graph.
+        stdlib_env = os.environ.get("CERULEAN_STDLIB")
+        stdlib_root = Path(stdlib_env).resolve() if stdlib_env else Path(__file__).resolve().parents[2] / "stdlib"
+        if stdlib_root.is_dir():
+            self.roots.append(stdlib_root)
         files: list[Path] = []
         for raw in paths or ["."]:
             p = Path(raw)

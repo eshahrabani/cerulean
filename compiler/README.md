@@ -3,13 +3,16 @@
 This directory contains the v0.1 reference implementation of Cerulean: a
 complete lexer, parser, canonical formatter, name resolver, type checker,
 ownership/borrow checker, capability checker, contract checker, test/property
-runner, and reference interpreter with C/C++ foreign-block execution.
+runner, reference interpreter, source standard library, and native LLVM IR/C
+backends with C/C++ foreign-block execution.
 
 It is a **bring-up implementation**, not a claim of full conformance. It is
 written in Python 3 with no third-party runtime dependencies. The front end
 implements the normative grammar and emits the normative diagnostics JSON.
-Execution uses the typed AST interpreter; a native LLVM/C/WASM backend has not
-been built yet.
+Execution uses the typed AST interpreter by default. `ceru build` lowers the
+checked AST to LLVM IR, assembles it with `llc`, and links a checked-in C
+runtime; the portable C backend remains available with `--backend c`. WASM and
+the full manifest/lockfile build system are not implemented.
 
 ## Running
 
@@ -21,6 +24,11 @@ From the repository root:
 ./ceru run examples/hello.ceru
 ./ceru test examples/contracts.ceru
 ./ceru verify examples
+./ceru build examples/hello.ceru --out build/hello
+./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
+./ceru run examples/hello.ceru --native
+./ceru build examples/gui_studio --out build/gui-studio
+./ceru build examples/gui_studio --out build/gui-studio --backend c
 ```
 
 The launcher adds `compiler/` to `sys.path`; no installation step is needed.
@@ -44,6 +52,10 @@ compiler/
     check.py        names, types, ownership, contracts, capabilities
     interp.py       typed-AST interpreter, contracts, tests, properties
     ffi.py          C/C++/asm shared-object FFI through ctypes
+    llvmbackend.py  checked AST -> textual LLVM IR -> llc object -> native link
+    cbackend.py     portable C code generation and executable build driver
+    pkgconfig.py    native foreign-library include/link flag discovery
+    runtime/        C runtime and LLVM handle ABI used by generated executables
     driver.py       shared analyze/verify report construction
     cli.py          `ceru` command line and JSON-RPC agent subset
   tests/            unittest suite and schema validation
@@ -55,7 +67,7 @@ compiler/
 |---|---|
 | `ceru check [paths] [--json]` | implemented |
 | `ceru fmt [paths] [--check]` | implemented |
-| `ceru run <file>` | implemented through the interpreter; C/C++ foreign blocks compile with the host compiler |
+| `ceru run <file> [--native]` | interpreter by default; `--native` builds and runs the C-backend executable; C/C++ foreign blocks compile with the host compiler |
 | `ceru test [paths] [--json] [--filter] [--seed]` | implemented |
 | `ceru verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
 | `ceru fix [--dry-run] [--safe] [--all]` | implemented for structured fixes emitted by the checker |
@@ -64,14 +76,15 @@ compiler/
 | `ceru context --for SYMBOL [--budget N]` | implemented |
 | `ceru impact --since REV` | conservative module/caller/test impact set |
 | `ceru audit [--json]` | implemented inventory |
-| `ceru build [--out FILE] [--repro]` | emits deterministic typed IR and hashes; no native artifact |
+| `ceru build [--out FILE] [--emit exe\|c\|llvm\|ir] [--backend llvm\|c] [--repro]` | LLVM IR backend by default (executable + manifest); `--emit llvm` writes textual LLVM IR; `--emit c` writes generated C; `--emit ir` writes deterministic typed IR; `--backend c` selects the portable C backend |
 | `ceru checkpoint` / `ceru restore` | implemented over `.ceru/checkpoints` |
 | `ceru agent` | JSON-RPC subset: check, verify, context, type_at, borrow_state, valid_next, capabilities, explain, fix, impact |
 | `ceru doctor` | toolchain/status report |
 
 `ceru verify` performs format, parse, name, type, ownership, capability,
 contract, test, and policy checks. `ceru run` and `ceru test` run the same
-front-end checks before executing anything.
+front-end checks before executing anything. `ceru run --native` builds the
+LLVM backend executable and runs it.
 
 ## Supported subset and deviations
 
@@ -85,7 +98,7 @@ following observed support, not full conformance:
 | 2 — ownership | Implemented subset: places, moves, `inout`/`take`, `&place` views with last-use extents, definite initialization, borrow conflicts, no returned/stored views. `Drop` execution and full field-granular move tracking are not implemented. |
 | 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. No SMT proving; attenuation widening is not statically checked. |
 | 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
-| 5 — build/determinism | Partial: deterministic typed IR, source/artifact hashes, and reproducible `build --repro` comparisons; no manifest/lockfile, native backend, or incremental cache. |
+| 5 — build/determinism | Partial: LLVM IR and C executable generation, deterministic generated IR/C, source/artifact/runtime hashes, manifests, and reproducible `build --repro` comparisons; no WASM backend, package manifest/lockfile system, or incremental cache. |
 | 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic. |
 
 Other known deviations:
@@ -98,11 +111,23 @@ Other known deviations:
   interpreter.
 - Async/task execution is sequential; there is no executor or data-race
   analysis beyond the explicit `Send`/`Sync` tables.
-- The runtime provides real `Fs`, `Clock`, `Rng`, `Env`, `Args`, and `Stdin`
-  capability handles; `Net` and `Proc` return explicit errors. Tests receive
-  fake handles constructed by test code.
-- Build artifacts are not executables. `ceru run` always re-checks and
-  interprets the source.
+- The interpreter runtime provides real `Fs`, `Clock`, `Rng`, `Env`, `Args`,
+  and `Stdin` capability handles; `Net` and `Proc` return explicit errors.
+  Tests receive fake handles constructed by test code.
+- The native runtime implements `Fs`, `Args`, `Clock`, `Rng`, `Env`, `Stdin`,
+  and `Proc`; `Net` remains an explicit unimplemented capability. Fake
+  capabilities remain interpreter-only.
+- `ceru build` produces an executable for the core language, interfaces with
+  runtime dispatch, closures, structured task scopes, collections, and C/C++
+  foreign modules. The LLVM and C backends use the same dynamic runtime
+  representation; closures and task scopes execute sequentially, and there is
+  no native parallel executor. `ceru run` still defaults to the interpreter;
+  use `ceru run --native` to exercise the generated executable.
+- The source standard library lives under `stdlib/src/std/`. It includes core
+  utilities, math, text, collections, sorting, encoding, paths, IO/FS, time,
+  randomness, environment/args, processes, JSON, logging, testing, and GTK4
+  GUI bindings. `examples/gui_studio/` is a native GTK4 dashboard written in
+  Cerulean and built through the same LLVM pipeline.
 
 ## Tests
 
@@ -113,9 +138,22 @@ python3 -m unittest discover -s compiler/tests -v
 The suite covers lexer/parser spans, raw blocks, formatter idempotence and
 comment preservation, module/import cycles, visibility, type inference,
 ownership and borrow diagnostics, contract/capability checks, interpreter
-execution, property shrinking, C and C++ FFI, CLI JSON, diagnostics/verify
-schema validation, fixing, context, caps, audit, build determinism, agent RPC,
-and checkpoint/restore.
+execution, property shrinking, C and C++ FFI, LLVM and C native executable build/run,
+CLI JSON, diagnostics/verify schema validation, fixing, context, caps, audit,
+build determinism, LLVM IR/native execution and differential C/LLVM output,
+standard-library behavior, GTK4 GUI build/self-test, agent RPC, and
+checkpoint/restore. The GUI and stdlib tests are skipped when their host
+libraries are unavailable.
 
 `jsonschema` and `referencing` are used by tests when available; they are not
 runtime dependencies.
+
+## Standard library and native backends
+
+`stdlib/src/std/` is loaded on demand when a source imports `std.*`. `std.gui`
+links GTK4/Cairo through `pkg-config`; `std.math` links `libm`. Native
+foreign modules declare includes and link names in their `foreign` block. The
+LLVM backend emits one textual module, assembles it with `llc`
+(`-relocation-model=pic`), compiles the runtime and foreign C/C++ units with
+the host toolchain, and links the final executable. `--emit llvm` exposes the
+module for inspection and tooling.

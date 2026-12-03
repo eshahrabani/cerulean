@@ -1,0 +1,18 @@
+module std.log;
+
+pub fn write(clock: Clock, level: Text, message: Text) {
+    let current = clock.now();
+    eprint(f"[{current.nanos}] {level} {message}");
+}
+
+pub fn info(clock: Clock, message: Text) {
+    write(clock, "INFO", message);
+}
+
+pub fn warn(clock: Clock, message: Text) {
+    write(clock, "WARN", message);
+}
+
+pub fn error(clock: Clock, message: Text) {
+    write(clock, "ERROR", message);
+}

@@ -1,0 +1,492 @@
+module model;
+
+pub enum View {
+    Dashboard,
+    Agents,
+    Builds,
+    Packages,
+    Settings,
+}
+
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+pub struct Metric {
+    pub label: Text,
+    pub value: i64,
+    pub suffix: Text,
+    pub delta: i32,
+    pub accent: u32,
+}
+
+pub struct Agent {
+    pub name: Text,
+    pub role: Text,
+    pub progress: i32,
+    pub phase: Text,
+    pub tokens: i64,
+    pub healthy: bool,
+}
+
+pub struct Build {
+    pub id: Text,
+    pub target: Text,
+    pub status: Text,
+    pub millis: i64,
+    pub cached: bool,
+}
+
+pub struct Package {
+    pub name: Text,
+    pub version: Text,
+    pub license: Text,
+    pub trust: Text,
+    pub used: bool,
+}
+
+pub struct Event {
+    pub tick: usize,
+    pub level: Text,
+    pub text: Text,
+}
+
+pub struct AppState {
+    pub view: View,
+    pub theme: Theme,
+    pub metrics: List[Metric],
+    pub agents: List[Agent],
+    pub builds: List[Build],
+    pub packages: List[Package],
+    pub events: List[Event],
+    pub history: List[i32],
+    pub selected_agent: usize,
+    pub selected_build: usize,
+    pub selected_package: usize,
+    pub search: Text,
+    pub palette_open: bool,
+    pub help_open: bool,
+    pub tick: usize,
+    pub frame_ms: i32,
+    pub total_builds: i64,
+    pub total_tokens: i64,
+    pub scroll: f64,
+}
+
+pub fn new_state() -> AppState {
+    return AppState { view: View.Dashboard, theme: Theme.Dark, metrics: demo_metrics(), agents: demo_agents(), builds: demo_builds(), packages: demo_packages(), events: demo_events(), history: demo_history(), selected_agent: 0, selected_build: 0, selected_package: 0, search: "", palette_open: false, help_open: false, tick: 0, frame_ms: 16, total_builds: 1842, total_tokens: 48200000, scroll: 0.0 };
+}
+
+fn demo_metrics() -> List[Metric] {
+    var out: List[Metric] = List.new();
+    out.push(Metric { label: "Build success", value: 98, suffix: "%", delta: 2, accent: 0x4cc9f0ffu32 });
+    out.push(Metric { label: "Agent turns", value: 1284, suffix: "", delta: 12, accent: 0x7b61ffffu32 });
+    out.push(Metric { label: "Median latency", value: 142, suffix: "ms", delta: -9, accent: 0x2ec4b6ffu32 });
+    out.push(Metric { label: "Open risks", value: 3, suffix: "", delta: -1, accent: 0xf72585ffu32 });
+    return out;
+}
+
+fn demo_agents() -> List[Agent] {
+    var out: List[Agent] = List.new();
+    out.push(Agent { name: "atlas", role: "compiler", progress: 78, phase: "ownership checker", tokens: 182000, healthy: true });
+    out.push(Agent { name: "kepler", role: "runtime", progress: 64, phase: "LLVM lowering", tokens: 226000, healthy: true });
+    out.push(Agent { name: "iris", role: "ui", progress: 91, phase: "dashboard polish", tokens: 94000, healthy: true });
+    out.push(Agent { name: "orion", role: "verification", progress: 43, phase: "property shrinking", tokens: 310000, healthy: false });
+    out.push(Agent { name: "vega", role: "docs", progress: 12, phase: "context packets", tokens: 48000, healthy: true });
+    return out;
+}
+
+fn demo_builds() -> List[Build] {
+    var out: List[Build] = List.new();
+    out.push(Build { id: "b-4092", target: "x86_64-linux", status: "passed", millis: 842, cached: false });
+    out.push(Build { id: "b-4091", target: "wasm32", status: "passed", millis: 392, cached: true });
+    out.push(Build { id: "b-4090", target: "aarch64-linux", status: "failed", millis: 1280, cached: false });
+    out.push(Build { id: "b-4089", target: "x86_64-linux", status: "passed", millis: 764, cached: false });
+    out.push(Build { id: "b-4088", target: "x86_64-linux", status: "passed", millis: 219, cached: true });
+    out.push(Build { id: "b-4087", target: "wasm32", status: "failed", millis: 1661, cached: false });
+    return out;
+}
+
+fn demo_packages() -> List[Package] {
+    var out: List[Package] = List.new();
+    out.push(Package { name: "serde-compat", version: "1.2.0", license: "MIT", trust: "verified", used: true });
+    out.push(Package { name: "gtk4", version: "4.22.4", license: "LGPL-2.1", trust: "native", used: true });
+    out.push(Package { name: "cairo", version: "1.18.4", license: "LGPL-2.1", trust: "native", used: true });
+    out.push(Package { name: "llvm", version: "21.1.8", license: "Apache-2.0", trust: "toolchain", used: true });
+    out.push(Package { name: "crypto-core", version: "0.9.1", license: "Apache-2.0", trust: "review", used: false });
+    return out;
+}
+
+fn demo_events() -> List[Event] {
+    var out: List[Event] = List.new();
+    out.push(Event { tick: 0, level: "info", text: "workspace restored from checkpoint 7f2a" });
+    out.push(Event { tick: 0, level: "pass", text: "ownership checker: 0 findings" });
+    out.push(Event { tick: 0, level: "warn", text: "orion is waiting on a property counterexample" });
+    out.push(Event { tick: 0, level: "info", text: "LLVM module emitted 47 native functions" });
+    return out;
+}
+
+fn demo_history() -> List[i32] {
+    var out: List[i32] = List.new();
+    out.push(42);
+    out.push(48);
+    out.push(44);
+    out.push(56);
+    out.push(64);
+    out.push(58);
+    out.push(61);
+    out.push(70);
+    out.push(68);
+    out.push(75);
+    out.push(72);
+    out.push(80);
+    out.push(84);
+    out.push(81);
+    out.push(88);
+    out.push(92);
+    out.push(89);
+    out.push(94);
+    out.push(91);
+    out.push(97);
+    return out;
+}
+
+fn cycle_view(state: inout AppState) {
+    state.view = match (state.view) {
+        View.Dashboard => View.Agents,
+        View.Agents => View.Builds,
+        View.Builds => View.Packages,
+        View.Packages => View.Settings,
+        View.Settings => View.Dashboard,
+    };
+}
+
+pub fn set_view(state: inout AppState, index: usize) {
+    state.view = match (index) {
+        0 => View.Dashboard,
+        1 => View.Agents,
+        2 => View.Builds,
+        3 => View.Packages,
+        _ => View.Settings,
+    };
+}
+
+pub fn next_view(state: inout AppState) {
+    cycle_view(inout state);
+}
+
+pub fn view_index(state: AppState) -> usize {
+    return match (state.view) {
+        View.Dashboard => 0,
+        View.Agents => 1,
+        View.Builds => 2,
+        View.Packages => 3,
+        View.Settings => 4,
+    };
+}
+
+pub fn view_title(state: AppState) -> Text {
+    return match (state.view) {
+        View.Dashboard => "Dashboard",
+        View.Agents => "Agents",
+        View.Builds => "Builds",
+        View.Packages => "Packages",
+        View.Settings => "Settings",
+    };
+}
+
+pub fn toggle_theme(state: inout AppState) {
+    state.theme = match (state.theme) {
+        Theme.Dark => Theme.Light,
+        Theme.Light => Theme.Dark,
+    };
+}
+
+pub fn is_dark(state: AppState) -> bool {
+    return match (state.theme) {
+        Theme.Dark => true,
+        Theme.Light => false,
+    };
+}
+
+pub fn palette_open(state: inout AppState) {
+    state.palette_open = !state.palette_open;
+}
+
+pub fn toggle_help(state: inout AppState) {
+    state.help_open = !state.help_open;
+}
+
+pub fn close_overlays(state: inout AppState) {
+    state.palette_open = false;
+    state.help_open = false;
+}
+
+pub fn append_search(state: inout AppState, character: Text) {
+    state.search = f"{state.search}{character}";
+}
+
+pub fn backspace_search(state: inout AppState) {
+    let chars = state.search.chars();
+    if (chars.is_empty()) {
+        return;
+    }
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i + 1 < chars.len()) {
+        out.push(chars.get(i) ?? "");
+        i += 1;
+    }
+    state.search = match (text_join_or_empty(out)) {
+        value => value,
+    };
+}
+
+fn text_join_or_empty(parts: List[Text]) -> Text {
+    var out = "";
+    for (part in parts) {
+        out = f"{out}{part}";
+    }
+    return out;
+}
+
+pub fn clear_search(state: inout AppState) {
+    state.search = "";
+}
+
+pub fn select_agent(state: inout AppState, index: usize) {
+    if (index < state.agents.len()) {
+        state.selected_agent = index;
+    }
+}
+
+pub fn select_build(state: inout AppState, index: usize) {
+    if (index < state.builds.len()) {
+        state.selected_build = index;
+    }
+}
+
+pub fn select_package(state: inout AppState, index: usize) {
+    if (index < state.packages.len()) {
+        state.selected_package = index;
+    }
+}
+
+pub fn scroll_events(state: inout AppState, delta: f64) {
+    state.scroll += delta * 24.0;
+    if (state.scroll < 0.0) {
+        state.scroll = 0.0;
+    }
+    if (state.scroll > 180.0) {
+        state.scroll = 180.0;
+    }
+}
+
+fn add_event(state: inout AppState, level: Text, text: Text) {
+    state.events.push(Event { tick: state.tick, level: level, text: text });
+    while (state.events.len() > 32) {
+        state.events.remove(0);
+    }
+}
+
+pub fn tick(state: inout AppState) {
+    state.tick += 1;
+    state.total_builds += if (state.tick % 5 == 0) {
+        1
+    } else {
+        0
+    };
+    state.total_tokens += 37;
+    if (state.tick % 3 == 0) {
+        let idx = state.tick % state.metrics.len();
+        let metric = state.metrics.get(idx) ?? Metric { label: "", value: 0, suffix: "", delta: 0, accent: 0u32 };
+        let next_value = metric.value + if (metric.delta >= 0) {
+            1
+        } else {
+            0
+        };
+        state.metrics.set(idx, Metric { label: metric.label, value: next_value, suffix: metric.suffix, delta: metric.delta, accent: metric.accent });
+    }
+    if (state.tick % 4 == 0) {
+        var i: usize = 0;
+        while (i < state.agents.len()) {
+            let agent = state.agents.get(i) ?? Agent { name: "", role: "", progress: 0, phase: "", tokens: 0, healthy: true };
+            let bump: i32 = if (i == 0) {
+                1
+            } else if (i == 1) {
+                2
+            } else {
+                3
+            };
+            var next = agent.progress + bump;
+            if (next > 100) {
+                next = 12;
+            }
+            state.agents.set(i, Agent { name: agent.name, role: agent.role, progress: next, phase: agent.phase, tokens: agent.tokens + 120, healthy: agent.healthy });
+            i += 1;
+        }
+    }
+    if (state.tick % 6 == 0) {
+        let agent = state.agents.get(state.selected_agent % state.agents.len()) ?? Agent { name: "agent", role: "runtime", progress: 0, phase: "waiting", tokens: 0, healthy: true };
+        add_event(inout state, "info", f"{agent.name}: {agent.phase} at {agent.progress}%");
+    }
+    if (state.tick % 9 == 0) {
+        add_event(inout state, "pass", "incremental verification stayed green");
+    }
+    if (state.tick % 14 == 0) {
+        let idx = (state.tick / 2) % state.history.len();
+        let value = state.history.get(idx) ?? 30;
+        var next = value + if (state.tick % 18 < 9) {
+            2
+        } else {
+            -2
+        };
+        if (next > 100) {
+            next = 100;
+        }
+        if (next < 20) {
+            next = 20;
+        }
+        state.history.set(idx, next);
+    }
+    state.frame_ms = 16;
+}
+
+pub fn metric_at(state: AppState, index: usize) -> Metric {
+    return state.metrics.get(index) ?? Metric { label: "", value: 0, suffix: "", delta: 0, accent: 0u32 };
+}
+
+pub fn agent_at(state: AppState, index: usize) -> Agent {
+    return state.agents.get(index) ?? Agent { name: "", role: "", progress: 0, phase: "", tokens: 0, healthy: true };
+}
+
+pub fn build_at(state: AppState, index: usize) -> Build {
+    return state.builds.get(index) ?? Build { id: "", target: "", status: "", millis: 0, cached: false };
+}
+
+pub fn package_at(state: AppState, index: usize) -> Package {
+    return state.packages.get(index) ?? Package { name: "", version: "", license: "", trust: "", used: false };
+}
+
+pub fn event_at(state: AppState, index: usize) -> Event {
+    return state.events.get(index) ?? Event { tick: 0, level: "", text: "" };
+}
+
+pub fn history_at(state: AppState, index: usize) -> i32 {
+    return state.history.get(index) ?? 0;
+}
+
+pub fn status_color(status: Text) -> u32 {
+    if (status == "passed") {
+        return 0x2ec4b6ffu32;
+    }
+    if (status == "failed") {
+        return 0xf72585ffu32;
+    }
+    return 0xffb703ffu32;
+}
+
+pub fn level_color(level: Text) -> u32 {
+    if (level == "pass") {
+        return 0x2ec4b6ffu32;
+    }
+    if (level == "warn") {
+        return 0xffb703ffu32;
+    }
+    if (level == "error") {
+        return 0xf72585ffu32;
+    }
+    return 0x8ecae6ffu32;
+}
+
+pub fn theme_bg(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x0b1020ffu32
+    } else {
+        0xf4f6fbffu32
+    };
+}
+
+pub fn theme_surface(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x141b2dffu32
+    } else {
+        0xffffffffu32
+    };
+}
+
+pub fn theme_surface_alt(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x1b2438ffu32
+    } else {
+        0xe9edf6ffu32
+    };
+}
+
+pub fn theme_text(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0xf5f7ffffu32
+    } else {
+        0x172033ffu32
+    };
+}
+
+pub fn theme_muted(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x94a3b8ffu32
+    } else {
+        0x64748bffu32
+    };
+}
+
+pub fn theme_border(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x2a3652ffu32
+    } else {
+        0xd7deebffu32
+    };
+}
+
+pub fn theme_accent(state: AppState) -> u32 {
+    return if (is_dark(state)) {
+        0x7b61ffffu32
+    } else {
+        0x4f46e5ffu32
+    };
+}
+
+pub fn format_delta(value: i32) -> Text {
+    if (value > 0) {
+        return f"+{value}";
+    }
+    return f"{value}";
+}
+
+pub fn format_tokens(value: i64) -> Text {
+    let millions = value / 1000000;
+    let thousands = (value % 1000000) / 1000;
+    return f"{millions}.{thousands}M";
+}
+
+pub fn self_test() -> bool {
+    var state = new_state();
+    if (state.metrics.len() != 4) {
+        return false;
+    }
+    if (state.agents.len() != 5) {
+        return false;
+    }
+    var i: usize = 0;
+    while (i < 100) {
+        tick(inout state);
+        i += 1;
+    }
+    if (state.events.len() == 0) {
+        return false;
+    }
+    if (state.builds.len() != 6) {
+        return false;
+    }
+    return true;
+}

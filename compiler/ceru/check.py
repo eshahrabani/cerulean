@@ -1770,6 +1770,14 @@ class Checker:
             return True
         if actual.kind == "never":
             return True
+        if (
+            actual.kind == "option"
+            and expected.kind == "option"
+            and actual.args
+            and actual.args[0].kind == "never"
+            and expected.args
+        ):
+            return True
         if actual.kind == "view":
             if self.check_assignable(actual.args[0], expected, span, expr, quiet=quiet):
                 return True
@@ -2159,7 +2167,10 @@ class Checker:
             rty = self._unwrap_view(self.check_expr(expr.right, lty if lty.kind != "error" else None))
             if lty.kind != "error":
                 self.check_assignable(rty, lty, expr.right.span, expr.right)
-            if not (lty.is_numeric() or (lty.kind == "prim" and lty.name == "char")):
+            if not (
+                lty.is_numeric()
+                or (lty.kind == "prim" and lty.name in ("char", "Text", "Bytes"))
+            ):
                 self.error("E0201", f"operator `{op}` requires ordered operands", expr.span)
             return BOOL
         if op in ("+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"):
@@ -2171,7 +2182,7 @@ class Checker:
             self.check_assignable(rty, lty, expr.right.span, expr.right)
             if not lty.is_numeric():
                 if lty.kind == "prim" and lty.name == "Text" and op == "+":
-                    pass
+                    return lty
                 self.error(
                     "E0201",
                     f"operator `{op}` requires numeric operands, found `{display_type(lty)}`",
@@ -3632,6 +3643,10 @@ class Checker:
 
     def _check_static_call(self, call: ast.CallExpr, td, name: str, expected: Type | None) -> Type:
         if isinstance(td, TypeDef):
+            variant = td.variants.get(name)
+            if variant is not None:
+                res = PathResolution("variant", enum_type(td.name), obj=(td, variant))
+                return self._check_variant_call(call, res, expected)
             methods = STATIC_METHODS.get(td.short, {})
             if isinstance(td.decl, ast.StructDecl) or td.kind in ("struct", "caps", "interface", "enum"):
                 pass

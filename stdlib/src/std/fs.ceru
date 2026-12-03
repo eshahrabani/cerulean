@@ -1,0 +1,35 @@
+module std.fs;
+
+pub fn read_text(fs: Fs, path: Text) -> Result[Text, IoError] {
+    return fs.read_text(path);
+}
+
+pub fn write_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
+    return fs.write_text(path, value);
+}
+
+pub fn read_or(fs: Fs, path: Text, fallback: Text) -> Text {
+    return match (fs.read_text(path)) {
+        Ok(value) => value,
+        Err(_) => fallback,
+    };
+}
+
+pub fn scoped(fs: Fs, path: Text) -> Result[Fs, IoError] {
+    return fs.scope(path);
+}
+
+pub fn append_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
+    let previous = match (fs.read_text(path)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+    return fs.write_text(path, f"{previous}{value}");
+}
+
+pub fn read_line_text(fs: Fs, path: Text) -> Result[List[Text], IoError] {
+    return match (fs.read_text(path)) {
+        Ok(text) => Ok(text.split("\n")),
+        Err(error) => Err(error),
+    };
+}

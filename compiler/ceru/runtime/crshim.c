@@ -1,0 +1,263 @@
+/* Handle ABI for the LLVM backend.
+ *
+ * The LLVM code generator emits functions whose values are pointers to
+ * reference-runtime `CrValue` objects. Keeping the runtime representation in
+ * C gives LLVM code a small, stable ABI without reproducing the tagged union,
+ * allocator, or libc calls in IR. Every function in this file is an ordinary C
+ * entry point that LLVM can declare and call.
+ */
+#include "cruntime.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef CrValue *CrH;
+
+static CrH crh_box(CrValue value) {
+    CrH out = (CrH)malloc(sizeof(CrValue));
+    if (!out) cr_fail("R0007", "out of memory");
+    *out = value;
+    return out;
+}
+
+static CrValue *crh_values(CrH *args, size_t argc) {
+    CrValue *out = (CrValue *)malloc(sizeof(CrValue) * (argc ? argc : 1));
+    if (!out) cr_fail("R0007", "out of memory");
+    for (size_t i = 0; i < argc; i++) out[i] = args[i] ? *args[i] : cr_unit();
+    return out;
+}
+
+CrH crh_unit(void) { return crh_box(cr_unit()); }
+CrH crh_bool(int value) { return crh_box(cr_bool(value)); }
+CrH crh_int(int64_t value) { return crh_box(cr_int((long long)value)); }
+CrH crh_uint(uint64_t value) { return crh_box(cr_int((long long)value)); }
+CrH crh_float(double value) { return crh_box(cr_float(value)); }
+CrH crh_char(unsigned int value) { return crh_box(cr_char(value)); }
+CrH crh_text(const char *value, size_t len) { return crh_box(cr_text_len(value, len)); }
+CrH crh_text_cstr(const char *value) { return crh_box(cr_text(value)); }
+CrH crh_bytes(const unsigned char *value, size_t len) { return crh_box(cr_bytes(value, len)); }
+CrH crh_none(void) { return crh_box(cr_none()); }
+CrH crh_some(CrH value) { return crh_box(cr_some(value ? *value : cr_unit())); }
+CrH crh_ok(CrH value) { return crh_box(cr_ok(value ? *value : cr_unit())); }
+CrH crh_err(CrH value) { return crh_box(cr_err(value ? *value : cr_unit())); }
+CrH crh_unknown(const char *tag, CrH value) {
+    return crh_box(cr_unknown(tag, value ? *value : cr_unit()));
+}
+CrH crh_null(void) { return crh_box(cr_null()); }
+CrH crh_caps(void) { return crh_box(cr_caps()); }
+
+CrH crh_copy(CrH value) { return crh_box(value ? *value : cr_unit()); }
+
+CrH crh_cell_new(CrH value) { return crh_box(value ? *value : cr_unit()); }
+CrH crh_cell_get(CrH cell) { return crh_box(cell ? *cell : cr_unit()); }
+void crh_cell_set(CrH cell, CrH value) {
+    if (cell && value) *cell = *value;
+}
+void crh_assign(CrH cell, CrH value) {
+    if (cell && value) *cell = *value;
+}
+
+CrH crh_seq_new(void) { return crh_box(cr_seq_new()); }
+CrH crh_seq_from(size_t len, CrH *items) {
+    CrValue *values = crh_values(items, len);
+    CrValue out = cr_seq_from(len, values);
+    free(values);
+    return crh_box(out);
+}
+CrH crh_tuple_from(size_t len, CrH *items) {
+    CrValue *values = crh_values(items, len);
+    CrValue out = len ? cr_tuple_new(len, values) : cr_unit();
+    free(values);
+    return crh_box(out);
+}
+CrH crh_range(CrH start, CrH end, int inclusive) {
+    return crh_box(cr_range(start ? *start : cr_unit(), end ? *end : cr_unit(), inclusive));
+}
+CrH crh_obj_new(const char *type, const char *variant, size_t len,
+                const char **names, CrH *fields) {
+    CrValue *values = crh_values(fields, len);
+    CrValue out = cr_obj_new(type, variant, len, names, values);
+    free(values);
+    return crh_box(out);
+}
+CrH crh_enum_new(const char *type, const char *variant, size_t len,
+                 const char **names, CrH *fields) {
+    CrValue *values = crh_values(fields, len);
+    CrValue out = cr_enum_new(type, variant, len, names, values);
+    free(values);
+    return crh_box(out);
+}
+
+CrH crh_field(CrH base, const char *name) {
+    return crh_box(cr_field(base ? *base : cr_unit(), name));
+}
+CrH crh_optional_field(CrH base, const char *name) {
+    return crh_box(cr_optional_field(base ? *base : cr_unit(), name));
+}
+CrH crh_field_ptr(CrH base, const char *name) {
+    return (CrH)cr_field_ptr(base, name);
+}
+CrH crh_index(CrH base, CrH index) {
+    return crh_box(cr_index(base ? *base : cr_unit(), index ? *index : cr_unit()));
+}
+CrH crh_index_ptr(CrH base, CrH index) {
+    return (CrH)cr_index_ptr(base, index ? *index : cr_unit());
+}
+CrH crh_item(CrH value, size_t index) {
+    return crh_box(cr_item(value ? *value : cr_unit(), index));
+}
+int crh_tag(CrH value) { return value ? (int)value->tag : 0; }
+int crh_type_is(CrH value, const char *name) {
+    if (!value || value->tag != CR_OBJ || !value->u.obj->type) return 0;
+    return strcmp(value->u.obj->type, name) == 0;
+}
+int crh_is_tag(CrH value, int tag) { return value && (int)value->tag == tag; }
+CrH crh_arg(CrH *args, size_t argc, size_t index) {
+    return index < argc && args && args[index] ? crh_box(*args[index]) : crh_unit();
+}
+size_t crh_len(CrH value) { return cr_len(value ? *value : cr_unit()); }
+size_t crh_iter_len(CrH value) { return cr_iter_len(value ? *value : cr_unit()); }
+CrH crh_iter_get(CrH value, size_t index) {
+    return crh_box(cr_iter_get(value ? *value : cr_unit(), index));
+}
+CrH crh_iter_ptr(CrH value, size_t index) {
+    return (CrH)cr_iter_ptr(value ? *value : cr_unit(), index);
+}
+
+CrH crh_unary(const char *op, CrH value) {
+    if (strcmp(op, "!") == 0) return crh_box(cr_not(value ? *value : cr_unit()));
+    if (strcmp(op, "-") == 0) return crh_box(cr_neg(value ? *value : cr_unit()));
+    return crh_box(cr_unit());
+}
+CrH crh_binary(const char *op, CrH left, CrH right) {
+    return crh_box(cr_binary(op, left ? *left : cr_unit(), right ? *right : cr_unit()));
+}
+int crh_truth(CrH value) { return cr_truth(value ? *value : cr_unit()); }
+int crh_equal(CrH left, CrH right) {
+    return cr_equal(left ? *left : cr_unit(), right ? *right : cr_unit());
+}
+int crh_compare(CrH left, CrH right) {
+    return cr_compare(left ? *left : cr_unit(), right ? *right : cr_unit());
+}
+CrH crh_concat(CrH left, CrH right) {
+    return crh_box(cr_concat(left ? *left : cr_unit(), right ? *right : cr_unit()));
+}
+
+CrH crh_cast(CrH value, const char *target) {
+    return crh_box(cr_cast(value ? *value : cr_unit(), target));
+}
+CrH crh_cast_checked(CrH value, const char *target) {
+    return crh_box(cr_cast_checked(value ? *value : cr_unit(), target));
+}
+CrH crh_cast_force(CrH value, const char *target) {
+    return crh_box(cr_cast_force(value ? *value : cr_unit(), target));
+}
+int crh_is(CrH value, const char *target) {
+    return cr_truth(cr_is(value ? *value : cr_unit(), target));
+}
+int crh_is_variant(CrH value, const char *variant) {
+    return cr_is_variant(value ? *value : cr_unit(), variant);
+}
+CrH crh_unknown_payload(CrH value) {
+    return crh_box(cr_unknown_payload(value ? *value : cr_unit()));
+}
+
+int crh_option_some(CrH value) {
+    if (!value || value->tag != CR_OBJ || strcmp(value->u.obj->type, "Option") != 0) return 0;
+    return strcmp(value->u.obj->variant, "Some") == 0;
+}
+CrH crh_option_value(CrH value) {
+    if (!value || value->tag != CR_OBJ || value->u.obj->len == 0) return crh_unit();
+    return crh_box(value->u.obj->fields[0]);
+}
+int crh_result_ok(CrH value) {
+    if (!value || value->tag != CR_OBJ || strcmp(value->u.obj->type, "Result") != 0) return 0;
+    return strcmp(value->u.obj->variant, "Ok") == 0;
+}
+CrH crh_result_value(CrH value) {
+    if (!value || value->tag != CR_OBJ || value->u.obj->len == 0) return crh_unit();
+    return crh_box(value->u.obj->fields[0]);
+}
+
+CrH crh_call_builtin(const char *name, CrH *args, size_t argc) {
+    CrValue *values = crh_values(args, argc);
+    CrValue out = cr_call_builtin(name, values, argc);
+    free(values);
+    return crh_box(out);
+}
+CrH crh_call_method(CrH receiver, const char *name, CrH *args, size_t argc) {
+    CrValue *values = crh_values(args, argc);
+    CrValue out = cr_call_method(receiver ? *receiver : cr_unit(), name, values, argc);
+    free(values);
+    return crh_box(out);
+}
+CrH crh_optional_method(CrH receiver, const char *name, CrH *args, size_t argc) {
+    CrValue *values = crh_values(args, argc);
+    CrValue out = cr_optional_method(receiver ? *receiver : cr_unit(), name, values, argc);
+    free(values);
+    return crh_box(out);
+}
+CrH crh_call_static(const char *type, const char *name, CrH *args, size_t argc) {
+    CrValue *values = crh_values(args, argc);
+    CrValue out = cr_call_static(type, name, values, argc);
+    free(values);
+    return crh_box(out);
+}
+
+CrH crh_closure_new(void *fn, CrH env) {
+    const char *names[] = {"fn", "env"};
+    CrValue fields[] = {
+        cr_int((long long)(intptr_t)fn),
+        env ? *env : cr_unit(),
+    };
+    return crh_box(cr_obj_new("__Closure", "", 2, names, fields));
+}
+CrH crh_call_value(CrH fn, CrH *args, size_t argc) {
+    CrValue *values = crh_values(args, argc);
+    CrValue out = cr_call_value(fn ? *fn : cr_unit(), values, argc);
+    free(values);
+    return crh_box(out);
+}
+
+void crh_fail(const char *code, const char *message) {
+    cr_fail(code, "%s", message);
+}
+void crh_assume(CrH value) { cr_assume(value ? *value : cr_unit()); }
+void crh_assert(CrH value, CrH message) {
+    cr_assert(value ? *value : cr_unit(), message ? *message : cr_unit());
+}
+void crh_print(CrH value, int stderr_mode) {
+    cr_print(value ? *value : cr_unit(), stderr_mode);
+}
+void crh_set_args(int argc, char **argv) { cr_set_args(argc, argv); }
+
+int crh_main_status(CrH result) {
+    if (!result || result->tag != CR_OBJ || strcmp(result->u.obj->type, "Result") != 0)
+        return 0;
+    if (strcmp(result->u.obj->variant, "Ok") == 0) return 0;
+    CrValue payload = result->u.obj->len ? result->u.obj->fields[0] : cr_unit();
+    CrStr *rendered = cr_render(payload);
+    fprintf(stderr, "\nerror: %s\n", rendered->data);
+    return 1;
+}
+
+int64_t crh_to_i64(CrH value) { return (int64_t)cr_to_i64(value ? *value : cr_unit()); }
+uint64_t crh_to_u64(CrH value) { return (uint64_t)cr_to_u64(value ? *value : cr_unit()); }
+double crh_to_f64(CrH value) { return cr_to_f64(value ? *value : cr_unit()); }
+float crh_to_f32(CrH value) { return cr_to_f32(value ? *value : cr_unit()); }
+int crh_to_bool(CrH value) { return cr_to_bool(value ? *value : cr_unit()); }
+const char *crh_to_cstr(CrH value) { return cr_to_cstr(value ? *value : cr_unit()); }
+void *crh_to_ptr(CrH value) {
+    return (void *)(intptr_t)cr_to_i64(value ? *value : cr_unit());
+}
+CrH crh_from_i64(int64_t value) { return crh_box(cr_from_i64((long long)value)); }
+CrH crh_from_u64(uint64_t value) { return crh_box(cr_from_u64(value)); }
+CrH crh_from_f64(double value) { return crh_box(cr_from_f64(value)); }
+CrH crh_from_f32(float value) { return crh_box(cr_from_f32(value)); }
+CrH crh_from_bool(int value) { return crh_box(cr_from_bool(value)); }
+CrH crh_from_cstr(const char *value) { return crh_box(cr_from_cstr(value)); }
+CrH crh_from_ptr(void *value) {
+    return crh_box(cr_from_i64((long long)(intptr_t)value));
+}

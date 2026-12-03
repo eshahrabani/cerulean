@@ -348,6 +348,7 @@ _CATEGORY_RULES: dict[str, tuple[str, str]] = {
     "E0806": ("build.manifest", "build.manifest"),
     "E0807": ("build.cache", "build.cache"),
     "E0808": ("build.policy", "build.policy"),
+    "E0809": ("build.unsupported", "build.unsupported"),
     "W0101": ("warnings.deprecated", "warnings.deprecated"),
     "W0102": ("warnings.must_use", "warnings.must_use"),
     "W0103": ("warnings.panic", "warnings.panic"),

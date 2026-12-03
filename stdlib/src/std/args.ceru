@@ -1,0 +1,31 @@
+module std.args;
+
+pub fn values(args: Args) -> [Text] {
+    return args.values();
+}
+
+pub fn get(args: Args, index: usize) -> Option[Text] {
+    let all = args.values();
+    return all.get(index);
+}
+
+pub fn has_flag(args: Args, flag: Text) -> bool {
+    for (value in args.values()) {
+        if (value == flag) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn after(args: Args, flag: Text) -> Option[Text] {
+    let all = args.values();
+    var index: usize = 0;
+    while (index + 1 < all.len()) {
+        if ((all.get(index) ?? "") == flag) {
+            return all.get(index + 1);
+        }
+        index += 1;
+    }
+    return None;
+}

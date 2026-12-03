@@ -1,0 +1,78 @@
+module std.path;
+
+import std.text;
+
+pub fn join(base: Text, child: Text) -> Text {
+    if (base.is_empty()) {
+        return child;
+    }
+    if (child.is_empty()) {
+        return base;
+    }
+    if (child.starts_with("/")) {
+        return child;
+    }
+    if (base.ends_with("/")) {
+        return f"{base}{child}";
+    }
+    return f"{base}/{child}";
+}
+
+pub fn basename(path: Text) -> Text {
+    let parts = path.split("/");
+    if (parts.is_empty()) {
+        return "";
+    }
+    return parts.get(parts.len() - 1) ?? "";
+}
+
+pub fn dirname(path: Text) -> Text {
+    if (!path.contains("/")) {
+        return ".";
+    }
+    let parts = path.split("/");
+    if (parts.is_empty()) {
+        return ".";
+    }
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i + 1 < parts.len()) {
+        let part = parts.get(i) ?? "";
+        if (!part.is_empty()) {
+            out.push(part);
+        }
+        i += 1;
+    }
+    if (out.is_empty()) {
+        return "/";
+    }
+    return text.join_list(out, "/");
+}
+
+pub fn extension(path: Text) -> Text {
+    let name = basename(path);
+    let parts = name.split(".");
+    if (parts.len() <= 1) {
+        return "";
+    }
+    return parts.get(parts.len() - 1) ?? "";
+}
+
+pub fn stem(path: Text) -> Text {
+    let name = basename(path);
+    let parts = name.split(".");
+    if (parts.len() <= 1) {
+        return name;
+    }
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i + 1 < parts.len()) {
+        out.push(parts.get(i) ?? "");
+        i += 1;
+    }
+    return text.join_list(out, ".");
+}
+
+pub fn normalize_separators(path: Text) -> Text {
+    return text.replace(path, "\\", "/");
+}

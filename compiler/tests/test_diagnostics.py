@@ -13,6 +13,7 @@ from ceru.source import Source, SourceMap, Span
 class DiagnosticTests(unittest.TestCase):
     def test_spec_fixtures_validate(self):
         validate_diagnostics(json.loads((ROOT / "spec/fixtures/e0305.json").read_text()))
+        validate_diagnostics(json.loads((ROOT / "spec/fixtures/e0809.json").read_text()))
         validate_diagnostics(json.loads((ROOT / "spec/fixtures/diagnostics-empty.json").read_text()))
         validate_verify(json.loads((ROOT / "spec/fixtures/verify-minimal.json").read_text()))
 

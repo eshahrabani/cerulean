@@ -1,0 +1,21 @@
+module std.testing;
+
+pub fn assert_true(value: bool, message: Text) {
+    assert(value, message);
+}
+
+pub fn assert_false(value: bool, message: Text) {
+    assert(!value, message);
+}
+
+pub fn assert_eq_i64(actual: i64, expected: i64) {
+    assert(actual == expected, f"expected {expected}, found {actual}");
+}
+
+pub fn assert_eq_text(actual: Text, expected: Text) {
+    assert(actual == expected, f"expected `{expected}`, found `{actual}`");
+}
+
+pub fn assert_ne_i64(actual: i64, unexpected: i64) {
+    assert(actual != unexpected, f"value must not be {unexpected}");
+}

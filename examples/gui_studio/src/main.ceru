@@ -1,0 +1,102 @@
+module main;
+
+import app;
+import model;
+import std.gui;
+import std.text;
+
+fn has_flag(values: [Text], flag: Text) -> bool {
+    for (value in values) {
+        if (value == flag) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn flag_value(values: [Text], flag: Text) -> Option[Text] {
+    var i: usize = 0;
+    while (i + 1 < values.len()) {
+        if ((values.get(i) ?? "") == flag) {
+            return values.get(i + 1);
+        }
+        i += 1;
+    }
+    return None;
+}
+
+fn frame_count(values: [Text]) -> i64 {
+    return match (flag_value(values, "--frames")) {
+        Some(raw) => match (text.parse_i64(raw)) {
+            Ok(value) => value,
+            Err(_) => 0,
+        },
+        None => 0,
+    };
+}
+
+fn run_self_test() -> bool {
+    if (!model.self_test()) {
+        return false;
+    }
+    if (!app.self_test()) {
+        return false;
+    }
+    var state = model.new_state();
+    var i: usize = 0;
+    while (i < 32) {
+        model.tick(inout state);
+        i += 1;
+    }
+    if (state.events.len() == 0) {
+        return false;
+    }
+    if (state.metrics.len() != 4) {
+        return false;
+    }
+    print("gui self-test: ok");
+    return true;
+}
+
+fn main(caps: Caps) {
+    let values = caps.args.values();
+    if (has_flag(values, "--self-test")) {
+        if (!run_self_test()) {
+            eprint("gui self-test: failed");
+        }
+        return;
+    }
+    let handle = gui.init("Cerulean Command Center", 1280i32, 800i32);
+    if (handle == 0) {
+        eprint("cannot open a GTK4 display; use --self-test for headless verification");
+        return;
+    }
+    var state = model.new_state();
+    let limit = frame_count(values);
+    let screenshot_path = flag_value(values, "--screenshot");
+    var frames: i64 = 0;
+    while (!gui.should_close(handle)) {
+        let events = gui.poll(handle);
+        app.handle_event(handle, inout state, events);
+        app.draw(handle, state);
+        if (frames == 0) {
+            match (screenshot_path) {
+                Some(path) => {
+                    if (gui.screenshot(path, 1280i32, 800i32)) {
+                        print(f"screenshot: {path}");
+                    }
+                },
+                None => {
+                },
+            }
+        }
+        model.tick(inout state);
+        gui.wait(16u32);
+        frames += 1;
+        if (limit > 0 && frames >= limit) {
+            gui.request_close(handle);
+            break;
+        }
+    }
+    print("Cerulean Command Center closed cleanly");
+}

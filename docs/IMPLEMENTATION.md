@@ -6,7 +6,7 @@ This document is an informative plan for building a Cerulean compiler and toolch
 
 The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, and a Python reference implementation under `compiler/`.
 
-The implementation is a **vertical slice**: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and produce schema-shaped diagnostics/verification JSON. C and C++ foreign blocks compile with the host toolchain. Native C/LLVM/WASM code generation, a manifest/lockfile build system, an SMT prover, and a full agent/LSP surface remain future work. See `compiler/README.md` for the supported subset and deviations.
+The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings. `examples/gui_studio/` is a high-complexity native desktop application written in Cerulean. WASM code generation, a manifest/lockfile build system, an SMT prover, parallel task scheduling, and a full agent/LSP surface remain future work. See `compiler/README.md` for the supported subset and deviations.
 
 ## 2. Recommended implementation language
 
@@ -374,7 +374,11 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - A CADS pilot is published, including failures.
 - The README no longer says “no compiler”; it links to the implementation and conformance results.
 
-Current bring-up status: front end, checker, interpreter, C/C++ FFI, tests,
-schema-shaped diagnostics/verify reports, and the CLI/agent subset exist.
-Remaining for the definition above: native C/LLVM/WASM code generation, the
-full manifest/lockfile build system, an SMT prover, and the CADS pilot.
+Current bring-up status: front end, checker, interpreter, LLVM IR and C
+native backends, C/C++ FFI, source standard library, GTK4 desktop example,
+tests, schema-shaped diagnostics/verify reports, and the CLI/agent subset
+exist. Remaining for the definition above: WASM backend, parallel task
+scheduling, the full manifest/lockfile build system, an SMT prover, and the
+CADS pilot. LLVM and C executables are both tested on the core example
+programs and the standard library; the LLVM and C backends are checked for
+differential output.

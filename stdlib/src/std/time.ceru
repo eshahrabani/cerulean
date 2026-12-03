@@ -1,0 +1,36 @@
+module std.time;
+
+pub fn nanos(value: u64) -> Duration {
+    return Duration { nanos: value };
+}
+
+pub fn micros(value: u64) -> Duration {
+    return Duration { nanos: value * 1000 };
+}
+
+pub fn millis(value: u64) -> Duration {
+    return Duration { nanos: value * 1000000 };
+}
+
+pub fn seconds(value: u64) -> Duration {
+    return Duration { nanos: value * 1000000000 };
+}
+
+pub fn minutes(value: u64) -> Duration {
+    return seconds(value * 60);
+}
+
+pub fn now(clock: Clock) -> Instant {
+    return clock.now();
+}
+
+pub fn sleep(clock: Clock, duration: Duration) {
+    clock.sleep(duration);
+}
+
+pub fn elapsed(start: Instant, end: Instant) -> Duration {
+    if (end.nanos <= start.nanos) {
+        return Duration { nanos: 0 };
+    }
+    return Duration { nanos: end.nanos - start.nanos };
+}

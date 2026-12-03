@@ -1,0 +1,42 @@
+module std.io;
+
+import std.text;
+
+pub fn println[T](value: T) {
+    print(value);
+}
+
+pub fn eprintln[T](value: T) {
+    eprint(value);
+}
+
+pub fn read_line(stdin: Stdin) -> Result[Text, IoError] {
+    return stdin.read_line();
+}
+
+pub fn read_stdin(stdin: Stdin) -> Result[Bytes, IoError] {
+    return stdin.read_all();
+}
+
+pub fn read_text(fs: Fs, path: Text) -> Result[Text, IoError] {
+    return fs.read_text(path);
+}
+
+pub fn write_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
+    return fs.write_text(path, value);
+}
+
+pub fn read_or(fs: Fs, path: Text, fallback: Text) -> Text {
+    return match (fs.read_text(path)) {
+        Ok(value) => value,
+        Err(_) => fallback,
+    };
+}
+
+pub fn require_text(fs: Fs, path: Text) -> Result[Text, IoError] {
+    return fs.read_text(path);
+}
+
+pub fn lines_to_text(lines: [Text]) -> Text {
+    return text.join(lines, "\n");
+}

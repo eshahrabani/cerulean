@@ -1,0 +1,521 @@
+module std.gui;
+
+foreign "c" gtk {
+    include "gtk/gtk.h";
+    include "cairo.h";
+    link "gtk-4";
+    link "cairo";
+    pub fn ceru_gui_init(title: Text, width: i32, height: i32) -> u64;
+    pub fn ceru_gui_present(handle: u64);
+    pub fn ceru_gui_screenshot(path: Text, width: i32, height: i32) -> bool;
+    pub fn ceru_gui_poll(handle: u64) -> u64;
+    pub fn ceru_gui_should_close(handle: u64) -> bool;
+    pub fn ceru_gui_begin(handle: u64, background: u32);
+    pub fn ceru_gui_end(handle: u64);
+    pub fn ceru_gui_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32);
+    pub fn ceru_gui_round_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32);
+    pub fn ceru_gui_circle(handle: u64, x: f64, y: f64, radius: f64, color: u32);
+    pub fn ceru_gui_line(handle: u64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: u32);
+    pub fn ceru_gui_text(handle: u64, x: f64, y: f64, size: f64, color: u32, text: Text);
+    pub fn ceru_gui_text_center(handle: u64, x: f64, y: f64, w: f64, size: f64, color: u32, text: Text);
+    pub fn ceru_gui_width(handle: u64) -> f64;
+    pub fn ceru_gui_height(handle: u64) -> f64;
+    pub fn ceru_gui_mouse_x(handle: u64) -> f64;
+    pub fn ceru_gui_mouse_y(handle: u64) -> f64;
+    pub fn ceru_gui_mouse_down(handle: u64) -> bool;
+    pub fn ceru_gui_take_key(handle: u64) -> u32;
+    pub fn ceru_gui_scroll_y(handle: u64) -> f64;
+    pub fn ceru_gui_click_x(handle: u64) -> f64;
+    pub fn ceru_gui_click_y(handle: u64) -> f64;
+    pub fn ceru_gui_wait(milliseconds: u32);
+    pub fn ceru_gui_set_title(handle: u64, title: Text);
+    pub fn ceru_gui_request_close(handle: u64);
+    code C
+    #include <gtk/gtk.h>
+    #include <cairo.h>
+    #include <math.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+
+    typedef struct {
+        int kind;
+        double x, y, w, h, radius, size;
+        unsigned int color;
+        char *text;
+    } CeruDrawCommand;
+
+    static CeruDrawCommand *cr_gui_commands = NULL;
+    static int cr_gui_command_count = 0;
+    static int cr_gui_command_cap = 0;
+    static unsigned int cr_gui_background = 0x10141cffu;
+    static GtkWidget *cr_gui_window = NULL;
+    static GtkWidget *cr_gui_area = NULL;
+    static int cr_gui_running = 1;
+    static int cr_gui_width = 1120;
+    static int cr_gui_height = 760;
+    static uint64_t cr_gui_events = 0;
+    static double cr_gui_mouse_x = 0.0;
+    static double cr_gui_mouse_y = 0.0;
+    static int cr_gui_mouse_down = 0;
+    static double cr_gui_click_x = 0.0;
+    static double cr_gui_click_y = 0.0;
+    static double cr_gui_scroll_y = 0.0;
+    static unsigned int cr_gui_key = 0;
+    static int cr_gui_take_key_once = 0;
+
+    static void cr_gui_set_color(cairo_t *cr, unsigned int color) {
+        double r = ((color >> 24) & 0xff) / 255.0;
+        double g = ((color >> 16) & 0xff) / 255.0;
+        double b = ((color >> 8) & 0xff) / 255.0;
+        double a = (color & 0xff) / 255.0;
+        cairo_set_source_rgba(cr, r, g, b, a);
+    }
+
+    static void cr_gui_append(int kind, double x, double y, double w, double h,
+                              double radius, double size, unsigned int color,
+                              const char *text) {
+        if (cr_gui_command_count == cr_gui_command_cap) {
+            cr_gui_command_cap = cr_gui_command_cap ? cr_gui_command_cap * 2 : 256;
+            cr_gui_commands = (CeruDrawCommand *)realloc(
+                cr_gui_commands, sizeof(CeruDrawCommand) * (size_t)cr_gui_command_cap);
+            if (!cr_gui_commands) abort();
+        }
+        CeruDrawCommand *cmd = &cr_gui_commands[cr_gui_command_count++];
+        cmd->kind = kind;
+        cmd->x = x;
+        cmd->y = y;
+        cmd->w = w;
+        cmd->h = h;
+        cmd->radius = radius;
+        cmd->size = size;
+        cmd->color = color;
+        cmd->text = text ? strdup(text) : NULL;
+    }
+
+    static void cr_gui_clear_commands(void) {
+        for (int i = 0; i < cr_gui_command_count; i++) free(cr_gui_commands[i].text);
+        cr_gui_command_count = 0;
+    }
+
+    static void cr_gui_round_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
+        if (r <= 0.0) { cairo_rectangle(cr, x, y, w, h); return; }
+        if (r > w / 2.0) r = w / 2.0;
+        if (r > h / 2.0) r = h / 2.0;
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x + w - r, y + r, r, -G_PI / 2.0, 0.0);
+        cairo_arc(cr, x + w - r, y + h - r, r, 0.0, G_PI / 2.0);
+        cairo_arc(cr, x + r, y + h - r, r, G_PI / 2.0, G_PI);
+        cairo_arc(cr, x + r, y + r, r, G_PI, 3.0 * G_PI / 2.0);
+        cairo_close_path(cr);
+    }
+
+    static void cr_gui_render(cairo_t *cr, int width, int height) {
+        cr_gui_width = width;
+        cr_gui_height = height;
+        cr_gui_set_color(cr, cr_gui_background);
+        cairo_paint(cr);
+        for (int i = 0; i < cr_gui_command_count; i++) {
+            CeruDrawCommand *cmd = &cr_gui_commands[i];
+            cr_gui_set_color(cr, cmd->color);
+            if (cmd->kind == 1) {
+                cairo_rectangle(cr, cmd->x, cmd->y, cmd->w, cmd->h);
+                cairo_fill(cr);
+            } else if (cmd->kind == 2) {
+                cr_gui_round_rect(cr, cmd->x, cmd->y, cmd->w, cmd->h, cmd->radius);
+                cairo_fill(cr);
+            } else if (cmd->kind == 3) {
+                cairo_arc(cr, cmd->x, cmd->y, cmd->radius, 0.0, 2.0 * G_PI);
+                cairo_fill(cr);
+            } else if (cmd->kind == 4) {
+                cairo_set_line_width(cr, cmd->size > 0.0 ? cmd->size : 1.0);
+                cairo_move_to(cr, cmd->x, cmd->y);
+                cairo_line_to(cr, cmd->w, cmd->h);
+                cairo_stroke(cr);
+            } else if (cmd->kind == 5 && cmd->text) {
+                cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+                cairo_set_font_size(cr, cmd->size);
+                cairo_move_to(cr, cmd->x, cmd->y + cmd->size);
+                cairo_show_text(cr, cmd->text);
+            } else if (cmd->kind == 6 && cmd->text) {
+                cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+                cairo_set_font_size(cr, cmd->size);
+                cairo_text_extents_t extents;
+                cairo_text_extents(cr, cmd->text, &extents);
+                cairo_move_to(cr, cmd->x + (cmd->w - extents.width) / 2.0 - extents.x_bearing,
+                              cmd->y + cmd->size);
+                cairo_show_text(cr, cmd->text);
+            }
+        }
+    }
+
+    static void cr_gui_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+        (void)area; (void)data;
+        cr_gui_render(cr, width, height);
+    }
+
+    int ceru_gui_screenshot(const char *path, int width, int height) {
+        if (!path) return 0;
+        if (width <= 0) width = cr_gui_width;
+        if (height <= 0) height = cr_gui_height;
+        cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+        if (!surface) return 0;
+        cairo_t *cr = cairo_create(surface);
+        cr_gui_render(cr, width, height);
+        cairo_destroy(cr);
+        cairo_status_t status = cairo_surface_write_to_png(surface, path);
+        cairo_surface_destroy(surface);
+        return status == CAIRO_STATUS_SUCCESS ? 1 : 0;
+    }
+
+    static void cr_gui_motion(GtkEventControllerMotion *controller, double x, double y, gpointer data) {
+        (void)controller; (void)data;
+        cr_gui_mouse_x = x;
+        cr_gui_mouse_y = y;
+        cr_gui_events |= 2ULL;
+    }
+
+    static void cr_gui_pressed(GtkGestureClick *gesture, int n_press, double x, double y, gpointer data) {
+        (void)gesture; (void)n_press; (void)data;
+        cr_gui_mouse_x = x;
+        cr_gui_mouse_y = y;
+        cr_gui_click_x = x;
+        cr_gui_click_y = y;
+        cr_gui_mouse_down = 1;
+        cr_gui_events |= 4ULL;
+    }
+
+    static void cr_gui_released(GtkGestureClick *gesture, int n_press, double x, double y, gpointer data) {
+        (void)gesture; (void)n_press; (void)data;
+        cr_gui_mouse_down = 0;
+        cr_gui_events |= 8ULL;
+    }
+
+    static gboolean cr_gui_key_pressed(GtkEventControllerKey *controller, guint keyval,
+                                       guint keycode, GdkModifierType state, gpointer data) {
+        (void)controller; (void)keycode; (void)state; (void)data;
+        cr_gui_key = keyval;
+        cr_gui_take_key_once = 1;
+        cr_gui_events |= 16ULL;
+        return TRUE;
+    }
+
+    static void cr_gui_scrolled(GtkEventControllerScroll *controller, double dx, double dy, gpointer data) {
+        (void)controller; (void)dx; (void)data;
+        cr_gui_scroll_y += dy;
+        cr_gui_events |= 32ULL;
+    }
+
+    static gboolean cr_gui_close(GtkWindow *window, gpointer data) {
+        (void)window; (void)data;
+        cr_gui_running = 0;
+        cr_gui_events |= 1ULL;
+        return FALSE;
+    }
+
+    uint64_t ceru_gui_init(const char *title, int width, int height) {
+        if (!gtk_init_check()) return 0;
+        cr_gui_width = width > 0 ? width : 1120;
+        cr_gui_height = height > 0 ? height : 760;
+        cr_gui_window = gtk_window_new();
+        gtk_window_set_title(GTK_WINDOW(cr_gui_window), title ? title : "Cerulean");
+        gtk_window_set_default_size(GTK_WINDOW(cr_gui_window), cr_gui_width, cr_gui_height);
+        cr_gui_area = gtk_drawing_area_new();
+        gtk_widget_set_hexpand(cr_gui_area, TRUE);
+        gtk_widget_set_vexpand(cr_gui_area, TRUE);
+        gtk_widget_set_focusable(cr_gui_area, TRUE);
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(cr_gui_area), cr_gui_draw, NULL, NULL);
+        gtk_window_set_child(GTK_WINDOW(cr_gui_window), cr_gui_area);
+        g_signal_connect(cr_gui_window, "close-request", G_CALLBACK(cr_gui_close), NULL);
+
+        GtkEventController *motion = gtk_event_controller_motion_new();
+        g_signal_connect(motion, "motion", G_CALLBACK(cr_gui_motion), NULL);
+        gtk_widget_add_controller(cr_gui_area, motion);
+
+        GtkGesture *click = gtk_gesture_click_new();
+        g_signal_connect(click, "pressed", G_CALLBACK(cr_gui_pressed), NULL);
+        g_signal_connect(click, "released", G_CALLBACK(cr_gui_released), NULL);
+        gtk_widget_add_controller(cr_gui_area, GTK_EVENT_CONTROLLER(click));
+
+        GtkEventController *key = gtk_event_controller_key_new();
+        g_signal_connect(key, "key-pressed", G_CALLBACK(cr_gui_key_pressed), NULL);
+        gtk_widget_add_controller(cr_gui_area, key);
+
+        GtkEventController *scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+        g_signal_connect(scroll, "scroll", G_CALLBACK(cr_gui_scrolled), NULL);
+        gtk_widget_add_controller(cr_gui_area, scroll);
+
+        gtk_window_present(GTK_WINDOW(cr_gui_window));
+        gtk_widget_grab_focus(cr_gui_area);
+        return 1ULL;
+    }
+
+    void ceru_gui_present(uint64_t handle) { (void)handle; if (cr_gui_window) gtk_window_present(GTK_WINDOW(cr_gui_window)); }
+
+    int ceru_gui_screenshot(const char *path, int width, int height);
+
+    uint64_t ceru_gui_poll(uint64_t handle) {
+        (void)handle;
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        uint64_t out = cr_gui_events;
+        cr_gui_events = 0;
+        return out;
+    }
+
+    int ceru_gui_should_close(uint64_t handle) { (void)handle; return !cr_gui_running; }
+
+    void ceru_gui_begin(uint64_t handle, unsigned int background) {
+        (void)handle;
+        cr_gui_clear_commands();
+        cr_gui_background = background;
+    }
+
+    void ceru_gui_end(uint64_t handle) {
+        (void)handle;
+        if (cr_gui_area) gtk_widget_queue_draw(cr_gui_area);
+    }
+
+    void ceru_gui_rect(uint64_t handle, double x, double y, double w, double h, unsigned int color) {
+        (void)handle; cr_gui_append(1, x, y, w, h, 0.0, 0.0, color, NULL);
+    }
+
+    void ceru_gui_round_rect(uint64_t handle, double x, double y, double w, double h,
+                             double radius, unsigned int color) {
+        (void)handle; cr_gui_append(2, x, y, w, h, radius, 0.0, color, NULL);
+    }
+
+    void ceru_gui_circle(uint64_t handle, double x, double y, double radius, unsigned int color) {
+        (void)handle; cr_gui_append(3, x, y, radius, 0.0, radius, 0.0, color, NULL);
+    }
+
+    void ceru_gui_line(uint64_t handle, double x1, double y1, double x2, double y2,
+                       double width, unsigned int color) {
+        (void)handle; cr_gui_append(4, x1, y1, x2, y2, 0.0, width, color, NULL);
+    }
+
+    void ceru_gui_text(uint64_t handle, double x, double y, double size,
+                       unsigned int color, const char *text) {
+        (void)handle; cr_gui_append(5, x, y, 0.0, 0.0, 0.0, size, color, text);
+    }
+
+    void ceru_gui_text_center(uint64_t handle, double x, double y, double w, double size,
+                              unsigned int color, const char *text) {
+        (void)handle; cr_gui_append(6, x, y, w, 0.0, 0.0, size, color, text);
+    }
+
+    double ceru_gui_width(uint64_t handle) {
+        (void)handle;
+        if (cr_gui_area) {
+            int w = gtk_widget_get_width(cr_gui_area);
+            if (w > 0) return (double)w;
+        }
+        return (double)cr_gui_width;
+    }
+
+    double ceru_gui_height(uint64_t handle) {
+        (void)handle;
+        if (cr_gui_area) {
+            int h = gtk_widget_get_height(cr_gui_area);
+            if (h > 0) return (double)h;
+        }
+        return (double)cr_gui_height;
+    }
+
+    double ceru_gui_mouse_x(uint64_t handle) { (void)handle; return cr_gui_mouse_x; }
+    double ceru_gui_mouse_y(uint64_t handle) { (void)handle; return cr_gui_mouse_y; }
+    int ceru_gui_mouse_down(uint64_t handle) { (void)handle; return cr_gui_mouse_down; }
+
+    unsigned int ceru_gui_take_key(uint64_t handle) {
+        (void)handle;
+        if (!cr_gui_take_key_once) return 0;
+        cr_gui_take_key_once = 0;
+        return cr_gui_key;
+    }
+
+    double ceru_gui_scroll_y(uint64_t handle) {
+        (void)handle;
+        double value = cr_gui_scroll_y;
+        cr_gui_scroll_y = 0.0;
+        return value;
+    }
+
+    double ceru_gui_click_x(uint64_t handle) { (void)handle; return cr_gui_click_x; }
+    double ceru_gui_click_y(uint64_t handle) { (void)handle; return cr_gui_click_y; }
+
+    void ceru_gui_wait(unsigned int milliseconds) { g_usleep((gulong)milliseconds * 1000UL); }
+
+    void ceru_gui_set_title(uint64_t handle, const char *title) {
+        (void)handle;
+        if (cr_gui_window) gtk_window_set_title(GTK_WINDOW(cr_gui_window), title ? title : "Cerulean");
+    }
+
+    void ceru_gui_request_close(uint64_t handle) {
+        (void)handle;
+        cr_gui_running = 0;
+        cr_gui_events |= 1ULL;
+        if (cr_gui_window) gtk_window_destroy(GTK_WINDOW(cr_gui_window));
+    }
+    end C
+}
+
+pub const EVENT_CLOSE: u64 = 1;
+
+pub const EVENT_MOVE: u64 = 2;
+
+pub const EVENT_PRESS: u64 = 4;
+
+pub const EVENT_RELEASE: u64 = 8;
+
+pub const EVENT_KEY: u64 = 16;
+
+pub const EVENT_SCROLL: u64 = 32;
+
+pub fn init(title: Text, width: i32, height: i32) -> u64 {
+    unsafe "the GTK module is a native trust boundary; the app checks for a zero handle" {
+        return gtk.ceru_gui_init(title, width, height);
+    }
+}
+
+pub fn poll(handle: u64) -> u64 {
+    unsafe "GTK event pumping retains no pointers into Cerulean values" {
+        return gtk.ceru_gui_poll(handle);
+    }
+}
+
+pub fn should_close(handle: u64) -> bool {
+    unsafe "GTK window state is owned by the native UI thread" {
+        return gtk.ceru_gui_should_close(handle);
+    }
+}
+
+pub fn begin(handle: u64, background: u32) {
+    unsafe "draw commands are copied into the native frame queue" {
+        gtk.ceru_gui_begin(handle, background);
+    }
+}
+
+pub fn end(handle: u64) {
+    unsafe "queues a native repaint" {
+        gtk.ceru_gui_end(handle);
+    }
+}
+
+pub fn rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32) {
+    unsafe "coordinates are copied into the native frame queue" {
+        gtk.ceru_gui_rect(handle, x, y, w, h, color);
+    }
+}
+
+pub fn round_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32) {
+    unsafe "coordinates are copied into the native frame queue" {
+        gtk.ceru_gui_round_rect(handle, x, y, w, h, radius, color);
+    }
+}
+
+pub fn circle(handle: u64, x: f64, y: f64, radius: f64, color: u32) {
+    unsafe "coordinates are copied into the native frame queue" {
+        gtk.ceru_gui_circle(handle, x, y, radius, color);
+    }
+}
+
+pub fn line(handle: u64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: u32) {
+    unsafe "coordinates are copied into the native frame queue" {
+        gtk.ceru_gui_line(handle, x1, y1, x2, y2, width, color);
+    }
+}
+
+pub fn text(handle: u64, x: f64, y: f64, size: f64, color: u32, content: Text) {
+    unsafe "the native renderer copies the text before returning" {
+        gtk.ceru_gui_text(handle, x, y, size, color, content);
+    }
+}
+
+pub fn text_center(handle: u64, x: f64, y: f64, w: f64, size: f64, color: u32, content: Text) {
+    unsafe "the native renderer copies the text before returning" {
+        gtk.ceru_gui_text_center(handle, x, y, w, size, color, content);
+    }
+}
+
+pub fn width(handle: u64) -> f64 {
+    unsafe "reads the native drawing area size" {
+        return gtk.ceru_gui_width(handle);
+    }
+}
+
+pub fn height(handle: u64) -> f64 {
+    unsafe "reads the native drawing area size" {
+        return gtk.ceru_gui_height(handle);
+    }
+}
+
+pub fn mouse_x(handle: u64) -> f64 {
+    unsafe "reads native pointer state" {
+        return gtk.ceru_gui_mouse_x(handle);
+    }
+}
+
+pub fn mouse_y(handle: u64) -> f64 {
+    unsafe "reads native pointer state" {
+        return gtk.ceru_gui_mouse_y(handle);
+    }
+}
+
+pub fn mouse_down(handle: u64) -> bool {
+    unsafe "reads native pointer state" {
+        return gtk.ceru_gui_mouse_down(handle);
+    }
+}
+
+pub fn take_key(handle: u64) -> u32 {
+    unsafe "consumes the pending native key event" {
+        return gtk.ceru_gui_take_key(handle);
+    }
+}
+
+pub fn scroll_y(handle: u64) -> f64 {
+    unsafe "consumes the pending native scroll delta" {
+        return gtk.ceru_gui_scroll_y(handle);
+    }
+}
+
+pub fn click_x(handle: u64) -> f64 {
+    unsafe "reads native pointer state" {
+        return gtk.ceru_gui_click_x(handle);
+    }
+}
+
+pub fn click_y(handle: u64) -> f64 {
+    unsafe "reads native pointer state" {
+        return gtk.ceru_gui_click_y(handle);
+    }
+}
+
+pub fn wait(milliseconds: u32) {
+    unsafe "sleeps the native event thread" {
+        gtk.ceru_gui_wait(milliseconds);
+    }
+}
+
+pub fn set_title(handle: u64, title: Text) {
+    unsafe "copies the title into GTK" {
+        gtk.ceru_gui_set_title(handle, title);
+    }
+}
+
+pub fn request_close(handle: u64) {
+    unsafe "destroys the native window" {
+        gtk.ceru_gui_request_close(handle);
+    }
+}
+
+pub fn present(handle: u64) {
+    unsafe "presents the native window" {
+        gtk.ceru_gui_present(handle);
+    }
+}
+
+pub fn screenshot(path: Text, width: i32, height: i32) -> bool {
+    unsafe "Cairo writes the current frame queue to a PNG file" {
+        return gtk.ceru_gui_screenshot(path, width, height);
+    }
+}

@@ -32,7 +32,7 @@ README.md
 
 Diagnostics flow: compiler phase → catalogued code → structured `Diagnostic` → JSON validated against `spec/diagnostics.schema.json` → sorted deterministic output. `ceru verify` aggregates fmt/parse/types/ownership/caps/contracts/tests/policy into one `cerulean.verify.v1` report.
 
-Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → deterministic typed IR. Native LLVM/C/WASM backends, a lossless CST, and the full LSP remain future work. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
+Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → textual LLVM IR code generation → `llc` object → native link through a checked-in C runtime. The portable C backend remains available with `--backend c`; WASM, parallel task scheduling, a lossless CST, and the full LSP remain future work. The source standard library is under `stdlib/src/std/` and is loaded on demand for `std.*` imports. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
 
 ## Key Directories
 
@@ -42,8 +42,9 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `spec/diagnostics/` | Stable diagnostic code catalog and ranges. |
 | `spec/fixtures/` | Deterministic fixtures for normative JSON schemas. |
 | `docs/` | Informative design/implementation notes. |
-| `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. |
-| `compiler/` | Python reference implementation, launcher, and test suite. |
+| `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app. |
+| `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports. |
+| `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
 ## Development Commands
@@ -56,11 +57,19 @@ The Python reference implementation is run through `./ceru`; it has no build ste
 ./ceru run examples/hello.ceru
 ./ceru test examples/contracts.ceru
 ./ceru verify examples
+./ceru build examples/hello.ceru --out build/hello
+./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
+./ceru run examples/hello.ceru --native
+./ceru build examples/gui_studio --out build/gui-studio
 
 python3 -m unittest discover -s compiler/tests -v
 ```
 
-Do not add or invoke `npm`, `bun`, `cargo`, or `make` unless a future implementation task requires them.
+Native builds use LLVM (`llc`) plus a host C compiler and link the checked-in
+runtime. The C backend remains available with `--backend c`. GTK4/Cairo
+standard-library bindings are discovered through `pkg-config`.
+
+Do not add or invoke `npm`, `bun`, `cargo`, or `make` unless a future implementation task requires them. LLVM and host C/C++ toolchain invocations are part of native builds.
 
 Useful specification checks:
 
@@ -138,7 +147,7 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 
 ## Runtime/Tooling Preferences
 
-- The reference implementation requires Python 3.10+ and optionally `gcc`/`g++` for C/C++ foreign blocks.
+- The reference implementation requires Python 3.10+ and a C compiler (`cc`/`gcc`) for native builds; C++ foreign execution additionally needs `g++`.
 - No package manager, lockfile, CI, or formatter configuration is required or present.
 - Documentation is UTF-8 Markdown; machine contracts are JSON Schema 2020-12; grammar is EBNF.
 - Python 3 with `jsonschema` is available for ad-hoc validation but is **not** a pinned project dependency.
@@ -147,7 +156,7 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (81+ tests) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green.
+The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` (100+ tests) and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, LLVM and C native build/run, standard-library behavior, GTK4 GUI build/self-test, CLI JSON, schemas, and agent subset. `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 

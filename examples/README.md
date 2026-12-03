@@ -25,3 +25,4 @@ Caveats:
 | `ffi-asm.ceru` | Assembly module and C ABI symbol |
 | `inline-asm.ceru` | Inline asm expression, outputs, options |
 | `concurrency.ceru` | Structured scope, tasks, borrowed slices |
+| `gui_studio/` | High-complexity native GTK4 desktop application using `std.gui` |

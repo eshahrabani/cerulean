@@ -1,0 +1,27 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": false,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [
+    {
+      "code": "E0809",
+      "severity": "error",
+      "category": "build.unsupported",
+      "message": "native backend does not support this construct",
+      "primary": {
+        "file": "src/main.ceru",
+        "start": 0,
+        "end": 0
+      },
+      "labels": [],
+      "rule": "build.unsupported",
+      "fixes": [],
+      "docs": "ceru://diagnostics/E0809"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0
+  }
+}
