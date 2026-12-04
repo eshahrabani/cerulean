@@ -1619,10 +1619,95 @@ fn emit_method_receiver(g: inout IrGen, callee: ast.Ex) -> Text {
     return value;
 }
 
+fn emit_set_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, receiver: Text, mname: Text, call_ex: ast.Ex) -> Text {
+    let index = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
+    let value = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(1) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
+    let method = global_text(inout g, mname);
+    var vals: List[Text] = List.new();
+    vals.push(index);
+    vals.push(value);
+    let args_arr = ptr_array(inout g, vals);
+    let slow = new_label(inout g, "set_slow_");
+    let done = new_label(inout g, "set_done_");
+    let base_chk = new_label(inout g, "set_base_");
+    let index_chk = new_label(inout g, "set_type_");
+    let idx_ok = new_label(inout g, "set_idx_");
+    let meta = new_label(inout g, "set_meta_");
+    let mode_chk = new_label(inout g, "set_mode_");
+    let i64_chk = new_label(inout g, "set_i64chk_");
+    let i64_store = new_label(inout g, "set_i64_");
+    let items_store = new_label(inout g, "set_items_");
+    let ln = fresh(inout g, "sln");
+    g.body.push(f"  {ln} = icmp ne ptr {receiver}, null");
+    let rn = fresh(inout g, "srn");
+    g.body.push(f"  {rn} = icmp ne ptr {index}, null");
+    let vn = fresh(inout g, "svn");
+    g.body.push(f"  {vn} = icmp ne ptr {value}, null");
+    let nn = fresh(inout g, "snn");
+    g.body.push(f"  {nn} = and i1 {ln}, {rn}");
+    let nn2 = fresh(inout g, "snn2");
+    g.body.push(f"  {nn2} = and i1 {nn}, {vn}");
+    cond_br(inout g, nn2, base_chk, slow);
+    label_at(inout g, base_chk);
+    let btag = load_typed(inout g, "i32", receiver, 0);
+    let isseq = fresh(inout g, "ssq");
+    g.body.push(f"  {isseq} = icmp eq i32 {btag}, 8");
+    cond_br(inout g, isseq, index_chk, slow);
+    label_at(inout g, index_chk);
+    let itag = load_typed(inout g, "i32", index, 0);
+    let isint = fresh(inout g, "sit");
+    g.body.push(f"  {isint} = icmp eq i32 {itag}, 2");
+    cond_br(inout g, isint, idx_ok, slow);
+    label_at(inout g, idx_ok);
+    let idxv = load_typed(inout g, "i64", index, 8);
+    let nonneg = fresh(inout g, "sng");
+    g.body.push(f"  {nonneg} = icmp sge i64 {idxv}, 0");
+    cond_br(inout g, nonneg, meta, slow);
+    label_at(inout g, meta);
+    let seq = load_typed(inout g, "ptr", receiver, 8);
+    let len = load_typed(inout g, "i64", seq, 0);
+    let inb = fresh(inout g, "sib");
+    g.body.push(f"  {inb} = icmp slt i64 {idxv}, {len}");
+    cond_br(inout g, inb, mode_chk, slow);
+    label_at(inout g, mode_chk);
+    let mode = load_typed(inout g, "i32", seq, 32);
+    let is_i64 = fresh(inout g, "smi");
+    g.body.push(f"  {is_i64} = icmp ne i32 {mode}, 0");
+    cond_br(inout g, is_i64, i64_chk, items_store);
+    label_at(inout g, i64_chk);
+    let vtag = load_typed(inout g, "i32", value, 0);
+    let vint = fresh(inout g, "svi");
+    g.body.push(f"  {vint} = icmp eq i32 {vtag}, 2");
+    cond_br(inout g, vint, i64_store, slow);
+    label_at(inout g, i64_store);
+    let i64items = load_typed(inout g, "ptr", seq, 24);
+    let ioff = mul_const(inout g, idxv, 8);
+    let iaddr = addr_offset(inout g, i64items, ioff);
+    let ival = load_typed(inout g, "i64", value, 8);
+    store_typed(inout g, "i64", iaddr, 0, ival);
+    br(inout g, done);
+    label_at(inout g, items_store);
+    let items = load_typed(inout g, "ptr", seq, 16);
+    let soff = mul_const(inout g, idxv, 24);
+    let saddr = addr_offset(inout g, items, soff);
+    copy_value(inout g, value, saddr);
+    br(inout g, done);
+    label_at(inout g, slow);
+    let discarded = fresh(inout g, "setres");
+    g.body.push(f"  {discarded} = call ptr @crh_call_method(ptr {receiver}, ptr {method}, ptr {args_arr}, i64 2)");
+    br(inout g, done);
+    label_at(inout g, done);
+    return unit(inout g);
+}
+
 fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call_ex: ast.Ex, callee: ast.Ex) -> Text {    let receiver = emit_method_receiver(inout g, callee);
     if (receiver == "") {
         diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call_ex.line, call_ex.col);
         return unit(inout g);
+    }
+    let mname = callee.names.get(callee.names.len() - 1) ?? "";
+    if (mname == "set" && call_ex.args.len() == 2) {
+        return emit_set_fast(inout g, mod, prog, idx, inout ctx, receiver, mname, call_ex);
     }
     var values: List[Text] = List.new();
     for (arg in call_ex.args) {

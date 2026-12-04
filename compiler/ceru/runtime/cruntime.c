@@ -34,6 +34,28 @@ static void *cr_alloc(size_t n) {
     return p;
 }
 
+static _Thread_local struct {
+    unsigned char *base;
+    size_t used;
+    size_t cap;
+} cr_obj_arena;
+
+static void *cr_obj_alloc(size_t n) {
+    const size_t block = 1u << 20;
+    n = (n + 7) & ~(size_t)7;
+    if (cr_obj_arena.base == NULL || cr_obj_arena.cap - cr_obj_arena.used < n) {
+        size_t cap = n > block ? n : block;
+        unsigned char *base = (unsigned char *)malloc(cap);
+        if (!base) cr_fail("R0007", "out of memory");
+        cr_obj_arena.base = base;
+        cr_obj_arena.used = 0;
+        cr_obj_arena.cap = cap;
+    }
+    void *p = cr_obj_arena.base + cr_obj_arena.used;
+    cr_obj_arena.used += n;
+    return p;
+}
+
 void cr_fail(const char *code, const char *fmt, ...) {
     va_list ap;
     fflush(stdout);
@@ -95,9 +117,9 @@ static void buf_printf(CrBuf *b, const char *fmt, ...) {
 }
 
 static CrStr *cr_str_alloc(const char *data, size_t len) {
-    CrStr *s = (CrStr *)cr_alloc(sizeof(CrStr));
+    CrStr *s = (CrStr *)cr_obj_alloc(sizeof(CrStr));
     s->len = len;
-    s->data = (char *)cr_alloc(len + 1);
+    s->data = (char *)cr_obj_alloc(len + 1);
     if (len) memcpy(s->data, data, len);
     s->data[len] = '\0';
     return s;
@@ -157,7 +179,7 @@ CrValue cr_text_str(CrStr *text) {
 }
 
 CrValue cr_text_owned(char *data, size_t len) {
-    CrStr *s = (CrStr *)cr_alloc(sizeof(CrStr));
+    CrStr *s = (CrStr *)cr_obj_alloc(sizeof(CrStr));
     s->len = len;
     s->data = data;
     return cr_text_str(s);
@@ -191,7 +213,7 @@ CrValue cr_bytes_view(const unsigned char *data, size_t len) {
 CrValue cr_seq_new(void) {
     CrValue v = cr_unit();
     v.tag = CR_SEQ;
-    v.u.seq = (CrSeq *)cr_alloc(sizeof(CrSeq));
+    v.u.seq = (CrSeq *)cr_obj_alloc(sizeof(CrSeq));
     v.u.seq->len = 0;
     v.u.seq->cap = 0;
     v.u.seq->items = NULL;
@@ -254,9 +276,9 @@ CrValue cr_seq_from(size_t len, CrValue *items) {
 CrValue cr_tuple_new(size_t len, CrValue *items) {
     CrValue v = cr_unit();
     v.tag = CR_TUPLE;
-    v.u.tuple = (CrTuple *)cr_alloc(sizeof(CrTuple));
+    v.u.tuple = (CrTuple *)cr_obj_alloc(sizeof(CrTuple));
     v.u.tuple->len = len;
-    v.u.tuple->items = (CrValue *)cr_alloc(sizeof(CrValue) * (len ? len : 1));
+    v.u.tuple->items = (CrValue *)cr_obj_alloc(sizeof(CrValue) * (len ? len : 1));
     if (len) memcpy(v.u.tuple->items, items, sizeof(CrValue) * len);
     return v;
 }
@@ -290,17 +312,17 @@ CrValue cr_obj_new(const char *type, const char *variant, size_t len,
                    const char **names, CrValue *fields) {
     CrValue v = cr_unit();
     v.tag = CR_OBJ;
-    v.u.obj = (CrObj *)cr_alloc(sizeof(CrObj));
+    v.u.obj = (CrObj *)cr_obj_alloc(sizeof(CrObj));
     v.u.obj->type = type;
     v.u.obj->variant = variant ? variant : "";
     v.u.obj->len = len;
     if (names != NULL) {
-        v.u.obj->names = (const char **)cr_alloc(sizeof(const char *) * (len ? len : 1));
+        v.u.obj->names = (const char **)cr_obj_alloc(sizeof(const char *) * (len ? len : 1));
         if (len) memcpy(v.u.obj->names, names, sizeof(const char *) * len);
     } else {
         v.u.obj->names = NULL;
     }
-    v.u.obj->fields = (CrValue *)cr_alloc(sizeof(CrValue) * (len ? len : 1));
+    v.u.obj->fields = (CrValue *)cr_obj_alloc(sizeof(CrValue) * (len ? len : 1));
     if (len) memcpy(v.u.obj->fields, fields, sizeof(CrValue) * len);
     return v;
 }
@@ -346,9 +368,9 @@ CrValue cr_null(void) {
 CrValue cr_range(CrValue start, CrValue end, int inclusive) {
     CrValue v = cr_unit();
     v.tag = CR_RANGE;
-    v.u.range = (CrRange *)cr_alloc(sizeof(CrRange));
-    v.u.range->start = (CrValue *)cr_alloc(sizeof(CrValue));
-    v.u.range->end = (CrValue *)cr_alloc(sizeof(CrValue));
+    v.u.range = (CrRange *)cr_obj_alloc(sizeof(CrRange));
+    v.u.range->start = (CrValue *)cr_obj_alloc(sizeof(CrValue));
+    v.u.range->end = (CrValue *)cr_obj_alloc(sizeof(CrValue));
     *v.u.range->start = start;
     *v.u.range->end = end;
     v.u.range->inclusive = inclusive;
@@ -358,7 +380,7 @@ CrValue cr_range(CrValue start, CrValue end, int inclusive) {
 CrValue cr_map_new(void) {
     CrValue v = cr_unit();
     v.tag = CR_MAP;
-    v.u.map = (CrMap *)cr_alloc(sizeof(CrMap));
+    v.u.map = (CrMap *)cr_obj_alloc(sizeof(CrMap));
     v.u.map->len = 0;
     v.u.map->cap = 0;
     v.u.map->keys = NULL;
@@ -379,7 +401,7 @@ CrValue cr_map_new(void) {
 CrValue cr_set_new(void) {
     CrValue v = cr_unit();
     v.tag = CR_SET;
-    v.u.set = (CrSet *)cr_alloc(sizeof(CrSet));
+    v.u.set = (CrSet *)cr_obj_alloc(sizeof(CrSet));
     v.u.set->len = 0;
     v.u.set->cap = 0;
     v.u.set->items = NULL;
@@ -389,7 +411,7 @@ CrValue cr_set_new(void) {
 CrValue cr_closure_new(CrClosureFn fn, CrValue env) {
     CrValue v = cr_unit();
     v.tag = CR_CLOSURE;
-    v.u.closure = (CrClosure *)cr_alloc(sizeof(CrClosure));
+    v.u.closure = (CrClosure *)cr_obj_alloc(sizeof(CrClosure));
     v.u.closure->fn = fn;
     v.u.closure->env = env;
     return v;
