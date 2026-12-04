@@ -492,6 +492,12 @@ fn copy_value(g: inout IrGen, src: Text, dst: Text) {
     }
 }
 
+fn stack_cell(g: inout IrGen, value: Text) -> Text {
+    let cell = entry_alloca(inout g, "[3 x i64]");
+    copy_value(inout g, value, cell);
+    return cell;
+}
+
 fn bin_load_i64(g: inout IrGen, base: Text) -> Text {
     let p = bin_payload(inout g, base);
     let out = fresh(inout g, "i64v");
@@ -963,8 +969,7 @@ fn var_value(g: inout IrGen, name: Text) -> Text {
 }
 
 fn bind_local(g: inout IrGen, name: Text, value: Text) {
-    let cell = entry_alloca(inout g, "[3 x i64]");
-    copy_value(inout g, value, cell);
+    let cell = stack_cell(inout g, value);
     bind(inout g, name, cell);
 }
 
@@ -1708,7 +1713,111 @@ fn emit_logical(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
     return load_handle(inout g, out);
 }
 
+fn is_get_coalesce(g: inout IrGen, left_ex: ast.Ex) -> bool {
+    if (left_ex.kind != "call") {
+        return false;
+    }
+    let callee = left_ex.kids.get(0) ?? ast.new_ex("unit", left_ex.line, left_ex.col);
+    if (callee.kind != "path" || callee.names.len() < 2) {
+        return false;
+    }
+    if ((callee.names.get(callee.names.len() - 1) ?? "") != "get") {
+        return false;
+    }
+    if (left_ex.args.len() != 1) {
+        return false;
+    }
+    return lookup_binding(g, callee.names.get(0) ?? "") >= 0;
+}
+
+fn emit_get_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, left_ex: ast.Ex, right_ex: ast.Ex) -> Text {
+    let callee = left_ex.kids.get(0) ?? ast.new_ex("unit", left_ex.line, left_ex.col);
+    let receiver = emit_method_receiver(inout g, callee);
+    let index = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex.args.get(0) ?? ast.new_ex("unit", left_ex.line, left_ex.col));
+    let method = global_text(inout g, "get");
+    var values: List[Text] = List.new();
+    values.push(index);
+    let args_arr = ptr_array(inout g, values);
+    let slot = value_slot(inout g);
+    let slow = new_label(inout g, "get_slow_");
+    let done = new_label(inout g, "get_done_");
+    let base_chk = new_label(inout g, "get_base_");
+    let index_chk = new_label(inout g, "get_type_");
+    let idx_ok = new_label(inout g, "get_idx_");
+    let meta = new_label(inout g, "get_meta_");
+    let mode_chk = new_label(inout g, "get_mode_");
+    let i64_path = new_label(inout g, "get_i64_");
+    let items_path = new_label(inout g, "get_items_");
+    let ln = fresh(inout g, "gln");
+    g.body.push(f"  {ln} = icmp ne ptr {receiver}, null");
+    let rn = fresh(inout g, "grn");
+    g.body.push(f"  {rn} = icmp ne ptr {index}, null");
+    let nn = fresh(inout g, "gnn");
+    g.body.push(f"  {nn} = and i1 {ln}, {rn}");
+    cond_br(inout g, nn, base_chk, slow);
+    label_at(inout g, base_chk);
+    let btag = load_typed(inout g, "i32", receiver, 0);
+    let isseq = fresh(inout g, "gsq");
+    g.body.push(f"  {isseq} = icmp eq i32 {btag}, 8");
+    cond_br(inout g, isseq, index_chk, slow);
+    label_at(inout g, index_chk);
+    let itag = load_typed(inout g, "i32", index, 0);
+    let isint = fresh(inout g, "git");
+    g.body.push(f"  {isint} = icmp eq i32 {itag}, 2");
+    cond_br(inout g, isint, idx_ok, slow);
+    label_at(inout g, idx_ok);
+    let idxv = load_typed(inout g, "i64", index, 8);
+    let nonneg = fresh(inout g, "gng");
+    g.body.push(f"  {nonneg} = icmp sge i64 {idxv}, 0");
+    cond_br(inout g, nonneg, meta, slow);
+    label_at(inout g, meta);
+    let seq = load_typed(inout g, "ptr", receiver, 8);
+    let len = load_typed(inout g, "i64", seq, 0);
+    let inb = fresh(inout g, "gib");
+    g.body.push(f"  {inb} = icmp slt i64 {idxv}, {len}");
+    cond_br(inout g, inb, mode_chk, slow);
+    label_at(inout g, mode_chk);
+    let mode = load_typed(inout g, "i32", seq, 32);
+    let is_i64 = fresh(inout g, "gmi");
+    g.body.push(f"  {is_i64} = icmp ne i32 {mode}, 0");
+    cond_br(inout g, is_i64, i64_path, items_path);
+    label_at(inout g, i64_path);
+    let i64items = load_typed(inout g, "ptr", seq, 24);
+    let ioff = mul_const(inout g, idxv, 8);
+    let iaddr = addr_offset(inout g, i64items, ioff);
+    let ival = load_typed(inout g, "i64", iaddr, 0);
+    bin_store_i64(inout g, slot, ival);
+    br(inout g, done);
+    label_at(inout g, items_path);
+    let items = load_typed(inout g, "ptr", seq, 16);
+    let soff = mul_const(inout g, idxv, 24);
+    let saddr = addr_offset(inout g, items, soff);
+    copy_value(inout g, saddr, slot);
+    br(inout g, done);
+    label_at(inout g, slow);
+    let opt = call(inout g, "ptr", "crh_call_method", f"ptr {receiver}, ptr {method}, ptr {args_arr}, i64 1");
+    let some_raw = call(inout g, "i32", "crh_option_some", f"ptr {opt}");
+    let some = fresh(inout g, "gsome");
+    g.body.push(f"  {some} = icmp ne i32 {some_raw}, 0");
+    let some_l = new_label(inout g, "get_some_");
+    let none_l = new_label(inout g, "get_none_");
+    cond_br(inout g, some, some_l, none_l);
+    label_at(inout g, some_l);
+    let inside = call(inout g, "ptr", "crh_option_value", f"ptr {opt}");
+    copy_value(inout g, inside, slot);
+    br(inout g, done);
+    label_at(inout g, none_l);
+    let right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
+    copy_value(inout g, right, slot);
+    br(inout g, done);
+    label_at(inout g, done);
+    return slot;
+}
+
 fn emit_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, left_ex: ast.Ex, right_ex: ast.Ex) -> Text {
+    if (is_get_coalesce(inout g, left_ex)) {
+        return emit_get_coalesce(inout g, mod, prog, idx, inout ctx, left_ex, right_ex);
+    }
     let out = entry_alloca(inout g, "ptr");
     let init = unit(inout g);
     g.body.push(f"  store ptr {init}, ptr {out}");
@@ -2226,11 +2335,11 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     while (i < decl.params.len()) {
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
         if (param.name == "self") {
-            let cell = call(inout g, "ptr", "crh_cell_new", "ptr %recv");
+            let cell = stack_cell(inout g, "%recv");
             bind(inout g, param.name, cell);
         } else {
             let raw = call(inout g, "ptr", "crh_arg", f"ptr %args, i64 %argc, i64 {argi}");
-            let cell = call(inout g, "ptr", "crh_cell_new", f"ptr {raw}");
+            let cell = stack_cell(inout g, raw);
             bind(inout g, param.name, cell);
             argi += 1;
         }
@@ -2250,7 +2359,7 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
         }
         if (!seen) {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, arg);
-            let cell = call(inout g, "ptr", "crh_cell_new", f"ptr {value}");
+            let cell = stack_cell(inout g, value);
             g.old_keys.push(okey);
             g.old_cells.push(cell);
         }
@@ -2352,7 +2461,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         if (param.mode == "inout") {
             bind(inout g, param.name, pname);
         } else {
-            let cell = call(inout g, "ptr", "crh_cell_new", f"ptr {pname}");
+            let cell = stack_cell(inout g, pname);
             bind(inout g, param.name, cell);
         }
         i += 1;
@@ -2371,7 +2480,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         }
         if (!seen) {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, arg);
-            let cell = call(inout g, "ptr", "crh_cell_new", f"ptr {value}");
+            let cell = stack_cell(inout g, value);
             g.old_keys.push(okey);
             g.old_cells.push(cell);
         }
