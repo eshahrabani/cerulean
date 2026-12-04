@@ -185,6 +185,13 @@ int crh_map_get_into(CrH handle, CrH key, CrH out) {
     if (!handle || !key || !out) return 0;
     return cr_map_get_value(*handle, *key, out);
 }
+CrH crh_map_insert(CrH handle, CrH key, CrH value) {
+    CrValue old;
+    if (handle && key && value && cr_map_insert_value(*handle, *key, *value, &old)) {
+        return crh_box(cr_some(old));
+    }
+    return crh_none();
+}
 CrH crh_optional_field(CrH base, const char *name) {
     return crh_box(cr_optional_field(base ? *base : cr_unit(), name));
 }

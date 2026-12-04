@@ -1746,6 +1746,45 @@ fn emit_push_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index
     return unit(inout g);
 }
 
+fn emit_insert_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, receiver: Text, mname: Text, call_ex: ast.Ex) -> Text {
+    let key = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
+    let value = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(1) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
+    let method = global_text(inout g, mname);
+    var vals: List[Text] = List.new();
+    vals.push(key);
+    vals.push(value);
+    let args_arr = ptr_array(inout g, vals);
+    let slow = new_label(inout g, "ins_slow_");
+    let done = new_label(inout g, "ins_done_");
+    let base_chk = new_label(inout g, "ins_base_");
+    let mode_chk = new_label(inout g, "ins_mode_");
+    let fast = new_label(inout g, "ins_fast_");
+    let ln = fresh(inout g, "iln");
+    g.body.push(f"  {ln} = icmp ne ptr {receiver}, null");
+    cond_br(inout g, ln, base_chk, slow);
+    label_at(inout g, base_chk);
+    let tag = load_typed(inout g, "i32", receiver, 0);
+    let ismap = fresh(inout g, "imp");
+    g.body.push(f"  {ismap} = icmp eq i32 {tag}, 14");
+    cond_br(inout g, ismap, mode_chk, slow);
+    label_at(inout g, mode_chk);
+    let map = load_typed(inout g, "ptr", receiver, 8);
+    let mode = load_typed(inout g, "i32", map, 48);
+    let isitems = fresh(inout g, "imi");
+    g.body.push(f"  {isitems} = icmp eq i32 {mode}, 0");
+    cond_br(inout g, isitems, fast, slow);
+    label_at(inout g, fast);
+    let fres = call(inout g, "ptr", "crh_map_insert", f"ptr {receiver}, ptr {key}, ptr {value}");
+    br(inout g, done);
+    label_at(inout g, slow);
+    let sres = call(inout g, "ptr", "crh_call_method", f"ptr {receiver}, ptr {method}, ptr {args_arr}, i64 2");
+    br(inout g, done);
+    label_at(inout g, done);
+    let out = fresh(inout g, "insr");
+    g.body.push(f"  {out} = phi ptr [ {fres}, %{fast} ], [ {sres}, %{slow} ]");
+    return out;
+}
+
 fn emit_set_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, receiver: Text, mname: Text, call_ex: ast.Ex) -> Text {
     let index = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
     let value = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(1) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
@@ -1833,6 +1872,9 @@ fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
         return unit(inout g);
     }
     let mname = callee.names.get(callee.names.len() - 1) ?? "";
+    if (mname == "insert" && call_ex.args.len() == 2) {
+        return emit_insert_fast(inout g, mod, prog, idx, inout ctx, receiver, mname, call_ex);
+    }
     if (mname == "push" && call_ex.args.len() == 1) {
         return emit_push_fast(inout g, mod, prog, idx, inout ctx, receiver, mname, call_ex);
     }
@@ -3164,6 +3206,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_field", "ptr, ptr");
     declare(inout g, "void", "crh_field_into", "ptr, ptr, ptr");
     declare(inout g, "i32", "crh_map_get_into", "ptr, ptr, ptr");
+    declare(inout g, "ptr", "crh_map_insert", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_optional_field", "ptr, ptr");
     declare(inout g, "void", "crh_optional_field_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_field_ptr", "ptr, ptr");

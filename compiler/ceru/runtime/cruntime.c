@@ -2198,6 +2198,13 @@ int cr_map_get_value(CrValue map, CrValue key, CrValue *out) {
     return map_get(m, key, out);
 }
 
+int cr_map_insert_value(CrValue map, CrValue key, CrValue value, CrValue *old) {
+    if (map.tag != CR_MAP) return 0;
+    CrMap *m = map.u.map;
+    if (m->mode) return 0;
+    return map_put(m, key, value, old);
+}
+
 int cr_map_i64_get(CrMap *map, long long key, long long *out) {
     if (map->mode) return i64map_get(map, key, out);
     CrValue value;
