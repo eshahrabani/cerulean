@@ -1,0 +1,16 @@
+module err_borrow_move;
+
+struct Buffer {
+    data: Bytes,
+}
+
+fn consume(b: take Buffer) {
+}
+
+fn main(_caps: Caps) {
+    let b = Buffer { data: Bytes.new() };
+    let v = &b;
+    print(v);
+    consume(take b);
+    print(v);
+}

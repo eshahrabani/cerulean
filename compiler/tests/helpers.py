@@ -38,10 +38,13 @@ def codes(text: str, name: str = "m.ceru") -> list[str]:
 
 
 def run_cli(*args: str, cwd: Path | str | None = None, stdin: str | None = None):
+    env = dict(os.environ)
+    env["CERULEAN_REFERENCE"] = "1"
     return subprocess.run(
         [sys.executable, str(LAUNCHER), *args],
         cwd=str(cwd or ROOT),
         input=stdin,
+        env=env,
         capture_output=True,
         text=True,
         check=False,

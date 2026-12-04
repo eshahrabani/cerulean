@@ -167,10 +167,17 @@ def environment() -> dict:
         except (OSError, subprocess.SubprocessError, IndexError):
             version = path
         toolchains[name] = version
+    try:
+        version = subprocess.run(
+            [CERU, "--version"], capture_output=True, text=True, timeout=10
+        ).stdout.splitlines()[0]
+    except (OSError, subprocess.SubprocessError, IndexError):
+        version = CERU
+    toolchains["cerulean"] = version
     doctor = None
     try:
         proc = subprocess.run(
-            [str(ROOT / "ceru"), "doctor", "--json"],
+            [CERU, "doctor", "--json"],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -216,6 +223,7 @@ def prepare_environment() -> dict[str, str]:
 
 
 RUNTIME_ENV = prepare_environment()
+CERU = RUNTIME_ENV.get("CERULEAN_CERU", str(ROOT / "ceru"))
 
 
 def toolchain(language: str) -> str:
@@ -241,7 +249,7 @@ def build_spec(language: str) -> tuple[list[str], str]:
     if language == "cerulean":
         return (
             [
-                str(ROOT / "ceru"),
+                CERU,
                 "build",
                 "--release",
                 "benchmark/kernels/cerulean/all.ceru",

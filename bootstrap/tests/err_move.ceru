@@ -1,0 +1,14 @@
+module err_move;
+
+struct Buffer {
+    data: Bytes,
+}
+
+fn consume(b: take Buffer) {
+}
+
+fn main(_caps: Caps) {
+    let b = Buffer { data: Bytes.new() };
+    consume(take b);
+    print(b);
+}

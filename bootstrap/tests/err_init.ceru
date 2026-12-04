@@ -1,0 +1,6 @@
+module err_init;
+
+fn main(_caps: Caps) {
+    let x: i32;
+    print(x);
+}

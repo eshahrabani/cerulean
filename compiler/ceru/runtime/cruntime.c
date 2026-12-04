@@ -2179,6 +2179,24 @@ void cr_map_i64_insert(CrMap *map, long long key, long long value) {
     map_put(map, cr_int(key), cr_int(value), NULL);
 }
 
+typedef struct {
+    const char *type;
+    const char *name;
+    CrMethodFn fn;
+} CrMethodEntry;
+
+static CrMethodEntry cr_methods[256];
+static size_t cr_method_count = 0;
+
+void cr_register_method(const char *type, const char *name, CrMethodFn fn) {
+    if (cr_method_count < sizeof(cr_methods) / sizeof(cr_methods[0])) {
+        cr_methods[cr_method_count].type = type;
+        cr_methods[cr_method_count].name = name;
+        cr_methods[cr_method_count].fn = fn;
+        cr_method_count++;
+    }
+}
+
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Fs") == 0) {
         CrValue root_value = cr_field(receiver, "__root");
@@ -2547,6 +2565,16 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         }
         cr_fail("R0007", "scalar method `%s` is not implemented", name);
     }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeFs") == 0) {
+        if (strcmp(name, "read_text") == 0) {
+            CrValue values[] = {cr_text("fake filesystem: path not found")};
+            return cr_err(cr_obj_new("IoError", "", 1, NULL, values));
+        }
+        if (strcmp(name, "write_text") == 0) return cr_ok(cr_unit());
+        if (strcmp(name, "scope") == 0) return cr_ok(receiver);
+        if (strcmp(name, "append_text") == 0) return cr_ok(cr_unit());
+        cr_fail("R0007", "FakeFs.%s is not implemented", name);
+    }
     if (receiver.tag == CR_OBJ && is_option(receiver)) {
         if (strcmp(name, "is_some") == 0) return cr_bool(is_some(receiver));
         if (strcmp(name, "is_none") == 0) return cr_bool(!is_some(receiver));
@@ -2598,6 +2626,13 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             return cr_err(cr_call_value(arg_at(args, argc, 0), &payload, 1));
         }
         cr_fail("R0007", "Result.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ) {
+        for (size_t i = 0; i < cr_method_count; i++) {
+            if (strcmp(cr_methods[i].type, receiver.u.obj->type) == 0 && strcmp(cr_methods[i].name, name) == 0) {
+                return cr_methods[i].fn(receiver, args, argc);
+            }
+        }
     }
     cr_fail("R0007", "method `%s` is not implemented for this value", name);
     return cr_unit();
@@ -2677,6 +2712,9 @@ CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t
         }
         CrStr *rendered = cr_render(v);
         return cr_ok(cr_text_len(rendered->data, rendered->len));
+    }
+    if (strcmp(type, "FakeFs") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeFs", "", 0, NULL, NULL);
     }
     if (strncmp(type, "Fake", 4) == 0) {
         cr_fail("R0007", "fake capability `%s` is not available in a native executable", type);

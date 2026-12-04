@@ -185,6 +185,8 @@ CrValue cr_null(void);
 CrValue cr_range(CrValue start, CrValue end, int inclusive);
 CrValue cr_caps(void);
 CrValue cr_closure_new(CrClosureFn fn, CrValue env);
+typedef CrValue (*CrMethodFn)(CrValue recv, CrValue *args, size_t argc);
+void cr_register_method(const char *type, const char *name, CrMethodFn fn);
 CrValue cr_call_value(CrValue fn, CrValue *args, size_t argc);
 void cr_set_args(int argc, char **argv);
 
@@ -242,5 +244,73 @@ CrValue cr_from_f64(double value);
 CrValue cr_from_f32(float value);
 CrValue cr_from_bool(int value);
 CrValue cr_from_cstr(const char *value);
+
+/* Fast numeric paths used by generated code.  Dynamic values remain possible;
+ * these inline checks avoid the generic operator dispatch for the common
+ * primitive cases. */
+static inline CrValue cr_add(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) {
+        long long r;
+        if (__builtin_add_overflow(a.u.i, b.u.i, &r)) cr_fail("R0003", "integer overflow");
+        return cr_int(r);
+    }
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_float(a.u.f + b.u.f);
+    return cr_binary("+", a, b);
+}
+static inline CrValue cr_sub(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) {
+        long long r;
+        if (__builtin_sub_overflow(a.u.i, b.u.i, &r)) cr_fail("R0003", "integer overflow");
+        return cr_int(r);
+    }
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_float(a.u.f - b.u.f);
+    return cr_binary("-", a, b);
+}
+static inline CrValue cr_mul(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) {
+        long long r;
+        if (__builtin_mul_overflow(a.u.i, b.u.i, &r)) cr_fail("R0003", "integer overflow");
+        return cr_int(r);
+    }
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_float(a.u.f * b.u.f);
+    return cr_binary("*", a, b);
+}
+static inline CrValue cr_div(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) {
+        if (b.u.i == 0) cr_fail("R0003", "division by zero");
+        if (a.u.i == (-9223372036854775807LL - 1) && b.u.i == -1) cr_fail("R0003", "integer overflow");
+        return cr_int(a.u.i / b.u.i);
+    }
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_float(a.u.f / b.u.f);
+    return cr_binary("/", a, b);
+}
+static inline CrValue cr_mod(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) {
+        if (b.u.i == 0) cr_fail("R0003", "division by zero");
+        if (a.u.i == (-9223372036854775807LL - 1) && b.u.i == -1) cr_fail("R0003", "integer overflow");
+        return cr_int(a.u.i % b.u.i);
+    }
+    return cr_binary("%", a, b);
+}
+static inline CrValue cr_lt(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) return cr_bool(a.u.i < b.u.i);
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_bool(a.u.f < b.u.f);
+    return cr_bool(cr_compare(a, b) < 0);
+}
+static inline CrValue cr_le(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) return cr_bool(a.u.i <= b.u.i);
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_bool(a.u.f <= b.u.f);
+    return cr_bool(cr_compare(a, b) <= 0);
+}
+static inline CrValue cr_gt(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) return cr_bool(a.u.i > b.u.i);
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_bool(a.u.f > b.u.f);
+    return cr_bool(cr_compare(a, b) > 0);
+}
+static inline CrValue cr_ge(CrValue a, CrValue b) {
+    if (a.tag == CR_INT && b.tag == CR_INT) return cr_bool(a.u.i >= b.u.i);
+    if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_bool(a.u.f >= b.u.f);
+    return cr_bool(cr_compare(a, b) >= 0);
+}
 
 #endif

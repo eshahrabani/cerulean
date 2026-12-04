@@ -7,7 +7,7 @@ OUT=build/bootstrap
 mkdir -p "$OUT"
 
 echo "[bootstrap] stage 0 (reference implementation)"
-./ceru build bootstrap/src/main.ceru --backend c --out "$OUT/ceru-self0"
+CERULEAN_REFERENCE=1 ./ceru build bootstrap/src/main.ceru --backend c --out "$OUT/ceru-self0"
 
 echo "[bootstrap] stage 0 self-check"
 "$OUT/ceru-self0" check bootstrap/src/main.ceru
@@ -47,4 +47,8 @@ for f in bootstrap/tests/err_*.ceru; do
     fi
 done
 
+mkdir -p build/selfhost
+cp "$OUT/stage2" build/selfhost/ceru-self
+
 echo "[bootstrap] ok"
+echo "[bootstrap] installed build/selfhost/ceru-self"

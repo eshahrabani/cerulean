@@ -1,5 +1,5 @@
 module err_builtin_arity;
 
 fn main(_caps: Caps) {
-    print();
+    assert(true, "first", "second");
 }

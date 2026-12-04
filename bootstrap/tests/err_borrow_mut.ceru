@@ -1,0 +1,10 @@
+module err_borrow_mut;
+
+fn main(_caps: Caps) {
+    var names: List[Text] = List.new();
+    names.push("ada");
+    let first = &names[0];
+    print(first);
+    names.push("katherine");
+    print(first);
+}

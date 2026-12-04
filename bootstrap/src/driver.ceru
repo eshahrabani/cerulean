@@ -7,6 +7,7 @@ import index;
 import parser;
 import std.collections;
 import std.path;
+import std.text;
 
 pub struct Loader {
     pub prog: ast.Program,
@@ -69,6 +70,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
     for (imp in current.imports) {
         imports.push(imp);
     }
+    let import_root = path.dirname(file);
     for (imp in imports) {
         var target = "";
         if (imp.path == "std" || imp.path.starts_with("std.")) {
@@ -78,7 +80,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
                 target = f"{l.stdlib}/src/{module_file(imp.path)}";
             }
         } else {
-            target = f"{l.root}/{module_file(imp.path)}";
+            target = f"{import_root}/{module_file(imp.path)}";
         }
         if (target != "") {
             let _loaded = load_file(inout l, caps, inout ctx, target, imp.path);
@@ -88,10 +90,64 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
     return name;
 }
 
+fn find_entry(prog: ast.Program) -> Text {
+    var mi: usize = 0;
+    var found = "";
+    while (mi < prog.modules.len()) {
+        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
+        for (decl in mod.fns) {
+            if (decl.name == "main" && !decl.is_foreign) {
+                if (found == "") {
+                    found = mod.name;
+                }
+            }
+        }
+        mi += 1;
+    }
+    return found;
+}
+
+fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text) -> Text {
+    let proc_output = match (caps.proc.run("find", [entry, "-name", "*.ceru", "-type", "f"])) {
+        Ok(value) => value,
+        Err(error) => {
+            diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {error.message}", entry, 0, 0);
+            return "";
+        },
+    };
+    if (proc_output.status != 0) {
+        diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {proc_output.stderr}", entry, 0, 0);
+        return "";
+    }
+    let files = proc_output.stdout.split("\n");
+    var loaded_any = "";
+    for (file in files) {
+        if (file == "") {
+            continue;
+        }
+        let stem = text.replace(path.stem(file), "-", "_");
+        let loaded = load_file(inout l, caps, inout ctx, file, stem);
+        if (loaded != "") {
+            loaded_any = loaded;
+        }
+    }
+    if (loaded_any == "") {
+        diag.error(inout ctx, "E0101", f"no Cerulean sources in `{entry}`", entry, 0, 0);
+        return "";
+    }
+    let entry_module = find_entry(l.prog);
+    if (entry_module == "") {
+        diag.error(inout ctx, "E0101", f"no `main` function in `{entry}`", entry, 0, 0);
+        return "";
+    }
+    return entry_module;
+}
+
 pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.Program {
     var root = path.dirname(entry);
-    var expected = path.stem(entry);
+    var expected = text.replace(path.stem(entry), "-", "_");
     var file = entry;
+    var directory = false;
     if (!entry.ends_with(".ceru")) {
         let main_src = f"{entry}/src/main.ceru";
         let main_alt = f"{entry}/main.ceru";
@@ -101,20 +157,37 @@ pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.P
                 probe = main_src;
             },
             Err(_) => {
-                probe = main_alt;
+                match (caps.fs.read_text(main_alt)) {
+                    Ok(_) => {
+                        probe = main_alt;
+                    },
+                    Err(_) => {
+                        probe = "";
+                    },
+                }
             },
         }
-        file = probe;
-        if (probe == main_src) {
+        if (probe == "") {
+            directory = true;
             root = f"{entry}/src";
+            expected = "";
         } else {
-            root = entry;
+            file = probe;
+            if (probe == main_src) {
+                root = f"{entry}/src";
+            } else {
+                root = entry;
+            }
+            expected = "main";
         }
-        expected = "main";
     }
     var prog = ast.new_program(expected, stdlib);
     var loader = Loader { prog: prog, root: root, stdlib: stdlib, active: List.new() };
-    let loaded = load_file(inout loader, caps, inout ctx, file, expected);
+    let loaded = if (directory) {
+        load_directory(inout loader, caps, inout ctx, entry)
+    } else {
+        load_file(inout loader, caps, inout ctx, file, expected)
+    };
     prog = loader.prog;
     prog.entry = loaded;
     prog.stdlib = stdlib;

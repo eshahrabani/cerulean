@@ -45,8 +45,8 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app, the `vlc_cerulean/` media player, and process-interop drivers. |
 | `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports; app logic is Cerulean except platform bindings. |
 | `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
-| `bootstrap/` | Self-hosted compiler written in Cerulean for the B0 subset, fixpoint script, positive corpus, and negative checker fixtures. |
-| `benchmark/` | Standardized native Cerulean/C/C++/Rust benchmark kernels, runner, report schema, and checked-in results. |
+| `bootstrap/` | Self-hosted compiler written in Cerulean, fixpoint/install script, positive corpus, negative checker fixtures, and replacement matrix. |
+| `benchmark/` | Standardized Cerulean/C/C++/Rust runtime kernels and self-hosted-compiler benchmarks, runners, schemas, and checked-in results. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
 ## Development Commands

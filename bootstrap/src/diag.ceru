@@ -43,6 +43,101 @@ pub fn render(ctx: Ctx) -> Text {
     return out;
 }
 
+fn json_escape(value: Text) -> Text {
+    var out = Bytes.new();
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 34) {
+            out.push(92);
+            out.push(34);
+        } else if (c == 92) {
+            out.push(92);
+            out.push(92);
+        } else if (c == 10) {
+            out.push(92);
+            out.push(110);
+        } else if (c == 13) {
+            out.push(92);
+            out.push(114);
+        } else if (c == 9) {
+            out.push(92);
+            out.push(116);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+fn category(code: Text) -> Text {
+    if (code.starts_with("E0")) {
+        return "syntax";
+    }
+    if (code.starts_with("E1")) {
+        return "names";
+    }
+    if (code.starts_with("E2")) {
+        return "types";
+    }
+    if (code.starts_with("E3")) {
+        return "ownership";
+    }
+    if (code.starts_with("E4")) {
+        return "contracts";
+    }
+    if (code.starts_with("E5")) {
+        return "capabilities";
+    }
+    if (code.starts_with("E6")) {
+        return "unsafe";
+    }
+    if (code.starts_with("E8")) {
+        return "backend";
+    }
+    return "compiler";
+}
+
+pub fn render_json(ctx: Ctx) -> Text {
+    var out = "{\n  \"schema\": \"cerulean.diagnostics.v1\",";
+    let ok = !ctx.failed;
+    out = f"{out}\n  \"ok\": {ok},\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"diagnostics\": [";
+    var i: usize = 0;
+    while (i < ctx.diags.len()) {
+        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", line: 0, col: 0 };
+        if (i > 0) {
+            out = f"{out},";
+        }
+        out = f"{out}\n    {{\"code\": \"{json_escape(item.code)}\", \"severity\": \"error\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": 0, \"end\": 0, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": [], \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
+        i += 1;
+    }
+    out = f"{out}\n  ],\n  \"summary\": {{\"errors\": {error_count(ctx)}, \"warnings\": 0, \"notes\": 0}}\n}}";
+    return out;
+}
+
+pub fn render_json_line(ctx: Ctx) -> Text {
+    let pretty = render_json(ctx);
+    let data = pretty.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c != 10 && c != 13) {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "{}",
+    };
+}
+
 pub fn count(ctx: Ctx) -> usize {
     return ctx.diags.len();
 }

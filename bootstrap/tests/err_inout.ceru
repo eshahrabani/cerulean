@@ -1,0 +1,10 @@
+module err_inout;
+
+fn bump(x: inout i32) {
+    x += 1;
+}
+
+fn main(_caps: Caps) {
+    let x = 1;
+    bump(inout x);
+}

@@ -1,0 +1,173 @@
+{
+  "compiler": {
+    "path": "/home/elan/git/cerulean/build/compiler-bench/ceru-self",
+    "sha256": "05166e930c20df7b0c2458d8c0814de4a95d590b7456d6bbde53ff35ae868329",
+    "version": "ceru-self 0.1.0"
+  },
+  "domains": [
+    {
+      "detail": "",
+      "kind": "check",
+      "max_ms": 1108.723,
+      "median_ms": 1104.853,
+      "min_ms": 1100.109,
+      "name": "check-self",
+      "ok": true,
+      "output_bytes": null,
+      "peak_rss_kib": 619076,
+      "samples_ms": [
+        1100.109,
+        1108.723,
+        1104.853
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "emit",
+      "max_ms": 1826.789,
+      "median_ms": 1821.214,
+      "min_ms": 1801.864,
+      "name": "emit-self",
+      "ok": true,
+      "output_bytes": 1142464,
+      "peak_rss_kib": 1035552,
+      "samples_ms": [
+        1826.789,
+        1821.214,
+        1801.864
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "check",
+      "max_ms": 359.697,
+      "median_ms": 359.403,
+      "min_ms": 358.115,
+      "name": "check-examples",
+      "ok": true,
+      "output_bytes": null,
+      "peak_rss_kib": 196344,
+      "samples_ms": [
+        359.697,
+        358.115,
+        359.403
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "build",
+      "max_ms": 1399.576,
+      "median_ms": 1399.34,
+      "min_ms": 1383.532,
+      "name": "build-kernel",
+      "ok": true,
+      "output_bytes": 134616,
+      "peak_rss_kib": 87236,
+      "samples_ms": [
+        1399.34,
+        1399.576,
+        1383.532
+      ]
+    },
+    {
+      "detail": "external wall time for the nine validated runtime domains",
+      "kind": "runtime",
+      "max_ms": 48.663,
+      "median_ms": 8.656,
+      "min_ms": 2.835,
+      "name": "runtime-kernels",
+      "ok": true,
+      "output_bytes": null,
+      "peak_rss_kib": null,
+      "samples_ms": [
+        20.368,
+        2.835,
+        5.679,
+        48.663,
+        9.642,
+        5.362,
+        7.977,
+        9.335
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "build",
+      "max_ms": 4037.811,
+      "median_ms": 4027.74,
+      "min_ms": 3971.602,
+      "name": "build-gui",
+      "ok": true,
+      "output_bytes": 371192,
+      "peak_rss_kib": 212516,
+      "samples_ms": [
+        3971.602,
+        4027.74,
+        4037.811
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "build",
+      "max_ms": 2962.116,
+      "median_ms": 2958.273,
+      "min_ms": 2942.429,
+      "name": "build-vlc",
+      "ok": true,
+      "output_bytes": 249616,
+      "peak_rss_kib": 185604,
+      "samples_ms": [
+        2962.116,
+        2958.273,
+        2942.429
+      ]
+    },
+    {
+      "detail": "",
+      "kind": "test",
+      "max_ms": 1123.518,
+      "median_ms": 1115.137,
+      "min_ms": 1092.605,
+      "name": "test-contracts",
+      "ok": true,
+      "output_bytes": 109760,
+      "peak_rss_kib": 77252,
+      "samples_ms": [
+        1092.605,
+        1123.518,
+        1115.137
+      ]
+    },
+    {
+      "detail": "stage 1 and stage 2 generated C compared byte-for-byte",
+      "kind": "fixpoint",
+      "max_ms": 29584.282,
+      "median_ms": 29584.282,
+      "min_ms": 29584.282,
+      "name": "self-fixpoint",
+      "ok": true,
+      "output_bytes": 1142464,
+      "peak_rss_kib": null,
+      "samples_ms": [
+        29584.282
+      ]
+    }
+  ],
+  "environment": {
+    "compiler_flags": "-std=gnu11 -O2 -fno-ident (generated C), cc through Proc",
+    "compiler_version": "ceru-self 0.1.0",
+    "cpu": "AMD Ryzen 9 PRO 6950H with Radeon Graphics",
+    "git": "12c3ba7f4d5c89c7d15e062f510bf519e93fc368",
+    "host": "elan-ThinkPad-Z16",
+    "kernel": "7.0.0-44-generic",
+    "logical_cpus": 16,
+    "machine": "x86_64",
+    "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "python": "3.14.7",
+    "timestamp": "2026-12-04T02:28:39.772765+00:00"
+  },
+  "ok": true,
+  "quick": false,
+  "samples": 3,
+  "schema": "cerulean.compiler-benchmark.v1"
+}

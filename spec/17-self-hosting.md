@@ -43,9 +43,10 @@ following hold.
 2. **Declared subset.** The implementation publishes the bootstrap subset and
    the unsupported constructs. Unsupported constructs MUST fail with a
    catalogued diagnostic; the reference bootstrap profile uses `E0809`
-   (`Construct is not supported by the selected backend`) for foreign blocks,
-   inline assembly, closures, interfaces/`impl`, and other unimplemented
-   forms.
+   (`Construct is not supported by the selected backend`) for forms the
+   selected backend cannot execute. The reference profile accepts C and C++
+   foreign blocks; it rejects foreign Rust/assembly execution, inline
+   assembly, and `async`.
 3. **Fixpoint evidence.** Stage 0 MUST build stage 1 from the published
    sources. Stage 1 MUST build stage 2 from the same sources. The generated
    C/IR text for stage 1 and stage 2 MUST be byte-identical. If the final
@@ -76,16 +77,30 @@ The reference implementation's bootstrap compiler lives in `bootstrap/` and
 declares profile **B0**:
 
 - modules and imports (local and `std.*`), functions, structs, enums,
-  constants, aliases, `test`/`property` declarations (parsed, not executed);
+  constants, aliases, `test`/`property` declarations with native execution;
 - `let`, `var`, assignment, `if`, `match`, `while`, `for`, `loop`, `return`,
   `break`, `continue`, `assume`;
 - primitive types, `Text`, `Bytes`, `List`, `Map`, `Set`, `Option`, `Result`,
   `Caps` and capability values, f-strings, arrays, tuples, casts, `is`,
   ranges, `try`, and `&`;
-- generic functions are erased to the dynamic runtime representation.
+- closures with captured environments, including `move` closures;
+- C and C++ foreign modules with checked-in foreign code, includes, link
+  names, `pkg-config` discovery, and C-ABI conversion wrappers;
+- interfaces and `impl` blocks with runtime method registration, generic
+  impl targets, and dynamic `self` dispatch;
+- directory entries containing several modules and application `src/` trees;
+- native `run` and `test` commands, deterministic property sampling, and a
+  native `FakeFs`;
+- a JSON-RPC `agent` subset with the `check` method;
+- ownership checks for moves, definite initialization, borrow conflicts
+  through a view's last use, returned views, and `inout`/`take` places.
 
-B0 rejects interfaces/`impl`, closures, `async`, inline assembly, foreign
-blocks, `static mut`, and ownership/capability/contract checking. `requires`
+B0 rejects `async`, inline assembly, foreign Rust/assembly execution, and
+`static mut`. It checks moves, definite initialization, borrow conflicts through a view's
+last use, returned views, and `inout`/`take` places, but not field-granular
+moves, stored views, capability flow, or contract purity. Interface method bodies are
+compiled and dispatched dynamically; interface conformance is not statically
+proved by the bootstrap checker. `requires`
 clauses are emitted as runtime checks; `ensures`/`old`/`result` are parsed but
 not evaluated by the bootstrap backend.
 
@@ -109,11 +124,19 @@ runs the feature fixture with stage 2, and asserts the negative fixtures fail
 with catalogued codes. The checked-in test file performs the same fixpoint and
 fixture checks under a 2 GiB address-space limit.
 
-At the time of writing the generated C for the 12-module, 262-function
-bootstrap including `std.collections`, `std.path`, and `std.text` is 815,942
+At the time of writing the generated C for the 13-module, 345-function
+bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,142,464
 bytes; stage 1 and stage 2 produced identical bytes. Peak resident memory for
-the self-build is approximately 0.6 GiB in the development environment. These
-numbers are informative measurements, not conformance thresholds.
+checking is approximately 0.6 GiB and for C emission approximately 1.0 GiB in
+the development environment. These numbers are informative measurements, not
+conformance thresholds.
+
+The compiler benchmark suite in `benchmark/compiler/` publishes schema-validated
+measurements for checking, emitting, checking the examples tree, building the
+GUI and VLC applications, running the contract tests, running all nine runtime
+kernel checksums, and the stage-1/stage-2 fixpoint. It fails on a checksum,
+build, determinism, or fixpoint mismatch; it is descriptive compiler evidence,
+not the runtime-dominance contract.
 
 ## 17.6 Compatibility
 

@@ -360,22 +360,29 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 A self-hosted bootstrap compiler now lives under `bootstrap/`. It implements a
 front end (lexer, recursive-descent/Pratt parser), conservative checks (names,
 duplicates, arity, immutability, conditions, fields, match exhaustiveness,
-basic primitive types), module loading, and a C emitter over the dynamic
-runtime. Stage 0 is built by the Python reference implementation; stage 1
-builds itself; stage 1 and stage 2 generated C are byte-identical. The module
-graph includes `std.collections`, `std.path`, and `std.text`, so standard
-library source is part of the fixpoint.
+basic primitive types), module and directory loading, closures, C/C++ foreign
+modules, link discovery, native run/test harnesses, and a C emitter over the
+dynamic runtime. Stage 0 is built by the Python reference implementation;
+stage 1 builds itself; stage 1 and stage 2 generated C are byte-identical. The
+module graph includes `std.collections`, `std.path`, and `std.text`, so
+standard library source is part of the fixpoint. It also checks the complete
+examples tree and builds both the GUI studio and VLC-style applications.
 
 Remaining work before the bootstrap compiler could replace the Python front
 end:
 
-- ownership, capability, contract-purity, and interface conformance checking;
+- full ownership/borrow-conflict checking (moves, definite initialization, and
+  `inout`/`take` places are implemented), capability, contract-purity, and
+  interface conformance checking;
 - evaluation of `ensures`/`old`/`result` (only `requires` is emitted today);
-- interfaces/`impl`, closures, async, foreign blocks, and inline assembly;
-- a formatter, test runner, JSON diagnostics/verify reports, and the agent
-  protocol;
-- lower memory use and incremental caching (the current self-build peaks near
-  0.6 GiB and re-parses the module graph from source);
+- interface conformance checking, async, foreign Rust/assembly, and inline
+  assembly (interface method dispatch is implemented);
+- a formatter, JSON diagnostics/verify reports, and the agent protocol;
+- typed/optimizing code generation: the self-hosted C backend is a
+  dynamic-value backend; after inline numeric fast paths its runtime geometric
+  mean is about 12× the best baseline, still far behind the LLVM profile;
+- lower memory use and incremental caching (C emission peaks near 1.0 GiB
+  and re-parses the module graph from source);
 - a plan for the checked-in runtime ABI, which remains the trust base.
 
 The bootstrap profile is defined in [`../spec/17-self-hosting.md`](../spec/17-self-hosting.md);
@@ -395,8 +402,9 @@ profile, not evidence for Levels 0–7.
   static language promises to catch. Keep the bootstrap checker's unchecked
   areas declared, and keep the reference checker authoritative until the
   self-hosted checker proves the same invariants.
-- The bootstrap runtime leaks allocations by design and peaks near 0.6 GiB for
-  the self-build. Bound diagnostics, keep parser progress checks, and treat
+- The bootstrap runtime leaks allocations by design. Checking the compiler
+  peaks near 0.6 GiB and emitting C near 1.0 GiB in the development
+  environment. Bound diagnostics, keep parser progress checks, and treat
   memory as a bring-up constraint rather than a production performance claim.
 
 ## 15. Definition of done for the first public compiler

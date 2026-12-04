@@ -1,0 +1,16 @@
+module err_take;
+
+struct B {
+    n: i32,
+}
+
+fn consume(b: take B) {
+}
+
+fn make() -> B {
+    return B { n: 1 };
+}
+
+fn main(_caps: Caps) {
+    consume(take make());
+}

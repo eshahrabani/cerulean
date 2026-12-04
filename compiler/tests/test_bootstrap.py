@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, run_cli
+from helpers import ROOT, run_cli, validate_diagnostics
 
 BOOTSTRAP = ROOT / "bootstrap"
 ENTRY = BOOTSTRAP / "src/main.ceru"
@@ -64,13 +64,21 @@ class BootstrapTests(unittest.TestCase):
 
         expected = {
             "err_arity.ceru": "E0208",
+            "err_borrow_move.ceru": "E0303",
+            "err_borrow_mut.ceru": "E0305",
+            "err_borrow_temp.ceru": "E0314",
             "err_builtin_arity.ceru": "E0208",
             "err_cast.ceru": "E0601",
             "err_cond.ceru": "E0201",
             "err_field.ceru": "E0203",
+            "err_init.ceru": "E0302",
+            "err_inout.ceru": "E0308",
             "err_match.ceru": "E0204",
+            "err_move.ceru": "E0301",
             "err_mut.ceru": "E0308",
+            "err_return_view.ceru": "E0304",
             "err_name.ceru": "E0102",
+            "err_take.ceru": "E0307",
         }
         for name, code in expected.items():
             proc = run_binary(self.stage0, "check", rel(TESTS / name))
@@ -120,8 +128,94 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "casts ok")
 
+        interfaces = self.out / "ok_interfaces"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_interfaces.ceru"), "--out", rel(interfaces))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(interfaces)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "9.14 7")
+
+        deferred = self.out / "ok_deferred"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_deferred.ceru"), "--out", rel(deferred))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(deferred)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "1")
+
+        borrow_end = self.out / "ok_borrow_end"
+        proc = run_binary(stage2, "build", rel(TESTS / "ok_borrow_end.ceru"), "--out", rel(borrow_end))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(borrow_end)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_stage0_json_diagnostics(self):
+        import json
+
+        proc = run_binary(self.stage0, "check", rel(ROOT / "examples/hello.ceru"), "--json")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        validate_diagnostics(doc)
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["diagnostics"], [])
+
+        bad = self.out / "bad.ceru"
+        bad.write_text("module bad;\nfn main(_caps: Caps) { let x = missing; }\n", encoding="utf-8")
+        proc = run_binary(self.stage0, "check", rel(bad), "--json")
+        self.assertEqual(proc.returncode, 1)
+        doc = json.loads(proc.stdout)
+        validate_diagnostics(doc)
+        self.assertFalse(doc["ok"])
+        self.assertTrue(doc["diagnostics"])
+
+    def test_stage0_builds_runtime_kernel(self):
+        stage1 = self.out / "kernel-stage1"
+        proc = run_binary(self.stage0, "build", rel(ENTRY), "--out", rel(stage1))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        stage2 = self.out / "kernel-stage2"
+        proc = run_binary(stage1, "build", rel(ENTRY), "--out", rel(stage2))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        kernel = self.out / "bench-kernel"
+        proc = run_binary(
+            stage2,
+            "build",
+            rel(ROOT / "benchmark/kernels/cerulean/all.ceru"),
+            "--out",
+            rel(kernel),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for domain, expected in (("integer", "999999000045"), ("float", "1498499500")):
+            run = subprocess.run(
+                [str(kernel), domain], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=60
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            fields = run.stdout.split()
+            self.assertEqual(fields[0], "RESULT")
+            self.assertEqual(fields[1], expected)
+
+    def test_stage0_supports_c_ffi(self):
+        exe = self.out / "ffi-c"
+        proc = run_binary(self.stage0, "build", rel(ROOT / "examples/ffi-c.ceru"), "--out", rel(exe))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        run = subprocess.run(
+            [str(exe)], cwd=str(ROOT), capture_output=True, text=True, check=False, timeout=30
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "3.0")
+
     def test_stage0_rejects_unsupported_foreign(self):
-        proc = run_binary(self.stage0, "check", rel(ROOT / "examples/ffi-c.ceru"))
+        proc = run_binary(
+            self.stage0,
+            "build",
+            rel(ROOT / "examples/ffi-rust.ceru"),
+            "--out",
+            rel(self.out / "ffi-rust"),
+        )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("E0809", proc.stderr)
 

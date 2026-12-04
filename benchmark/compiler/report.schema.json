@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/benchmark/compiler-report.schema.json",
+  "title": "Cerulean self-hosted compiler benchmark report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "ok", "compiler", "environment", "domains", "samples"],
+  "properties": {
+    "schema": {"const": "cerulean.compiler-benchmark.v1"},
+    "ok": {"type": "boolean"},
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "version", "sha256"],
+      "properties": {
+        "path": {"type": "string"},
+        "version": {"type": "string"},
+        "sha256": {"type": "string"}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "samples_ms", "median_ms", "min_ms", "max_ms", "ok", "detail"],
+        "properties": {
+          "name": {"type": "string"},
+          "kind": {"enum": ["check", "emit", "build", "test", "runtime", "fixpoint"]},
+          "samples_ms": {"type": "array", "items": {"type": "number"}},
+          "median_ms": {"type": "number"},
+          "min_ms": {"type": "number"},
+          "max_ms": {"type": "number"},
+          "peak_rss_kib": {"type": ["integer", "null"]},
+          "output_bytes": {"type": ["integer", "null"]},
+          "ok": {"type": "boolean"},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "samples": {"type": "integer", "minimum": 1},
+    "quick": {"type": "boolean"}
+  }
+}

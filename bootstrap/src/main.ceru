@@ -6,6 +6,7 @@ import check;
 import diag;
 import driver;
 import index;
+import std.json;
 
 fn usage() {
     print("ceru-self 0.1 (bootstrap stage)");
@@ -32,17 +33,304 @@ fn flag_value(args: List[Text], index: usize, fallback: Text) -> Text {
     return fallback;
 }
 
-fn build_command(caps: Caps, cc: Text, out: Text, cpath: Text) -> Result[(), ParseError] {
-    let result = match (caps.proc.run(cc, ["-std=gnu11", "-O2", "-fno-ident", "-pthread", "-o", out, cpath, "-lm", "-pthread"])) {
+fn slice_text_main(text: Text, start: usize, end: usize) -> Text {
+    let data = text.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn split_words(text: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let data = text.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= data.len()) {
+        let at_end = i == data.len();
+        let c: u8 = if (at_end) {
+            32u8
+        } else {
+            data.get(i) ?? 32u8
+        };
+        if (c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8) {
+            if (i > start) {
+                out.push(slice_text_main(text, start, i));
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn pkg_name(lib: Text) -> Text {
+    if (lib == "gtk-4" || lib == "gtk4" || lib == "gdk-4") {
+        return "gtk4";
+    }
+    if (lib == "cairo" || lib == "cairo-gobject" || lib == "gobject-2.0" || lib == "glib-2.0" || lib == "gio-2.0" || lib == "pango" || lib == "pangocairo" || lib == "sqlite3" || lib == "libcurl" || lib == "openssl" || lib == "zlib" || lib == "sdl2" || lib == "glfw3") {
+        return lib;
+    }
+    return "";
+}
+
+fn pkg_flags(caps: Caps, package: Text, flag: Text) -> List[Text] {
+    let result = match (caps.proc.run("pkg-config", [flag, package])) {
+        Ok(value) => value,
+        Err(_) => {
+            return List.new();
+        },
+    };
+    if (result.status != 0) {
+        return List.new();
+    }
+    return split_words(result.stdout);
+}
+
+fn append_all(target: inout List[Text], extra: List[Text]) {
+    for (item in extra) {
+        target.push(item);
+    }
+}
+
+fn shell_quote(value: Text) -> Text {
+    var out = Bytes.new();
+    out.push(39);
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 39) {
+            out.push(39);
+            out.push(92);
+            out.push(39);
+            out.push(39);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.push(39);
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "''",
+    };
+}
+
+fn join_quoted(argv: List[Text]) -> Text {
+    var out = "";
+    var i: usize = 0;
+    while (i < argv.len()) {
+        if (i > 0) {
+            out = f"{out} ";
+        }
+        out = f"{out}{shell_quote(argv.get(i) ?? "")}";
+        i += 1;
+    }
+    return out;
+}
+
+fn run_shell(caps: Caps, out: Text, label: Text, argv: List[Text]) -> Result[(), ParseError] {
+    let script = f"{out}.build.sh";
+    let source = f"#!/bin/sh\nset -e\n{join_quoted(argv)}\n";
+    match (write_file(caps, script, source)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    let result = match (caps.proc.run("sh", [script])) {
         Ok(value) => value,
         Err(error) => {
-            return Err(io_error(f"cannot run `{cc}`: {error.message}"));
+            return Err(io_error(f"cannot run `{label}`: {error.message}"));
         },
     };
     if (result.status != 0) {
         eprint(result.stdout);
         eprint(result.stderr);
-        return Err(io_error(f"`{cc}` failed with status {result.status}"));
+        return Err(io_error(f"`{label}` failed with status {result.status}"));
+    }
+    return Ok(());
+}
+
+fn build_command(caps: Caps, cc: Text, out: Text, cpath: Text, libs: List[Text], cxx_sources: List[Text]) -> Result[(), ParseError] {
+    var common: List[Text] = List.new();
+    for (lib in libs) {
+        let package = pkg_name(lib);
+        if (package != "") {
+            append_all(inout common, pkg_flags(caps, package, "--cflags"));
+        }
+    }
+    var link_flags: List[Text] = List.new();
+    for (lib in libs) {
+        let package = pkg_name(lib);
+        if (package != "") {
+            append_all(inout link_flags, pkg_flags(caps, package, "--libs"));
+        } else {
+            link_flags.push(f"-l{lib}");
+        }
+    }
+    if (cxx_sources.is_empty()) {
+        var argv: List[Text] = List.new();
+        argv.push(cc);
+        argv.push("-std=gnu11");
+        argv.push("-O2");
+        argv.push("-fno-ident");
+        argv.push("-pthread");
+        append_all(inout argv, common);
+        argv.push("-o");
+        argv.push(out);
+        argv.push(cpath);
+        append_all(inout argv, link_flags);
+        argv.push("-lm");
+        argv.push("-pthread");
+        return run_shell(caps, out, cc, argv);
+    }
+    let cxx = "c++";
+    let cobj = f"{out}.o";
+    var cargv: List[Text] = List.new();
+    cargv.push(cc);
+    cargv.push("-std=gnu11");
+    cargv.push("-O2");
+    cargv.push("-fno-ident");
+    cargv.push("-pthread");
+    append_all(inout cargv, common);
+    cargv.push("-c");
+    cargv.push(cpath);
+    cargv.push("-o");
+    cargv.push(cobj);
+    match (run_shell(caps, out, cc, cargv)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    var objects: List[Text] = List.new();
+    objects.push(cobj);
+    var i: usize = 0;
+    while (i < cxx_sources.len()) {
+        let path = f"{out}.foreign{i}.cpp";
+        let obj = f"{out}.foreign{i}.o";
+        match (write_file(caps, path, cxx_sources.get(i) ?? "")) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        var cxxargv: List[Text] = List.new();
+        cxxargv.push(cxx);
+        cxxargv.push("-std=c++17");
+        cxxargv.push("-O2");
+        cxxargv.push("-fno-ident");
+        cxxargv.push("-c");
+        cxxargv.push(path);
+        cxxargv.push("-o");
+        cxxargv.push(obj);
+        match (run_shell(caps, out, cxx, cxxargv)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        objects.push(obj);
+        i += 1;
+    }
+    var argv: List[Text] = List.new();
+    argv.push(cxx);
+    argv.push("-o");
+    argv.push(out);
+    append_all(inout argv, objects);
+    append_all(inout argv, link_flags);
+    argv.push("-lm");
+    argv.push("-pthread");
+    return run_shell(caps, out, cxx, argv);
+}
+
+fn json_id(request: json.Json) -> Text {
+    return match (json.get(request, "id")) {
+        Some(value) => json.stringify(value),
+        None => "null",
+    };
+}
+
+fn json_method(request: json.Json) -> Text {
+    return match (json.get(request, "method")) {
+        Some(json.Json.Text { value }) => value,
+        _ => "",
+    };
+}
+
+fn params_path(params: json.Json) -> Text {
+    var paths: List[json.Json] = List.new();
+    paths = match (json.get(params, "paths")) {
+        Some(json.Json.Array { items }) => items,
+        _ => List.new(),
+    };
+    if (paths.is_empty()) {
+        return ".";
+    }
+    return match (paths.get(0)) {
+        Some(json.Json.Text { value }) => value,
+        _ => ".",
+    };
+}
+
+fn json_error(id: Text, code: i64, message: Text) -> Text {
+    return f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":\"{message}\"}}}}";
+}
+
+fn agent_loop(caps: Caps, stdlib: Text) -> Result[(), ParseError] {
+    while (true) {
+        let line = match (caps.stdin.read_line()) {
+            Ok(value) => value,
+            Err(_) => {
+                break;
+            },
+        };
+        if (line == "") {
+            continue;
+        }
+        let request = match (json.parse(line)) {
+            Ok(value) => value,
+            Err(error) => {
+                print(json_error("null", -32700, error.message));
+                continue;
+            },
+        };
+        let id = json_id(request);
+        let method = json_method(request);
+        if (method != "check") {
+            print(json_error(id, -32601, f"unknown method `{method}`"));
+            continue;
+        }
+        let params = match (json.get(request, "params")) {
+            Some(value) => value,
+            None => {
+                let empty = match (json.parse("{}")) {
+                    Ok(value) => value,
+                    Err(_) => json.Json.Null,
+                };
+                empty
+            },
+        };
+        let path = params_path(params);
+        var ctx = diag.new_ctx();
+        let prog = driver.load(caps, path, stdlib, inout ctx);
+        if (!ctx.failed) {
+            let symbols = index.build(prog);
+            check.program(prog, symbols, inout ctx);
+        }
+        print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{diag.render_json_line(ctx)}}}");
     }
     return Ok(());
 }
@@ -68,16 +356,16 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         print("ceru-self 0.1.0");
         return Ok(());
     }
-    if (args.len() < 2) {
-        usage();
-        return Err(io_error("missing entry path"));
+    if (command == "agent") {
+        return agent_loop(caps, "stdlib");
     }
-    let entry = args.get(1) ?? "";
+    var entry = "";
     var out = "build/bootstrap/program";
     var stdlib = "stdlib";
     var runtime = "compiler/ceru/runtime";
     var cc = "cc";
-    var i: usize = 2;
+    var json_mode = false;
+    var i: usize = 1;
     while (i < args.len()) {
         let flag = args.get(i) ?? "";
         if (flag == "--out") {
@@ -100,13 +388,39 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             i += 2;
             continue;
         }
-        print(f"ceru-self: unknown flag `{flag}`");
-        return Err(io_error(f"unknown flag `{flag}`"));
+        if (flag == "--release") {
+            i += 1;
+            continue;
+        }
+        if (flag == "--json") {
+            json_mode = true;
+            i += 1;
+            continue;
+        }
+        if (flag.starts_with("--")) {
+            print(f"ceru-self: unknown flag `{flag}`");
+            return Err(io_error(f"unknown flag `{flag}`"));
+        }
+        if (entry == "") {
+            entry = flag;
+            i += 1;
+            continue;
+        }
+        print(f"ceru-self: unexpected argument `{flag}`");
+        return Err(io_error(f"unexpected argument `{flag}`"));
+    }
+    if (entry == "") {
+        usage();
+        return Err(io_error("missing entry path"));
     }
     var ctx = diag.new_ctx();
     let prog = driver.load(caps, entry, stdlib, inout ctx);
     if (ctx.failed) {
-        eprint(diag.render(ctx));
+        if (json_mode) {
+            print(diag.render_json(ctx));
+        } else {
+            eprint(diag.render(ctx));
+        }
         return Err(io_error("front end failed"));
     }
     let symbols = index.build(prog);
@@ -116,25 +430,70 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     }
     check.program(prog, symbols, inout ctx);
     if (ctx.failed) {
-        eprint(diag.render(ctx));
+        if (json_mode) {
+            print(diag.render_json(ctx));
+        } else {
+            eprint(diag.render(ctx));
+        }
         return Err(io_error("check failed"));
     }
-    print(f"loaded {prog.modules.len()} modules, {symbols.fns.len()} functions");
+    if (!json_mode) {
+        print(f"loaded {prog.modules.len()} modules, {symbols.fns.len()} functions");
+    }
     if (command == "check") {
-        print("check: ok (bootstrap subset)");
+        if (json_mode) {
+            print(diag.render_json(ctx));
+        } else {
+            print("check: ok (bootstrap subset)");
+        }
         return Ok(());
     }
-    if (command != "emit" && command != "build") {
+    if (command == "test") {
+        let generated_tests = cgen.generate_tests(caps, prog, runtime, inout ctx);
+        if (ctx.failed) {
+            eprint(diag.render(ctx));
+            return Err(io_error("test code generation failed"));
+        }
+        let cpath = f"{out}.c";
+        match (write_file(caps, cpath, generated_tests.source)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        match (build_command(caps, cc, out, cpath, generated_tests.libs, generated_tests.cxx)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        let run_result = match (caps.proc.run(out, [])) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(io_error(f"cannot run tests: {error.message}"));
+            },
+        };
+        print(run_result.stdout);
+        eprint(run_result.stderr);
+        if (run_result.status != 0) {
+            return Err(io_error(f"tests failed with status {run_result.status}"));
+        }
+        return Ok(());
+    }
+    if (command != "emit" && command != "build" && command != "run") {
         usage();
         return Err(io_error(f"unknown command `{command}`"));
     }
-    let source = cgen.generate(caps, prog, runtime, inout ctx);
+    let generated = cgen.generate(caps, prog, runtime, inout ctx);
+    let source = generated.source;
     if (ctx.failed) {
         eprint(diag.render(ctx));
         return Err(io_error("code generation failed"));
     }
     var cpath = out;
-    if (command == "build") {
+    if (command == "build" || command == "run") {
         cpath = f"{out}.c";
     }
     match (write_file(caps, cpath, source)) {
@@ -145,8 +504,8 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         },
     }
     print(f"wrote {cpath} ({source.len()} bytes)");
-    if (command == "build") {
-        match (build_command(caps, cc, out, cpath)) {
+    if (command == "build" || command == "run") {
+        match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
             Ok(_) => {
             },
             Err(error) => {
@@ -154,6 +513,19 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             },
         }
         print(f"built {out}");
+    }
+    if (command == "run") {
+        let run_result = match (caps.proc.run(out, [])) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(io_error(f"cannot run program: {error.message}"));
+            },
+        };
+        print(run_result.stdout);
+        eprint(run_result.stderr);
+        if (run_result.status != 0) {
+            return Err(io_error(f"program failed with status {run_result.status}"));
+        }
     }
     return Ok(());
 }

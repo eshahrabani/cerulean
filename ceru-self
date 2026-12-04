@@ -1,0 +1,14 @@
+#!/bin/sh
+# Self-hosted Cerulean compiler entry point.
+#
+# Build it with `bootstrap/bootstrap.sh` (the script copies the stage-2 binary
+# here) or `./ceru build bootstrap/src/main.ceru --backend c --out build/selfhost/ceru-self`.
+set -e
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+BIN="$ROOT/build/selfhost/ceru-self"
+if [ ! -x "$BIN" ]; then
+    echo "ceru-self: missing $BIN" >&2
+    echo "build it with: bootstrap/bootstrap.sh" >&2
+    exit 2
+fi
+exec "$BIN" "$@"

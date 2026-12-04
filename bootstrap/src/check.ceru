@@ -14,10 +14,20 @@ struct Local {
     pub name: Text,
     pub ty: Text,
     pub mutable: bool,
+    pub moved: bool,
+    pub initialized: bool,
+}
+
+struct Borrow {
+    pub parent: Text,
+    pub view: Text,
+    pub end_line: usize,
 }
 
 struct State {
     pub locals: List[Local],
+    pub borrows: List[Borrow],
+    pub body: List[ast.St],
     pub loop_depth: usize,
     pub unsafe_depth: usize,
     pub ret_ty: Text,
@@ -25,7 +35,7 @@ struct State {
 }
 
 fn new_state(ret_ty: Text, type_params: List[Text]) -> State {
-    return State { locals: List.new(), loop_depth: 0, unsafe_depth: 0, ret_ty: ret_ty, type_params: type_params };
+    return State { locals: List.new(), borrows: List.new(), body: List.new(), loop_depth: 0, unsafe_depth: 0, ret_ty: ret_ty, type_params: type_params };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -53,7 +63,7 @@ fn local_index(st: State, name: Text) -> usize {
     var i = st.locals.len();
     while (i > 0) {
         i -= 1;
-        let item = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false };
+        let item = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
         if (item.name == name) {
             return i;
         }
@@ -64,7 +74,7 @@ fn local_index(st: State, name: Text) -> usize {
 fn local_type(st: State, name: Text) -> Text {
     let at = local_index(st, name);
     if (at < st.locals.len()) {
-        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false }).ty;
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).ty;
     }
     return "";
 }
@@ -72,16 +82,37 @@ fn local_type(st: State, name: Text) -> Text {
 fn local_mutable(st: State, name: Text) -> bool {
     let at = local_index(st, name);
     if (at < st.locals.len()) {
-        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false }).mutable;
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).mutable;
     }
     return false;
+}
+
+fn copy_locals(items: List[Local]) -> List[Local] {
+    var out: List[Local] = List.new();
+    for (item in items) {
+        out.push(Local { name: item.name, ty: item.ty, mutable: item.mutable, moved: item.moved, initialized: item.initialized });
+    }
+    return out;
+}
+
+fn merge_locals(st: inout State, left: List[Local], right: List[Local]) {
+    var i: usize = 0;
+    while (i < st.locals.len() && i < left.len() && i < right.len()) {
+        var local = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        let l = left.get(i) ?? local;
+        let r = right.get(i) ?? local;
+        local.initialized = l.initialized && r.initialized;
+        local.moved = l.moved || r.moved;
+        st.locals.set(i, local);
+        i += 1;
+    }
 }
 
 fn push_local(st: inout State, name: Text, ty: Text, mutable: bool) {
     if (name == "" || name == "_") {
         return;
     }
-    st.locals.push(Local { name: name, ty: ty, mutable: mutable });
+    st.locals.push(Local { name: name, ty: ty, mutable: mutable, moved: false, initialized: true });
 }
 
 fn pop_to(st: inout State, mark: usize) {
@@ -454,6 +485,9 @@ fn method_type(ty: Text, name: Text) -> Text {
         if (name == "push" || name == "set" || name == "insert" || name == "clear") {
             return "()";
         }
+        if (name == "split_at") {
+            return f"([{elem}], [{elem}])";
+        }
         return "";
     }
     if (ty.starts_with("Map[")) {
@@ -479,6 +513,48 @@ fn method_type(ty: Text, name: Text) -> Text {
         }
         if (name == "clone") {
             return ty;
+        }
+        return "";
+    }
+    if (ty == "FakeFs") {
+        if (name == "read_text") {
+            return "Result[Text, IoError]";
+        }
+        if (name == "write_text" || name == "append_text") {
+            return "Result[(), IoError]";
+        }
+        if (name == "scope") {
+            return "Result[Fs, IoError]";
+        }
+        return "";
+    }
+    if (ty == "Net") {
+        if (name == "connect") {
+            return "Result[Conn, NetError]";
+        }
+        if (name == "listen") {
+            return "Result[Listener, NetError]";
+        }
+        return "";
+    }
+    if (ty == "Conn") {
+        if (name == "read_text") {
+            return "Result[Text, NetError]";
+        }
+        if (name == "write_text") {
+            return "Result[(), NetError]";
+        }
+        if (name == "close" || name == "shutdown") {
+            return "()";
+        }
+        return "";
+    }
+    if (ty == "Listener") {
+        if (name == "accept") {
+            return "Result[Conn, NetError]";
+        }
+        if (name == "close" || name == "port") {
+            return "()";
         }
         return "";
     }
@@ -589,6 +665,30 @@ fn static_type(type_name: Text, method: Text) -> Text {
     if (type_name == "Text" && method == "from_utf8") {
         return "Result[Text, IoError]";
     }
+    if (type_name == "FakeFs" && method == "new") {
+        return "FakeFs";
+    }
+    if (type_name == "FakeClock" && method == "new") {
+        return "FakeClock";
+    }
+    if (type_name == "FakeRng" && method == "new") {
+        return "FakeRng";
+    }
+    if (type_name == "FakeEnv" && method == "new") {
+        return "FakeEnv";
+    }
+    if (type_name == "FakeArgs" && method == "new") {
+        return "FakeArgs";
+    }
+    if (type_name == "FakeNet" && method == "new") {
+        return "FakeNet";
+    }
+    if (type_name == "FakeProc" && method == "new") {
+        return "FakeProc";
+    }
+    if (type_name == "FakeStdin" && method == "new") {
+        return "FakeStdin";
+    }
     return "";
 }
 
@@ -662,6 +762,13 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     let first = e.names.get(0) ?? "";
     let at = local_index(st, first);
     if (at < st.locals.len()) {
+        let local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        if (!local.initialized) {
+            diag.error(inout ctx, "E0302", f"`{first}` is used before initialization", mod.path, e.line, e.col);
+        }
+        if (local.moved) {
+            diag.error(inout ctx, "E0301", f"`{first}` is used after move", mod.path, e.line, e.col);
+        }
         var ty = local_type(st, first);
         var i: usize = 1;
         while (i < e.names.len()) {
@@ -740,17 +847,59 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             j += 1;
         }
         let method = callee.names.get(callee.names.len() - 1) ?? "";
+        let mutating = method == "push" || method == "set" || method == "insert" || method == "remove" || method == "pop" || method == "clear" || method == "append" || method == "sort" || method == "reverse" || method == "fill";
+        if (mutating && active_borrow(st, first, e.line)) {
+            diag.error(inout ctx, "E0305", f"cannot mutate `{first}` while it is borrowed", mod.path, e.line, e.col);
+        }
         let result = method_type(recv, method);
         if (result == "" && kind(recv) != "unknown" && kind(recv) != "other") {
             diag.error(inout ctx, "E0102", f"`{recv}` has no method `{method}`", mod.path, e.line, e.col);
         }
         return result;
     }
+    if (callee.names.len() >= 2) {
+        var receiver_names: List[Text] = List.new();
+        var ri: usize = 0;
+        while (ri + 1 < callee.names.len()) {
+            receiver_names.push(callee.names.get(ri) ?? "");
+            ri += 1;
+        }
+        let raw_receiver = index.expand(mod, receiver_names);
+        var const_receiver = index.find(idx.consts, raw_receiver);
+        if (const_receiver < 0) {
+            const_receiver = index.find(idx.consts, f"{mod.name}.{raw_receiver}");
+        }
+        if (const_receiver >= 0) {
+            let csym = index.get(idx.consts, const_receiver);
+            let cmod = prog.modules.get(csym.mi) ?? ast.new_module("", "");
+            let cdecl = cmod.consts.get(csym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", e.line, e.col), 0, 0);
+            var ai: usize = 0;
+            while (ai < e.args.len()) {
+                let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.line, e.col));
+                ai += 1;
+            }
+            let method = callee.names.get(callee.names.len() - 1) ?? "";
+            let result = method_type(cdecl.ty, method);
+            if (result == "" && kind(cdecl.ty) != "unknown") {
+                diag.error(inout ctx, "E0102", f"`{cdecl.ty}` has no method `{method}`", mod.path, e.line, e.col);
+            }
+            return result;
+        }
+    }
     if (callee.names.len() == 1 && first != "") {
-        if (first == "print" || first == "eprint" || first == "panic" || first == "assert" || first == "assume" || first == "Some" || first == "Ok" || first == "Err") {
+        let known = first == "print" || first == "eprint" || first == "panic" || first == "assert" || first == "assume" || first == "Some" || first == "Ok" || first == "Err" || first == "None" || first == "Bool" || first == "Int" || first == "Float" || first == "Text" || first == "Bytes" || first == "List" || first == "Map" || first == "Set" || first == "Null";
+        if (known) {
             if (first == "assert") {
                 if (e.args.len() < 1 || e.args.len() > 2) {
                     diag.error(inout ctx, "E0208", f"`assert` expects 1 or 2 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                }
+            } else if (first == "None" || first == "Null") {
+                if (e.args.len() != 0) {
+                    diag.error(inout ctx, "E0208", f"`{first}` expects 0 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                }
+            } else if (first == "print" || first == "eprint") {
+                if (e.args.len() < 0 || e.args.len() > 2) {
+                    diag.error(inout ctx, "E0208", f"`{first}` expects at most 2 arguments, found {e.args.len()}", mod.path, e.line, e.col);
                 }
             } else if (e.args.len() != 1) {
                 diag.error(inout ctx, "E0208", f"`{first}` expects 1 argument, found {e.args.len()}", mod.path, e.line, e.col);
@@ -769,6 +918,9 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             }
             if (first == "Err") {
                 return f"Result[unknown, {arg_ty}]";
+            }
+            if (first == "Bool" || first == "Int" || first == "Float" || first == "Text" || first == "Bytes" || first == "List" || first == "Map" || first == "Set" || first == "Null") {
+                return "unknown";
             }
             return "()";
         }
@@ -856,6 +1008,31 @@ fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: ino
         let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
         let actual = infer(prog, idx, mod, inout st, inout ctx, arg);
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.line, e.col);
+        var mode = param.mode;
+        if (i < e.modes.len() && (e.modes.get(i) ?? "") != "") {
+            mode = e.modes.get(i) ?? mode;
+        }
+        let root = root_name(arg);
+        if (mode == "take") {
+            if (root != "" && active_borrow(st, root, arg.line)) {
+                diag.error(inout ctx, "E0303", f"cannot move `{root}` while it is borrowed", mod.path, arg.line, arg.col);
+            }
+            if (root == "" || local_index(st, root) >= st.locals.len()) {
+                diag.error(inout ctx, "E0307", f"`take` argument {i + 1} of `{sym.key}` must be an owned place", mod.path, arg.line, arg.col);
+            } else {
+                set_local_state(inout st, root, true, true);
+            }
+        }
+        if (mode == "inout") {
+            if (root != "" && active_borrow(st, root, arg.line)) {
+                diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, arg.line, arg.col);
+            }
+            if (root == "" || local_index(st, root) >= st.locals.len()) {
+                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` must be a local place", mod.path, arg.line, arg.col);
+            } else if (!local_mutable(st, root)) {
+                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` requires a mutable binding", mod.path, arg.line, arg.col);
+            }
+        }
         check_compatible(st, inout ctx, param.ty, actual, mod.path, arg.line, arg.col, f"argument {i + 1} of `{sym.key}`");
         i += 1;
     }
@@ -1205,12 +1382,22 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
     if (e.kind == "if") {
         let cond = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         check_condition(st, inout ctx, cond, mod.path, e.line, e.col);
+        let before = copy_locals(st.locals);
+        let mark = st.locals.len();
         let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.line, e.col);
         let then_ty = infer_block(prog, idx, mod, inout st, inout ctx, then_ex.stmts);
+        let then_locals = copy_locals(st.locals);
+        pop_to(inout st, mark);
         var other = "()";
+        var else_locals = copy_locals(before);
         if (e.kids.len() > 2) {
+            st.locals = copy_locals(before);
             other = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.line, e.col));
+            else_locals = copy_locals(st.locals);
+            pop_to(inout st, mark);
         }
+        st.locals = copy_locals(before);
+        merge_locals(inout st, then_locals, else_locals);
         return unify(then_ty, other);
     }
     if (e.kind == "match") {
@@ -1224,6 +1411,36 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
             return result;
         }
         return infer_block(prog, idx, mod, inout st, inout ctx, e.stmts);
+    }
+    if (e.kind == "closure") {
+        let mark = st.locals.len();
+        let saved_loop = st.loop_depth;
+        let saved_ret = st.ret_ty;
+        st.loop_depth = 0;
+        st.ret_ty = "";
+        var i: usize = 0;
+        while (i < e.names.len()) {
+            let name = e.names.get(i) ?? "";
+            var ty = "";
+            if (i < e.modes.len()) {
+                ty = e.modes.get(i) ?? "";
+            }
+            push_local(inout st, name, ty, true);
+            i += 1;
+        }
+        var result = "unknown";
+        if (e.stmts.len() > 0) {
+            result = infer_block(prog, idx, mod, inout st, inout ctx, e.stmts);
+        } else if (e.kids.len() > 0) {
+            result = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        }
+        st.ret_ty = saved_ret;
+        st.loop_depth = saved_loop;
+        pop_to(inout st, mark);
+        return result;
+    }
+    if (e.kind == "asm") {
+        return "unknown";
     }
     if (e.kind == "paren") {
         return infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
@@ -1267,6 +1484,87 @@ fn root_name(e: ast.Ex) -> Text {
     return "";
 }
 
+fn mark_pattern_uninit(st: inout State, pat: ast.Pat) {
+    if (pat.kind == "bind") {
+        let at = local_index(st, pat.text);
+        if (at < st.locals.len()) {
+            var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+            local.initialized = false;
+            st.locals.set(at, local);
+        }
+    }
+    for (sub in pat.subs) {
+        mark_pattern_uninit(inout st, sub);
+    }
+}
+
+fn set_local_state(st: inout State, name: Text, moved: bool, initialized: bool) {
+    let at = local_index(st, name);
+    if (at < st.locals.len()) {
+        var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        local.moved = moved;
+        local.initialized = initialized;
+        st.locals.set(at, local);
+    }
+}
+
+fn active_borrow(st: State, parent: Text, line: usize) -> bool {
+    for (borrow in st.borrows) {
+        if (borrow.parent == parent && line <= borrow.end_line) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn find_last_use_ex(e: ast.Ex, name: Text, best: inout usize) {
+    if (e.kind == "path" && e.names.len() > 0 && (e.names.get(0) ?? "") == name) {
+        if (e.line > best) {
+            best = e.line;
+        }
+    }
+    for (kid in e.kids) {
+        find_last_use_ex(kid, name, inout best);
+    }
+    for (arg in e.args) {
+        find_last_use_ex(arg, name, inout best);
+    }
+    for (hole in e.holes) {
+        find_last_use_ex(hole, name, inout best);
+    }
+    for (arm in e.arms) {
+        find_last_use_ex(arm.guard, name, inout best);
+        find_last_use_ex(arm.body, name, inout best);
+    }
+    for (item in e.stmts) {
+        find_last_use_stmt(item, name, inout best);
+    }
+}
+
+fn find_last_use_stmt(stmt: ast.St, name: Text, best: inout usize) {
+    find_last_use_ex(stmt.expr, name, inout best);
+    find_last_use_ex(stmt.init, name, inout best);
+    find_last_use_ex(stmt.target, name, inout best);
+    find_last_use_ex(stmt.value, name, inout best);
+    find_last_use_ex(stmt.iter, name, inout best);
+    find_last_use_ex(stmt.cond, name, inout best);
+    find_last_use_ex(stmt.tail, name, inout best);
+    for (item in stmt.body) {
+        find_last_use_stmt(item, name, inout best);
+    }
+    for (item in stmt.other) {
+        find_last_use_stmt(item, name, inout best);
+    }
+}
+
+fn last_use_line(body: List[ast.St], name: Text) -> usize {
+    var best: usize = 0;
+    for (stmt in body) {
+        find_last_use_stmt(stmt, name, inout best);
+    }
+    return best;
+}
+
 fn check_assign(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
     let root = root_name(stmt.target);
     if (root == "") {
@@ -1276,37 +1574,75 @@ fn check_assign(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
     let at = local_index(st, root);
     if (at >= st.locals.len()) {
         diag.error(inout ctx, "E0102", f"assignment target `{root}` is not a local variable", mod.path, stmt.line, stmt.col);
-    } else if (!local_mutable(st, root)) {
+    } else if (!local_mutable(st, root) && (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).initialized) {
         diag.error(inout ctx, "E0308", f"cannot assign to immutable binding `{root}`", mod.path, stmt.line, stmt.col);
+    } else if (active_borrow(st, root, stmt.line)) {
+        diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, stmt.line, stmt.col);
     }
-    let target_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
+    if (stmt.op == "=" && at < st.locals.len() && !(st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).initialized) {
+        set_local_state(inout st, root, false, true);
+    }
     let value_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.value);
+    let target_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
     if (stmt.op == "=") {
         check_compatible(st, inout ctx, target_ty, value_ty, mod.path, stmt.line, stmt.col, "assignment");
+        if (at < st.locals.len()) {
+            set_local_state(inout st, root, false, true);
+        }
     }
 }
 
 fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
     if (stmt.kind == "let") {
         var ty = stmt.ty;
-        if (ty == "") {
-            ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-        } else {
-            let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-            check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "let binding");
+        if (stmt.init.kind != "unit") {
+            if (ty == "") {
+                ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+            } else {
+                let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+                check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "let binding");
+            }
         }
         bind_pattern(prog, idx, mod, inout st, inout ctx, stmt.pat, ty, false);
+        if (stmt.init.kind == "unit") {
+            mark_pattern_uninit(inout st, stmt.pat);
+        }
+        if (stmt.init.kind == "unary" && stmt.init.op == "&") {
+            let operand = stmt.init.kids.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col);
+            let root = root_name(operand);
+            if (root == "" || local_index(st, root) >= st.locals.len()) {
+                diag.error(inout ctx, "E0314", "a borrow must name a place", mod.path, stmt.line, stmt.col);
+            } else {
+                var view = "";
+                if (stmt.pat.kind == "bind") {
+                    view = stmt.pat.text;
+                }
+                var end_line = stmt.line;
+                if (view != "") {
+                    end_line = last_use_line(st.body, view);
+                    if (end_line == 0) {
+                        end_line = stmt.line;
+                    }
+                }
+                st.borrows.push(Borrow { parent: root, view: view, end_line: end_line });
+            }
+        }
         return;
     }
     if (stmt.kind == "var") {
         var ty = stmt.ty;
-        if (ty == "") {
-            ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-        } else {
-            let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-            check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "var binding");
+        if (stmt.init.kind != "unit") {
+            if (ty == "") {
+                ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+            } else {
+                let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+                check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "var binding");
+            }
         }
         push_local(inout st, stmt.name, ty, true);
+        if (stmt.init.kind == "unit") {
+            set_local_state(inout st, stmt.name, false, false);
+        }
         return;
     }
     if (stmt.kind == "assign") {
@@ -1362,6 +1698,9 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         return;
     }
     if (stmt.kind == "return") {
+        if (stmt.value.kind == "unary" && stmt.value.op == "&") {
+            diag.error(inout ctx, "E0304", "a borrowed view cannot be returned", mod.path, stmt.line, stmt.col);
+        }
         if (stmt.value.kind == "unit") {
             if (st.ret_ty != "()" && st.ret_ty != "Result[(), dyn Error]") {
                 diag.error(inout ctx, "E0201", f"return without a value in a function returning `{st.ret_ty}`", mod.path, stmt.line, stmt.col);
@@ -1390,7 +1729,13 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
 }
 
 fn check_fn(prog: ast.Program, idx: index.Index, mod: ast.Module, decl: ast.FnDecl, ctx: inout diag.Ctx) {
+    if (decl.is_foreign) {
+        return;
+    }
     var st = new_state(decl.ret, decl.type_params);
+    for (stmt in decl.body) {
+        st.body.push(stmt);
+    }
     var i: usize = 0;
     while (i < decl.params.len()) {
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
@@ -1400,6 +1745,21 @@ fn check_fn(prog: ast.Program, idx: index.Index, mod: ast.Module, decl: ast.FnDe
     i = 0;
     while (i < decl.body.len()) {
         check_stmt(prog, idx, mod, inout st, inout ctx, decl.body.get(i) ?? ast.new_st("expr", 0, 0));
+        i += 1;
+    }
+}
+
+fn check_test(prog: ast.Program, idx: index.Index, mod: ast.Module, tdecl: ast.TestDecl, ctx: inout diag.Ctx) {
+    var st = new_state("()", List.new());
+    for (stmt in tdecl.body) {
+        st.body.push(stmt);
+    }
+    for (param in tdecl.params) {
+        push_local(inout st, param.name, param.ty, false);
+    }
+    var i: usize = 0;
+    while (i < tdecl.body.len()) {
+        check_stmt(prog, idx, mod, inout st, inout ctx, tdecl.body.get(i) ?? ast.new_st("expr", 0, 0));
         i += 1;
     }
 }
@@ -1456,6 +1816,11 @@ pub fn program(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx) {
             let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
             check_fn(prog, idx, mod, decl, inout ctx);
             fi += 1;
+        }
+        var ti: usize = 0;
+        while (ti < mod.tests.len()) {
+            check_test(prog, idx, mod, mod.tests.get(ti) ?? ast.new_test("", 0, 0), inout ctx);
+            ti += 1;
         }
         mi += 1;
     }

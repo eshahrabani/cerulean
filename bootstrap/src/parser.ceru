@@ -310,7 +310,7 @@ pub fn parse_type(p: inout P, ctx: inout diag.Ctx) -> Text {
     } else if (at_op(p, "*")) {
         advance(inout p);
         var pointer = "*";
-        if (at_ident(p, "const") || at_ident(p, "mut")) {
+        if (at_ident(p, "const") || at_ident(p, "mut") || at_kw(p, "const") || at_kw(p, "mut")) {
             let mode = advance(inout p).text;
             pointer = f"*{mode} ";
         }
@@ -554,32 +554,176 @@ fn parse_test(p: inout P, ctx: inout diag.Ctx) -> ast.TestDecl {
     return decl;
 }
 
-fn skip_interface(p: inout P, ctx: inout diag.Ctx) {
-    advance(inout p);
-    expect_ident(inout p, inout ctx, "interface name");
-    if (at_op(p, "[")) {
-        skip_balanced(inout p, inout ctx, "[", "]");
-    }
-    skip_braces(inout p, inout ctx);
-}
-
-fn skip_impl(p: inout P, ctx: inout diag.Ctx) {
-    advance(inout p);
-    while (!at_eof(p) && !at_op(p, "{")) {
-        advance(inout p);
-    }
-    skip_braces(inout p, inout ctx);
-}
-
-fn skip_foreign(p: inout P, ctx: inout diag.Ctx) {
+fn parse_foreign_fn(p: inout P, ctx: inout diag.Ctx, public: bool) -> ast.FnDecl {
     let start = peek(p);
-    diag.error(inout ctx, "E0809", "foreign blocks are not supported by the bootstrap compiler", p.file, start.line, start.col);
-    advance(inout p);
-    if (peek(p).kind == "str") {
-        advance(inout p);
+    expect_kw(inout p, inout ctx, "fn");
+    let name = expect_ident(inout p, inout ctx, "foreign function name");
+    let type_params = parse_type_params(inout p, inout ctx);
+    let params = parse_params(inout p, inout ctx);
+    var ret = "()";
+    if (eat_op(inout p, "->")) {
+        ret = parse_type(inout p, inout ctx);
     }
-    expect_ident(inout p, inout ctx, "foreign module name");
-    skip_braces(inout p, inout ctx);
+    require_semicolon(inout p, inout ctx);
+    var decl = ast.new_fn(name, start.line, start.col);
+    decl.pub_visibility = public;
+    decl.ret = ret;
+    decl.type_params = type_params;
+    decl.is_foreign = true;
+    for (param in params) {
+        decl.params.push(param);
+    }
+    return decl;
+}
+
+fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
+    let start = peek(p);
+    expect_kw(inout p, inout ctx, "foreign");
+    var abi = "";
+    if (peek(p).kind == "str") {
+        abi = advance(inout p).text;
+    } else {
+        diag.error(inout ctx, "E0001", "foreign block requires an ABI string", p.file, start.line, start.col);
+    }
+    let name = expect_ident(inout p, inout ctx, "foreign module name");
+    var decl = ast.new_foreign(abi, name, start.line, start.col);
+    expect_op(inout p, inout ctx, "{");
+    while (!at_eof(p) && !at_op(p, "}")) {
+        let before = p.pos;
+        skip_attributes(inout p, inout ctx);
+        var public = false;
+        if (eat_kw(inout p, "pub")) {
+            public = true;
+        }
+        if (at_kw(p, "include") || at_ident(p, "include")) {
+            advance(inout p);
+            if (peek(p).kind == "str") {
+                decl.includes.push(advance(inout p).text);
+            } else {
+                diag.error(inout ctx, "E0001", "include requires a string", p.file, peek(p).line, peek(p).col);
+            }
+            require_semicolon(inout p, inout ctx);
+        } else if (at_kw(p, "link") || at_ident(p, "link")) {
+            advance(inout p);
+            if (peek(p).kind == "str") {
+                decl.links.push(advance(inout p).text);
+            } else {
+                diag.error(inout ctx, "E0001", "link requires a string", p.file, peek(p).line, peek(p).col);
+            }
+            require_semicolon(inout p, inout ctx);
+        } else if (at_kw(p, "fn")) {
+            let fn_decl = parse_foreign_fn(inout p, inout ctx, public);
+            decl.fns.push(fn_decl);
+        } else if (peek(p).kind == "raw") {
+            decl.code.push(advance(inout p).text);
+        } else if (eat_op(inout p, ";")) {
+            let _empty = true;
+        } else {
+            let tok = peek(p);
+            diag.error(inout ctx, "E0001", "expected a foreign item", p.file, tok.line, tok.col);
+            if (p.pos == before) {
+                advance(inout p);
+            }
+        }
+        if (p.pos == before) {
+            advance(inout p);
+        }
+    }
+    expect_op(inout p, inout ctx, "}");
+    return decl;
+}
+
+pub fn parse_signature(p: inout P, ctx: inout diag.Ctx, public: bool) -> ast.FnDecl {
+    let start = peek(p);
+    expect_kw(inout p, inout ctx, "fn");
+    let name = expect_ident(inout p, inout ctx, "method name");
+    let type_params = parse_type_params(inout p, inout ctx);
+    let params = parse_params(inout p, inout ctx);
+    var ret = "()";
+    if (eat_op(inout p, "->")) {
+        ret = parse_type(inout p, inout ctx);
+    }
+    require_semicolon(inout p, inout ctx);
+    var decl = ast.new_fn(name, start.line, start.col);
+    decl.pub_visibility = public;
+    decl.ret = ret;
+    decl.type_params = type_params;
+    for (param in params) {
+        decl.params.push(param);
+    }
+    return decl;
+}
+
+fn parse_interface(p: inout P, ctx: inout diag.Ctx) -> ast.InterfaceDecl {
+    let start = peek(p);
+    expect_kw(inout p, inout ctx, "interface");
+    let name = expect_ident(inout p, inout ctx, "interface name");
+    let type_params = parse_type_params(inout p, inout ctx);
+    var decl = ast.new_interface(name, start.line, start.col);
+    for (param in type_params) {
+        decl.type_params.push(param);
+    }
+    expect_op(inout p, inout ctx, "{");
+    while (!at_eof(p) && !at_op(p, "}")) {
+        let before = p.pos;
+        skip_attributes(inout p, inout ctx);
+        var public = false;
+        if (eat_kw(inout p, "pub")) {
+            public = true;
+        }
+        if (at_kw(p, "fn")) {
+            decl.methods.push(parse_signature(inout p, inout ctx, public));
+        } else if (eat_op(inout p, ";")) {
+            let _empty = true;
+        } else {
+            diag.error(inout ctx, "E0001", "expected an interface method", p.file, peek(p).line, peek(p).col);
+            if (p.pos == before) {
+                advance(inout p);
+            }
+        }
+        if (p.pos == before) {
+            advance(inout p);
+        }
+    }
+    expect_op(inout p, inout ctx, "}");
+    return decl;
+}
+
+fn parse_impl(p: inout P, ctx: inout diag.Ctx) -> ast.ImplDecl {
+    let start = peek(p);
+    expect_kw(inout p, inout ctx, "impl");
+    let first = parse_type(inout p, inout ctx);
+    var target = first;
+    var interface_name = "";
+    if (eat_kw(inout p, "for")) {
+        interface_name = first;
+        target = parse_type(inout p, inout ctx);
+    }
+    var decl = ast.new_impl(target, interface_name, start.line, start.col);
+    expect_op(inout p, inout ctx, "{");
+    while (!at_eof(p) && !at_op(p, "}")) {
+        let before = p.pos;
+        skip_attributes(inout p, inout ctx);
+        var public = false;
+        if (eat_kw(inout p, "pub")) {
+            public = true;
+        }
+        if (at_kw(p, "fn") || at_kw(p, "unsafe") || at_kw(p, "async")) {
+            decl.methods.push(parse_fn(inout p, inout ctx, public));
+        } else if (eat_op(inout p, ";")) {
+            let _empty = true;
+        } else {
+            diag.error(inout ctx, "E0001", "expected an impl method", p.file, peek(p).line, peek(p).col);
+            if (p.pos == before) {
+                advance(inout p);
+            }
+        }
+        if (p.pos == before) {
+            advance(inout p);
+        }
+    }
+    expect_op(inout p, inout ctx, "}");
+    return decl;
 }
 
 pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ctx) -> ast.Module {
@@ -639,21 +783,30 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
             if (tok.kind == "str") {
                 advance(inout p);
             }
+            var params: List[ast.Param] = List.new();
             if (eat_kw(inout p, "forall")) {
                 if (at_op(p, "(")) {
-                    skip_balanced(inout p, inout ctx, "(", ")");
+                    params = parse_params(inout p, inout ctx);
                 }
             }
             let body = parse_block(inout p, inout ctx);
             var decl = ast.new_test(tok.text, tok.line, tok.col);
             decl.body = body;
+            decl.is_property = true;
+            for (param in params) {
+                decl.params.push(param);
+            }
             mod.tests.push(decl);
         } else if (at_kw(p, "interface")) {
-            skip_interface(inout p, inout ctx);
+            mod.interfaces.push(parse_interface(inout p, inout ctx));
         } else if (at_kw(p, "impl")) {
-            skip_impl(inout p, inout ctx);
+            mod.impls.push(parse_impl(inout p, inout ctx));
         } else if (at_kw(p, "foreign")) {
-            skip_foreign(inout p, inout ctx);
+            let foreign_decl = parse_foreign(inout p, inout ctx);
+            for (decl in foreign_decl.fns) {
+                mod.fns.push(decl);
+            }
+            mod.foreigns.push(foreign_decl);
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
@@ -1387,6 +1540,47 @@ fn parse_unsafe(p: inout P, ctx: inout diag.Ctx, _contract: bool) -> ast.Ex {
     return expr;
 }
 
+fn parse_closure(p: inout P, ctx: inout diag.Ctx, move_closure: bool) -> ast.Ex {
+    let start = peek(p);
+    var params: List[Text] = List.new();
+    var types: List[Text] = List.new();
+    if (at_op(p, "||")) {
+        advance(inout p);
+    } else {
+        expect_op(inout p, inout ctx, "|");
+        while (!at_eof(p) && !at_op(p, "|")) {
+            let name = expect_ident(inout p, inout ctx, "closure parameter");
+            var ty = "";
+            if (eat_op(inout p, ":")) {
+                ty = parse_type(inout p, inout ctx);
+            }
+            params.push(name);
+            types.push(ty);
+            if (eat_op(inout p, ",")) {
+                continue;
+            }
+            break;
+        }
+        expect_op(inout p, inout ctx, "|");
+    }
+    var expr = ast.new_ex("closure", start.line, start.col);
+    for (name in params) {
+        expr.names.push(name);
+    }
+    for (ty in types) {
+        expr.modes.push(ty);
+    }
+    if (move_closure) {
+        expr.aux = "move";
+    }
+    if (at_op(p, "{")) {
+        expr.stmts = parse_block(inout p, inout ctx);
+    } else {
+        expr.kids.push(parse_expr(inout p, inout ctx, 0, false));
+    }
+    return expr;
+}
+
 fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     let tok = peek(p);
     if (tok.kind == "int") {
@@ -1432,6 +1626,13 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
         expr.names.push("self");
         return expr;
     }
+    if (at_op(p, "||") || at_op(p, "|")) {
+        return parse_closure(inout p, inout ctx, false);
+    }
+    if (at_ident(p, "move") && (peek_at(p, 1).kind == "op" && (peek_at(p, 1).text == "|" || peek_at(p, 1).text == "||"))) {
+        advance(inout p);
+        return parse_closure(inout p, inout ctx, true);
+    }
     if (at_kw(p, "if")) {
         return parse_if(inout p, inout ctx, contract);
     }
@@ -1443,11 +1644,10 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     }
     if (at_kw(p, "asm")) {
         let start = advance(inout p);
-        diag.error(inout ctx, "E0809", "inline assembly is not supported by the bootstrap compiler", p.file, start.line, start.col);
         if (at_op(p, "(")) {
             skip_balanced(inout p, inout ctx, "(", ")");
         }
-        return ast.new_ex("unit", start.line, start.col);
+        return ast.new_ex("asm", start.line, start.col);
     }
     if (at_op(p, "{")) {
         let body = parse_block(inout p, inout ctx);

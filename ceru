@@ -1,11 +1,74 @@
 #!/usr/bin/env python3
-"""Cerulean reference compiler launcher."""
+"""Cerulean compiler launcher.
+
+Core compiler commands use the installed self-hosted binary when it is present
+and the requested flags are supported. The Python implementation remains the
+reference fallback and the stage-0 seed.
+"""
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, "compiler"))
-from ceru.cli import main  # noqa: E402
+SELF = os.path.join(ROOT, "build", "selfhost", "ceru-self")
+
+
+def _flag_value(args, flag):
+    for i, arg in enumerate(args):
+        if arg == flag and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def _selfhost_supported(argv):
+    if not argv:
+        return False
+    command = argv[0]
+    if command not in ("check", "build", "run", "test", "agent"):
+        return False
+    allowed = {
+        "check": {"--json"},
+        "build": {"--out", "--release", "--cc", "--stdlib", "--runtime"},
+        "run": {"--out", "--release"},
+        "test": {"--out"},
+        "agent": set(),
+    }[command]
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            name = arg.split("=", 1)[0]
+            if name not in allowed:
+                return False
+            if name in ("--out", "--cc", "--stdlib", "--runtime") and "=" not in arg:
+                i += 2
+                continue
+        i += 1
+    if command == "build":
+        backend = _flag_value(argv, "--backend")
+        if backend not in (None, "c"):
+            return False
+    return True
+
+
+def main():
+    argv = sys.argv[1:]
+    if os.environ.get("CERULEAN_REFERENCE") != "1":
+        forced = os.environ.get("CERULEAN_SELFHOST") == "1"
+        if forced or _selfhost_supported(argv):
+            if os.path.isfile(SELF) and os.access(SELF, os.X_OK):
+                os.execv(SELF, [SELF, *argv])
+            if forced:
+                print("ceru: self-hosted compiler is not built; run bootstrap/bootstrap.sh", file=sys.stderr)
+                return 2
+    sys.path.insert(0, os.path.join(ROOT, "compiler"))
+    from ceru.cli import main as cli_main  # noqa: E402
+
+    return cli_main(argv)
+
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())

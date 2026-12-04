@@ -167,12 +167,14 @@ This is a native microbenchmark suite, not the CADS agent-dominance experiment o
 │   ├── src/                          lexer, parser, checker, C emitter, driver
 │   ├── tests/                        positive corpus and negative checker fixtures
 │   └── bootstrap.sh                  stage 0 → stage 1 → stage 2 fixpoint check
-├── benchmark/                        standardized Cerulean/C/C++/Rust benchmarks
+├── benchmark/                        runtime and compiler benchmarks
 │   ├── kernels/                      one all-kernel source per language
-│   ├── run_benchmarks.py             build, validate, measure, report
+│   ├── run_benchmarks.py             runtime build, validate, measure, report
+│   ├── compiler/                     self-hosted compiler benchmarks and reports
 │   └── results/                      checked-in JSON and Markdown reports
 ├── tests/fixtures/                   deterministic language, FFI, and media fixtures
-├── ceru                              `ceru` command launcher
+├── ceru                              launcher: self-hosted core, reference fallback
+├── ceru-self                         self-hosted compiler entry point
 └── docs/
     └── IMPLEMENTATION.md             compiler/toolchain implementation plan
 ```
@@ -208,6 +210,8 @@ python3 -m unittest discover -s compiler/tests -p 'test_ffi_languages.py' -v
 ./ceru run examples/hello.ceru --backend wasm
 ./ceru prove examples/proofs.ceru --json
 bootstrap/bootstrap.sh
+./ceru-self check examples/hello.ceru
+./ceru check examples/hello.ceru
 python3 -m unittest discover -s compiler/tests -p 'test_bootstrap.py' -v
 ./ceru lock tests/fixtures/manifest/app
 python3 benchmark/run_benchmarks.py --quick --output build/bench/quick.json --markdown build/bench/quick.md
@@ -227,12 +231,12 @@ known deviations, commands, and test instructions.
 
 - Specification version: **0.1.0**.
 - The reference implementation supports a declared subset of Levels 0–7; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
-- A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean for the declared B0 subset, with a stage 0 → stage 1 → stage 2 fixpoint, stdlib compilation, a positive corpus, and catalogued negative diagnostics. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
+- A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean; `./ceru` routes core `check`/`build`/`run`/`test` commands to the installed self-hosted binary and falls back to Python for unsupported commands/flags. It has a stage 0 → stage 1 → stage 2 fixpoint, stdlib and examples-tree compilation, C/C++ foreign modules, closures, native run/test harnesses, GUI/VLC application builds, a positive corpus, and catalogued negative diagnostics. Schema-validated compiler benchmarks are checked in under `benchmark/compiler/`. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
 - The native pipeline emits LLVM IR as its primary backend and links a checked-in C runtime; the C backend remains as a portability and differential-testing oracle. It compiles the core language, closures, native task scopes, interfaces with runtime dispatch, collections, C/C++ foreign blocks, and process interop.
 - The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.
 - `examples/gui_studio/` is a high-complexity GTK4 desktop dashboard written in Cerulean; it builds through the same LLVM pipeline and has a headless `--self-test` mode.
 - WASM currently targets the checked core subset (primitive values, calls, locals, arithmetic, control flow, string/int/float printing); structs, closures, and foreign blocks are reported as `E0809`. The manifest/lockfile resolver supports local path dependencies and deterministic content hashes; registry/network fetching is deliberately absent. The prover handles straight-line linear arithmetic and returns `unknown` outside that subset. Native task scopes run on pthread workers; cancellation remains cooperative. Rust/assembly execution and inline asm execution remain unimplemented. Fake capabilities and some library methods remain interpreter-only.
-- The standardized native performance suite under [`benchmark/`](benchmark/) compares Cerulean with C and Rust across startup, integer, floating-point, memory, sorting, text, map, concurrency, and file-I/O domains, plus build latency and binary size; C++ is reported for context. It publishes paired bootstrap confidence intervals, exact Wilcoxon p-values with Holm correction, rank-biserial effect sizes, and raw samples. Current results are in [`benchmark/results/latest.md`](benchmark/results/latest.md); the reference implementation passes the spec 13 runtime geometric-mean target on the point estimate and reports per-domain results, including non-significant comparisons, honestly.
+- The standardized native performance suite under [`benchmark/`](benchmark/) compares Cerulean with C and Rust across startup, integer, floating-point, memory, sorting, text, map, concurrency, and file-I/O domains, plus build latency and binary size; C++ is reported for context. The self-hosted compiler is measured separately under [`benchmark/compiler/`](benchmark/compiler/). It publishes paired bootstrap confidence intervals, exact Wilcoxon p-values with Holm correction, rank-biserial effect sizes, and raw samples. Current results are in [`benchmark/results/latest.md`](benchmark/results/latest.md); the reference implementation passes the spec 13 runtime geometric-mean target on the point estimate and reports per-domain results, including non-significant comparisons, honestly.
 - Normative text is under `spec/`; external references and rationale are informative unless explicitly marked normative.
 - Diagnostic codes, the diagnostics schema, and the grammar are versioned artifacts. A change that alters their meaning requires a spec-version bump and a conformance update.
 

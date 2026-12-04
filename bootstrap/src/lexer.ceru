@@ -533,6 +533,111 @@ fn scan_op(lx: inout Lexer) -> bool {
     return false;
 }
 
+fn code_header_lang(lx: Lexer) -> Text {
+    if (byte_at(lx, lx.pos) != 99 || byte_at(lx, lx.pos + 1) != 111 || byte_at(lx, lx.pos + 2) != 100 || byte_at(lx, lx.pos + 3) != 101) {
+        return "";
+    }
+    let after = byte_at(lx, lx.pos + 4);
+    if (after != 32 && after != 9) {
+        return "";
+    }
+    var i = lx.pos + 4;
+    while (byte_at(lx, i) == 32 || byte_at(lx, i) == 9) {
+        i += 1;
+    }
+    let lang_start = i;
+    while (i < lx.bytes.len()) {
+        let c = byte_at(lx, i);
+        if (c == 10 || c == 13) {
+            break;
+        }
+        if (!(is_alpha(c) || c == 43)) {
+            return "";
+        }
+        i += 1;
+    }
+    if (i == lang_start) {
+        return "";
+    }
+    while (byte_at(lx, i) == 32 || byte_at(lx, i) == 9 || byte_at(lx, i) == 13) {
+        i += 1;
+    }
+    if (byte_at(lx, i) != 10) {
+        return "";
+    }
+    return slice_text(lx.source, lang_start, i);
+}
+
+fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    let lang = code_header_lang(lx);
+    if (lang == "") {
+        return false;
+    }
+    while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+        bump(inout lx);
+    }
+    if (lx.pos < lx.bytes.len()) {
+        bump(inout lx);
+    }
+    let body_start = lx.pos;
+    var body_end = body_start;
+    var found = false;
+    while (lx.pos < lx.bytes.len()) {
+        let line_start = lx.pos;
+        var i = line_start;
+        while (byte_at(lx, i) == 32 || byte_at(lx, i) == 9) {
+            i += 1;
+        }
+        if (byte_at(lx, i) == 101 && byte_at(lx, i + 1) == 110 && byte_at(lx, i + 2) == 100) {
+            let after = byte_at(lx, i + 3);
+            if (after == 32 || after == 9) {
+                var j = i + 3;
+                while (byte_at(lx, j) == 32 || byte_at(lx, j) == 9) {
+                    j += 1;
+                }
+                let candidate_start = j;
+                while (j < lx.bytes.len() && byte_at(lx, j) != 10 && byte_at(lx, j) != 13) {
+                    j += 1;
+                }
+                var candidate = slice_text(lx.source, candidate_start, j);
+                while (candidate.ends_with("\r")) {
+                    candidate = slice_text(candidate, 0, candidate.len() - 1);
+                }
+                if (candidate == lang) {
+                    body_end = line_start;
+                    while (body_end > body_start && (byte_at(lx, body_end - 1) == 10 || byte_at(lx, body_end - 1) == 13)) {
+                        body_end -= 1;
+                    }
+                    while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+                        bump(inout lx);
+                    }
+                    if (lx.pos < lx.bytes.len()) {
+                        bump(inout lx);
+                    }
+                    found = true;
+                    break;
+                }
+            }
+        }
+        while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+            bump(inout lx);
+        }
+        if (lx.pos < lx.bytes.len()) {
+            bump(inout lx);
+        }
+    }
+    if (!found) {
+        diag.error(inout ctx, "E0004", f"unterminated `code {lang}` block", lx.file, line, col);
+        return true;
+    }
+    let body = slice_text(lx.source, body_start, body_end);
+    lx.toks.push(Token { kind: "raw", text: f"{lang}\n{body}", line: line, col: col, start: start, end: lx.pos });
+    return true;
+}
+
 pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
     var lx = Lexer { source: source, bytes: source.bytes(), pos: 0, line: 1, col: 1, toks: List.new(), file: file };
     while (lx.pos < lx.bytes.len()) {
@@ -564,6 +669,10 @@ pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
         }
         if (is_digit(value)) {
             scan_number(inout lx);
+            continue;
+        }
+        if (value == 99 && code_header_lang(lx) != "") {
+            scan_code_block(inout lx, inout ctx);
             continue;
         }
         if (is_alpha(value)) {

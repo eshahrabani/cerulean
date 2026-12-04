@@ -35,6 +35,27 @@ pub fn build(prog: ast.Program) -> Index {
             idx.fns.push(new_sym(f"{mod.name}.{decl.name}", mi, fi, ""));
             fi += 1;
         }
+        var ff: usize = 0;
+        while (ff < mod.foreigns.len()) {
+            let fdecl = mod.foreigns.get(ff) ?? ast.new_foreign("", "", 0, 0);
+            var ffi: usize = 0;
+            while (ffi < fdecl.fns.len()) {
+                let decl = fdecl.fns.get(ffi) ?? ast.new_fn("", 0, 0);
+                var at: usize = 0;
+                while (at < mod.fns.len()) {
+                    let candidate = mod.fns.get(at) ?? ast.new_fn("", 0, 0);
+                    if (candidate.name == decl.name) {
+                        let key = f"{mod.name}.{fdecl.name}.{decl.name}";
+                        if (find(idx.fns, key) < 0) {
+                            idx.fns.push(new_sym(key, mi, at, ""));
+                        }
+                    }
+                    at += 1;
+                }
+                ffi += 1;
+            }
+            ff += 1;
+        }
         var ci: usize = 0;
         while (ci < mod.consts.len()) {
             let decl = mod.consts.get(ci) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0), 0, 0);

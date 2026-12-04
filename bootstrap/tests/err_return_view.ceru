@@ -1,0 +1,9 @@
+module err_return_view;
+
+fn bad(x: Text) -> Text {
+    return &x;
+}
+
+fn main(_caps: Caps) {
+    print(bad("x"));
+}

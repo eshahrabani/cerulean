@@ -179,6 +179,34 @@ The generated summary reports the geometric mean of `Cerulean median / best
 C or Rust median` over runtime domains. Startup and build time are reported
 separately and do not enter that geometric mean.
 
+A separate run of the same suite with the **self-hosted C backend** is checked
+in as [`results/selfhost-latest.md`](results/selfhost-latest.md) and
+[`results/selfhost-latest.json`](results/selfhost-latest.json). It validates
+every checksum but measures a dynamic-value C backend, not the LLVM runtime
+profile; its geometric mean is roughly 12× the best baseline and therefore
+**does not pass** the §13 runtime target. The checked-in `latest` report remains
+the LLVM-profile result. This gap is the main reason the self-hosted compiler
+is not yet a drop-in replacement for the reference compiler's performance
+profile.
+
+## Self-hosted compiler benchmarks
+
+[`compiler/`](compiler/) measures the compiler written in Cerulean rather than
+the runtime contract above. It exercises checking the compiler and examples,
+deterministic C emission, building the GUI and VLC applications, the native
+test/property harness, all nine runtime checksums, and the stage-1/stage-2 C
+fixpoint. Reports are schema-validated by [`compiler/report.schema.json`](compiler/report.schema.json)
+and checked in under [`compiler/results/`](compiler/results/):
+
+```bash
+python3 benchmark/compiler/run_compiler_benchmarks.py --validate-only
+python3 benchmark/compiler/run_compiler_benchmarks.py
+```
+
+The measured binary is the self-hosted `ceru-self`, not the Python seed. See
+[`compiler/README.md`](compiler/README.md) for build prerequisites and the
+domain table.
+
 ## Scope and limitations
 
 - This is a microbenchmark suite, not a general language-performance claim.

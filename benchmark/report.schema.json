@@ -51,7 +51,8 @@
             "gcc": { "type": ["string", "null"] },
             "g++": { "type": ["string", "null"] },
             "rustc": { "type": ["string", "null"] },
-            "llc": { "type": ["string", "null"] }
+            "llc": { "type": ["string", "null"] },
+            "cerulean": { "type": ["string", "null"] }
           }
         },
         "cerulean_doctor": {

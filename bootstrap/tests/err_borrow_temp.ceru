@@ -1,0 +1,10 @@
+module err_borrow_temp;
+
+fn make() -> Text {
+    return "x";
+}
+
+fn main(_caps: Caps) {
+    let v = &make();
+    print(v);
+}
