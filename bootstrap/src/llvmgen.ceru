@@ -376,6 +376,36 @@ fn cell_read(g: inout IrGen, cell: Text) -> Text {
     return slot;
 }
 
+fn local_cell_read(g: inout IrGen, cell: Text) -> Text {
+    let slot = value_slot(inout g);
+    var off: i64 = 0;
+    while (off < 24) {
+        let src = fresh(inout g, "cr");
+        g.body.push(f"  {src} = getelementptr i8, ptr {cell}, i64 {off}");
+        let value = fresh(inout g, "cv");
+        g.body.push(f"  {value} = load i64, ptr {src}");
+        let dst = fresh(inout g, "cw");
+        g.body.push(f"  {dst} = getelementptr i8, ptr {slot}, i64 {off}");
+        g.body.push(f"  store i64 {value}, ptr {dst}");
+        off += 8;
+    }
+    return slot;
+}
+
+fn local_cell_write(g: inout IrGen, cell: Text, value: Text) {
+    var off: i64 = 0;
+    while (off < 24) {
+        let src = fresh(inout g, "vr");
+        g.body.push(f"  {src} = getelementptr i8, ptr {value}, i64 {off}");
+        let word = fresh(inout g, "vw");
+        g.body.push(f"  {word} = load i64, ptr {src}");
+        let dst = fresh(inout g, "wd");
+        g.body.push(f"  {dst} = getelementptr i8, ptr {cell}, i64 {off}");
+        g.body.push(f"  store i64 {word}, ptr {dst}");
+        off += 8;
+    }
+}
+
 fn scalar_global(g: inout IrGen, tag: i64, ty: Text, body: Text) -> Text {
     g.str_no += 1;
     let name = f"@.scalar.{g.str_no}";
@@ -742,9 +772,34 @@ fn bool_handle(g: inout IrGen, flag: Text) -> Text {
 }
 
 fn truth(g: inout IrGen, handle: Text) -> Text {
+    let slow = new_label(inout g, "truth_slow_");
+    let check = new_label(inout g, "truth_chk_");
+    let fast = new_label(inout g, "truth_bool_");
+    let done = new_label(inout g, "truth_done_");
+    let nonnull = fresh(inout g, "tnn");
+    g.body.push(f"  {nonnull} = icmp ne ptr {handle}, null");
+    cond_br(inout g, nonnull, check, slow);
+    label_at(inout g, check);
+    let tag = fresh(inout g, "ttag");
+    g.body.push(f"  {tag} = load i32, ptr {handle}");
+    let isbool = fresh(inout g, "tisb");
+    g.body.push(f"  {isbool} = icmp eq i32 {tag}, 1");
+    cond_br(inout g, isbool, fast, slow);
+    label_at(inout g, fast);
+    let payload = bin_payload(inout g, handle);
+    let raw_bool = fresh(inout g, "tb");
+    g.body.push(f"  {raw_bool} = load i32, ptr {payload}");
+    let fast_flag = fresh(inout g, "tbf");
+    g.body.push(f"  {fast_flag} = icmp ne i32 {raw_bool}, 0");
+    br(inout g, done);
+    label_at(inout g, slow);
     let raw = call(inout g, "i32", "crh_truth", f"ptr {handle}");
+    let slow_flag = fresh(inout g, "trf");
+    g.body.push(f"  {slow_flag} = icmp ne i32 {raw}, 0");
+    br(inout g, done);
+    label_at(inout g, done);
     let out = fresh(inout g, "bool");
-    g.body.push(f"  {out} = icmp ne i32 {raw}, 0");
+    g.body.push(f"  {out} = phi i1 [ {fast_flag}, %{fast} ], [ {slow_flag}, %{slow} ]");
     return out;
 }
 
@@ -807,7 +862,7 @@ fn var_value(g: inout IrGen, name: Text) -> Text {
         return unit(inout g);
     }
     let item = g.bindings.get(at as? usize ?? 0) ?? Binding { name: "", cell: "" };
-    return cell_read(inout g, item.cell);
+    return local_cell_read(inout g, item.cell);
 }
 
 fn bind_local(g: inout IrGen, name: Text, value: Text) {
@@ -1673,7 +1728,7 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             while (i < g.old_keys.len()) {
                 if ((g.old_keys.get(i) ?? "") == key) {
                     let cell = g.old_cells.get(i) ?? "null";
-                    return cell_read(inout g, cell);
+                    return local_cell_read(inout g, cell);
                 }
                 i += 1;
             }
@@ -1809,15 +1864,27 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
     }
     if (stmt.kind == "assign") {
         let cell = lvalue_cell(inout g, mod, prog, idx, inout ctx, stmt.target);
+        let local = stmt.target.kind == "path" && stmt.target.names.len() == 1 && lookup_binding(g, stmt.target.names.get(0) ?? "") >= 0;
         if (stmt.op == "=") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
-            call(inout g, "void", "crh_cell_set", f"ptr {cell}, ptr {value}");
+            if (local) {
+                local_cell_write(inout g, cell, value);
+            } else {
+                call(inout g, "void", "crh_cell_set", f"ptr {cell}, ptr {value}");
+            }
         } else {
-            let old = cell_read(inout g, cell);
+            var old = cell_read(inout g, cell);
+            if (local) {
+                old = local_cell_read(inout g, cell);
+            }
             let operand = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
             let op = slice_text(stmt.op, 0, stmt.op.len() - 1);
             let value = emit_binary_value(inout g, op, old, operand);
-            call(inout g, "void", "crh_cell_set", f"ptr {cell}, ptr {value}");
+            if (local) {
+                local_cell_write(inout g, cell, value);
+            } else {
+                call(inout g, "void", "crh_cell_set", f"ptr {cell}, ptr {value}");
+            }
         }
         return;
     }
