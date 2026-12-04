@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BENCH = Path(__file__).resolve().parent
 BUILD = ROOT / "build" / "comparative"
 NATIVE = ROOT / "benchmark" / "native"
-COMPILER = ROOT / "build" / "selfhost" / "ceru-self"
+COMPILER = Path(os.environ.get("CERULEAN_SELF", str(ROOT / "build" / "selfhost" / "ceru-self"))).resolve()
 IO_PATH = BUILD / "io.txt"
 RESULT_RE = __import__("re").compile(r"^RESULT (-?\d+) (\d+)$", __import__("re").MULTILINE)
 RSS_RE = __import__("re").compile(r"Maximum resident set size \(kbytes\): (\d+)")
@@ -424,7 +424,11 @@ def environment(compiler_sha: str) -> dict:
 def methodology(args) -> dict:
     return {
         "suite": SUITE,
-        "language_selection": "TIOBE Index November 2026 top 12; SQL (query language) and Visual Basic (no maintained Linux implementation) excluded, leaving the ten general-purpose languages Python, C, Java, C++, C#, JavaScript, R, Go, Rust, and PHP",
+        "language_selection": (
+            "subset measured by this run: " + ", ".join(args.languages.split(","))
+            if getattr(args, "languages", None)
+            else "TIOBE Index November 2026 top 12; SQL (query language) and Visual Basic (no maintained Linux implementation) excluded, leaving the ten general-purpose languages Python, C, Java, C++, C#, JavaScript, R, Go, Rust, and PHP"
+        ),
         "language_selection_url": "https://www.tiobe.com/tiobe-index/",
         "standard_sources": [
             "Computer Language Benchmarks Game core tasks (2026-12 snapshot)",
@@ -458,13 +462,21 @@ def build_report(args) -> dict:
         {"language": "sql", "reason": "query language, not a general-purpose executable program"},
         {"language": "visual_basic", "reason": "no maintained Linux implementation in this environment"},
     ]
+    requested = LANGUAGE_SELECTION
+    if getattr(args, "languages", None):
+        requested = [item.strip() for item in args.languages.split(",") if item.strip()]
+        requested = [item for item in requested if item != "cerulean"]
+        unknown = [item for item in requested if item not in LANGUAGE_SELECTION]
+        if unknown:
+            raise RuntimeError(f"unknown language(s): {', '.join(unknown)}")
+        requested = list(dict.fromkeys(requested))
     available = {}
-    for lang in LANGUAGE_SELECTION + ["cerulean"]:
+    for lang in requested + ["cerulean"]:
         ok, reason = language_available(lang)
         available[lang] = ok
         if not ok:
             skipped.append({"language": lang, "reason": reason})
-    measured = [lang for lang in ["cerulean", *LANGUAGE_SELECTION] if available[lang]]
+    measured = [lang for lang in ["cerulean", *requested] if available[lang]]
     if "cerulean" not in measured:
         raise RuntimeError("Cerulean reference is unavailable")
     if len(measured) < 2:
@@ -739,6 +751,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--build-repetitions", type=int, default=1)
+    parser.add_argument("--languages", default=None,
+                        help="comma-separated subset of comparison languages (Cerulean is always included)")
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--output", default="benchmark/comparative/results/latest.json")
     parser.add_argument("--markdown", default="benchmark/comparative/results/latest.md")
