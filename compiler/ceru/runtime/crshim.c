@@ -23,9 +23,24 @@ _Static_assert(offsetof(CrSeq, items) == 16, "LLVM backend assumes CrSeq.items a
 _Static_assert(offsetof(CrBytes, data) == 8, "LLVM backend assumes CrBytes.data at offset 8");
 _Static_assert(CR_INT == 2, "LLVM backend assumes CR_INT tag 2");
 
+static _Thread_local struct {
+    unsigned char *base;
+    size_t used;
+    size_t cap;
+} crh_arena;
+
 static CrH crh_box(CrValue value) {
-    CrH out = (CrH)malloc(sizeof(CrValue));
-    if (!out) cr_fail("R0007", "out of memory");
+    const size_t block = 1u << 20;
+    if (crh_arena.base == NULL || crh_arena.cap - crh_arena.used < sizeof(CrValue)) {
+        size_t cap = sizeof(CrValue) > block ? sizeof(CrValue) : block;
+        unsigned char *base = (unsigned char *)malloc(cap);
+        if (!base) cr_fail("R0007", "out of memory");
+        crh_arena.base = base;
+        crh_arena.used = 0;
+        crh_arena.cap = cap;
+    }
+    CrH out = (CrH)(void *)(crh_arena.base + crh_arena.used);
+    crh_arena.used += sizeof(CrValue);
     *out = value;
     return out;
 }

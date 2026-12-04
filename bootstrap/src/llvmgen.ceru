@@ -1534,6 +1534,39 @@ fn emit_builtin_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: in
     return call(inout g, "ptr", "crh_call_builtin", f"ptr {name_sym}, ptr {arr}, i64 {values.len()}");
 }
 
+fn emit_sqrt_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, target: ast.Module, decl: ast.FnDecl, call_ex: ast.Ex) -> Text {
+    let arg = emit_expr(inout g, mod, prog, idx, inout ctx, call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col));
+    let slot = value_slot(inout g);
+    let slow = new_label(inout g, "sqrt_slow_");
+    let check = new_label(inout g, "sqrt_chk_");
+    let fast = new_label(inout g, "sqrt_fast_");
+    let done = new_label(inout g, "sqrt_done_");
+    let ln = fresh(inout g, "sqln");
+    g.body.push(f"  {ln} = icmp ne ptr {arg}, null");
+    let tag = load_typed(inout g, "i32", arg, 0);
+    let isf = fresh(inout g, "sqf");
+    g.body.push(f"  {isf} = icmp eq i32 {tag}, 3");
+    let ok = fresh(inout g, "sqok");
+    g.body.push(f"  {ok} = and i1 {ln}, {isf}");
+    cond_br(inout g, ok, check, slow);
+    label_at(inout g, check);
+    let value = load_typed(inout g, "double", arg, 8);
+    let nonneg = fresh(inout g, "sqnn");
+    g.body.push(f"  {nonneg} = fcmp oge double {value}, 0.0");
+    cond_br(inout g, nonneg, fast, slow);
+    label_at(inout g, fast);
+    let result = call(inout g, "double", "llvm.sqrt.f64", f"double {value}");
+    bin_store_f64(inout g, slot, result);
+    br(inout g, done);
+    label_at(inout g, slow);
+    let call_name = fn_cname(f"{target.name}.{decl.name}");
+    let raw = call(inout g, "ptr", call_name, f"ptr {arg}");
+    copy_value(inout g, raw, slot);
+    br(inout g, done);
+    label_at(inout g, done);
+    return slot;
+}
+
 fn emit_user_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, sym: index.Sym, call_ex: ast.Ex) -> Text {
     let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
     let at = find_fn_decl(target.fns, symbol_short_name(sym.key));
@@ -1545,6 +1578,9 @@ fn emit_user_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index
     if (decl.params.len() != call_ex.args.len()) {
         diag.error(inout ctx, "E0208", f"function `{sym.key}` expects {decl.params.len()} arguments, found {call_ex.args.len()}", mod.path, call_ex.line, call_ex.col);
         return unit(inout g);
+    }
+    if (decl.name == "sqrt" && target.name == "std.math" && call_ex.args.len() == 1) {
+        return emit_sqrt_fast(inout g, mod, prog, idx, inout ctx, target, decl, call_ex);
     }
     var args = "";
     var i: usize = 0;
@@ -1583,8 +1619,7 @@ fn emit_method_receiver(g: inout IrGen, callee: ast.Ex) -> Text {
     return value;
 }
 
-fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call_ex: ast.Ex, callee: ast.Ex) -> Text {
-    let receiver = emit_method_receiver(inout g, callee);
+fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call_ex: ast.Ex, callee: ast.Ex) -> Text {    let receiver = emit_method_receiver(inout g, callee);
     if (receiver == "") {
         diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call_ex.line, call_ex.col);
         return unit(inout g);
@@ -2890,6 +2925,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "void", "crh_unary_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_binary", "ptr, ptr, ptr");
     declare(inout g, "void", "crh_binary_into", "ptr, ptr, ptr, ptr");
+    declare(inout g, "double", "llvm.sqrt.f64", "double");
     declare(inout g, "{ i64, i1 }", "llvm.sadd.with.overflow.i64", "i64, i64");
     declare(inout g, "{ i64, i1 }", "llvm.ssub.with.overflow.i64", "i64, i64");
     declare(inout g, "{ i64, i1 }", "llvm.smul.with.overflow.i64", "i64, i64");
