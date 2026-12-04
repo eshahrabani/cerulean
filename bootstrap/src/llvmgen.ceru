@@ -390,6 +390,248 @@ fn into_slot(g: inout IrGen, name: Text, args: Text) -> Text {
     return slot;
 }
 
+fn bin_tag(g: inout IrGen, base: Text) -> Text {
+    let out = fresh(inout g, "tag");
+    g.body.push(f"  {out} = load i32, ptr {base}");
+    return out;
+}
+
+fn bin_payload(g: inout IrGen, base: Text) -> Text {
+    let out = fresh(inout g, "pay");
+    g.body.push(f"  {out} = getelementptr i8, ptr {base}, i64 8");
+    return out;
+}
+
+fn bin_load_i64(g: inout IrGen, base: Text) -> Text {
+    let p = bin_payload(inout g, base);
+    let out = fresh(inout g, "i64v");
+    g.body.push(f"  {out} = load i64, ptr {p}");
+    return out;
+}
+
+fn bin_load_f64(g: inout IrGen, base: Text) -> Text {
+    let p = bin_payload(inout g, base);
+    let out = fresh(inout g, "f64v");
+    g.body.push(f"  {out} = load double, ptr {p}");
+    return out;
+}
+
+fn bin_store_tag(g: inout IrGen, slot: Text, tag: i64) {
+    g.body.push(f"  store i32 {tag}, ptr {slot}");
+}
+
+fn bin_store_i64(g: inout IrGen, slot: Text, value: Text) {
+    bin_store_tag(inout g, slot, 2);
+    let p = bin_payload(inout g, slot);
+    g.body.push(f"  store i64 {value}, ptr {p}");
+}
+
+fn bin_store_f64(g: inout IrGen, slot: Text, value: Text) {
+    bin_store_tag(inout g, slot, 3);
+    let p = bin_payload(inout g, slot);
+    g.body.push(f"  store double {value}, ptr {p}");
+}
+
+fn bin_store_bool(g: inout IrGen, slot: Text, value: Text) {
+    let widened = fresh(inout g, "b");
+    g.body.push(f"  {widened} = zext i1 {value} to i32");
+    bin_store_tag(inout g, slot, 1);
+    let p = bin_payload(inout g, slot);
+    g.body.push(f"  store i32 {widened}, ptr {p}");
+}
+
+fn bin_extract(g: inout IrGen, pair: Text, index: i64) -> Text {
+    let out = fresh(inout g, "ext");
+    g.body.push(f"  {out} = extractvalue {{ i64, i1 }} {pair}, {index}");
+    return out;
+}
+
+fn bin_icmp(g: inout IrGen, pred: Text, left: Text, right: Text) -> Text {
+    let out = fresh(inout g, "icmp");
+    g.body.push(f"  {out} = icmp {pred} i64 {left}, {right}");
+    return out;
+}
+
+fn bin_fcmp(g: inout IrGen, pred: Text, left: Text, right: Text) -> Text {
+    let out = fresh(inout g, "fcmp");
+    g.body.push(f"  {out} = fcmp {pred} double {left}, {right}");
+    return out;
+}
+
+fn bin_cmp_pred(op: Text) -> Text {
+    if (op == "==") {
+        return "eq";
+    }
+    if (op == "!=") {
+        return "ne";
+    }
+    if (op == "<") {
+        return "slt";
+    }
+    if (op == "<=") {
+        return "sle";
+    }
+    if (op == ">") {
+        return "sgt";
+    }
+    if (op == ">=") {
+        return "sge";
+    }
+    return "eq";
+}
+
+fn bin_fcmp_pred(op: Text) -> Text {
+    if (op == "==") {
+        return "oeq";
+    }
+    if (op == "!=") {
+        return "une";
+    }
+    if (op == "<") {
+        return "olt";
+    }
+    if (op == "<=") {
+        return "ole";
+    }
+    if (op == ">") {
+        return "ogt";
+    }
+    if (op == ">=") {
+        return "oge";
+    }
+    return "oeq";
+}
+
+fn bin_is_cmp(op: Text) -> bool {
+    return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
+}
+
+fn bin_is_fast(op: Text) -> bool {
+    return bin_is_cmp(op) || op == "+" || op == "-" || op == "*" || op == "/" || op == "%";
+}
+
+fn emit_int_bin(g: inout IrGen, op: Text, left: Text, right: Text, slot: Text, slow: Text, done: Text) {
+    let x = bin_load_i64(inout g, left);
+    let y = bin_load_i64(inout g, right);
+    if (bin_is_cmp(op)) {
+        let flag = bin_icmp(inout g, bin_cmp_pred(op), x, y);
+        bin_store_bool(inout g, slot, flag);
+        br(inout g, done);
+        return;
+    }
+    if (op == "+" || op == "-" || op == "*") {
+        var intrinsic = "llvm.sadd.with.overflow.i64";
+        if (op == "-") {
+            intrinsic = "llvm.ssub.with.overflow.i64";
+        }
+        if (op == "*") {
+            intrinsic = "llvm.smul.with.overflow.i64";
+        }
+        let pair = call(inout g, "{ i64, i1 }", intrinsic, f"i64 {x}, i64 {y}");
+        let result = bin_extract(inout g, pair, 0);
+        let overflow = bin_extract(inout g, pair, 1);
+        let ok = new_label(inout g, "bin_iok_");
+        cond_br(inout g, overflow, slow, ok);
+        label_at(inout g, ok);
+        bin_store_i64(inout g, slot, result);
+        br(inout g, done);
+        return;
+    }
+    if (op == "/" || op == "%") {
+        let zero = bin_icmp(inout g, "eq", y, "0");
+        let minv = bin_icmp(inout g, "eq", x, "-9223372036854775808");
+        let mone = bin_icmp(inout g, "eq", y, "-1");
+        let ovf = fresh(inout g, "ovf");
+        g.body.push(f"  {ovf} = and i1 {minv}, {mone}");
+        let bad = fresh(inout g, "bad");
+        g.body.push(f"  {bad} = or i1 {zero}, {ovf}");
+        let ok = new_label(inout g, "bin_idiv_");
+        cond_br(inout g, bad, slow, ok);
+        label_at(inout g, ok);
+        let result = fresh(inout g, "div");
+        let instruction = if (op == "/") {
+            "sdiv"
+        } else {
+            "srem"
+        };
+        g.body.push(f"  {result} = {instruction} i64 {x}, {y}");
+        bin_store_i64(inout g, slot, result);
+        br(inout g, done);
+        return;
+    }
+    br(inout g, slow);
+}
+
+fn emit_float_bin(g: inout IrGen, op: Text, left: Text, right: Text, slot: Text, _slow: Text, done: Text) {
+    let x = bin_load_f64(inout g, left);
+    let y = bin_load_f64(inout g, right);
+    if (bin_is_cmp(op)) {
+        let flag = bin_fcmp(inout g, bin_fcmp_pred(op), x, y);
+        bin_store_bool(inout g, slot, flag);
+        br(inout g, done);
+        return;
+    }
+    var instruction = "fadd";
+    if (op == "-") {
+        instruction = "fsub";
+    }
+    if (op == "*") {
+        instruction = "fmul";
+    }
+    if (op == "/") {
+        instruction = "fdiv";
+    }
+    if (op == "%") {
+        instruction = "frem";
+    }
+    let result = fresh(inout g, "fop");
+    g.body.push(f"  {result} = {instruction} double {x}, {y}");
+    bin_store_f64(inout g, slot, result);
+    br(inout g, done);
+}
+
+fn emit_binary_fast(g: inout IrGen, op: Text, left: Text, right: Text, slot: Text, op_sym: Text) {
+    let slow = new_label(inout g, "bin_slow_");
+    let done = new_label(inout g, "bin_done_");
+    let check_int = new_label(inout g, "bin_chki_");
+    let check_float = new_label(inout g, "bin_chkf_");
+    let int_ok = new_label(inout g, "bin_int_");
+    let float_ok = new_label(inout g, "bin_flt_");
+    let ln = fresh(inout g, "lnn");
+    g.body.push(f"  {ln} = icmp ne ptr {left}, null");
+    let rn = fresh(inout g, "rnn");
+    g.body.push(f"  {rn} = icmp ne ptr {right}, null");
+    let nn = fresh(inout g, "nn");
+    g.body.push(f"  {nn} = and i1 {ln}, {rn}");
+    cond_br(inout g, nn, check_int, slow);
+    label_at(inout g, check_int);
+    let lt = bin_tag(inout g, left);
+    let rt = bin_tag(inout g, right);
+    let li = fresh(inout g, "li");
+    g.body.push(f"  {li} = icmp eq i32 {lt}, 2");
+    let ri = fresh(inout g, "ri");
+    g.body.push(f"  {ri} = icmp eq i32 {rt}, 2");
+    let ii = fresh(inout g, "ii");
+    g.body.push(f"  {ii} = and i1 {li}, {ri}");
+    cond_br(inout g, ii, int_ok, check_float);
+    label_at(inout g, check_float);
+    let lf = fresh(inout g, "lf");
+    g.body.push(f"  {lf} = icmp eq i32 {lt}, 3");
+    let rf = fresh(inout g, "rf");
+    g.body.push(f"  {rf} = icmp eq i32 {rt}, 3");
+    let ff = fresh(inout g, "ff");
+    g.body.push(f"  {ff} = and i1 {lf}, {rf}");
+    cond_br(inout g, ff, float_ok, slow);
+    label_at(inout g, int_ok);
+    emit_int_bin(inout g, op, left, right, slot, slow, done);
+    label_at(inout g, float_ok);
+    emit_float_bin(inout g, op, left, right, slot, slow, done);
+    label_at(inout g, slow);
+    g.body.push(f"  call void @crh_binary_into(ptr {op_sym}, ptr {left}, ptr {right}, ptr {slot})");
+    br(inout g, done);
+    label_at(inout g, done);
+}
+
 fn label_at(g: inout IrGen, name: Text) {
     if (!g.terminated) {
         g.body.push(f"  br label %{name}");
@@ -1316,7 +1558,11 @@ fn emit_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
 fn emit_binary_value(g: inout IrGen, op: Text, left: Text, right: Text) -> Text {
     let op_sym = global_text(inout g, op);
     let slot = value_slot(inout g);
-    g.body.push(f"  call void @crh_binary_into(ptr {op_sym}, ptr {left}, ptr {right}, ptr {slot})");
+    if (bin_is_fast(op)) {
+        emit_binary_fast(inout g, op, left, right, slot, op_sym);
+    } else {
+        g.body.push(f"  call void @crh_binary_into(ptr {op_sym}, ptr {left}, ptr {right}, ptr {slot})");
+    }
     return slot;
 }
 
@@ -2336,6 +2582,9 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "void", "crh_unary_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_binary", "ptr, ptr, ptr");
     declare(inout g, "void", "crh_binary_into", "ptr, ptr, ptr, ptr");
+    declare(inout g, "{ i64, i1 }", "llvm.sadd.with.overflow.i64", "i64, i64");
+    declare(inout g, "{ i64, i1 }", "llvm.ssub.with.overflow.i64", "i64, i64");
+    declare(inout g, "{ i64, i1 }", "llvm.smul.with.overflow.i64", "i64, i64");
     declare(inout g, "i32", "crh_truth", "ptr");
     declare(inout g, "i32", "crh_equal", "ptr, ptr");
     declare(inout g, "i32", "crh_compare", "ptr, ptr");
