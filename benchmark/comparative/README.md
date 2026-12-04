@@ -96,16 +96,23 @@ self-hosted **C backend**; raw samples, confidence intervals, peak RSS, hashes,
 and toolchain versions are in [`results/latest.json`](results/latest.json).
 
 With the LLVM IR backend as the default, [`results/llvm-latest.md`](results/llvm-latest.md)
-records the same suite for the LLVM backend (compiler sha256 `38ef6b14…`), with
-raw data in [`results/llvm-latest.json`](results/llvm-latest.json). It is
-**6.65× slower than the C backend** on the geometric mean; a readable summary
-and the per-workload table are in
-[`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md). Neither report is a
-runtime-dominance claim.
+records the same suite for the **pre-optimization** LLVM backend (compiler
+sha256 `38ef6b14…`), with raw data in
+[`results/llvm-latest.json`](results/llvm-latest.json). It was **6.65× slower
+than the C backend** on the geometric mean; a readable summary and the
+per-workload table are in [`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md).
 
-Geometric-mean slowdown relative to the C-backend Cerulean reference across the
-19 workloads (lower is faster; values below 1.0 mean the language is faster
-than Cerulean):
+The optimized compiler was subsequently measured by
+[`autoresearch.sh`](../../autoresearch.sh) on 19 workloads against live
+C/C++/Rust baselines (three timed rounds, every checksum validated). The
+geometric mean is **29.94× slower than the per-workload best of the three**
+(24.66× C, 25.06× C++, 26.64× Rust), down from 241.65× (**8.07× better**).
+The full 11-language result has not been rerun with the optimized compiler;
+the tables below are the pre-optimization canonical record.
+
+Geometric-mean slowdown relative to the pre-optimization C-backend Cerulean
+reference across the 19 workloads (lower is faster; values below 1.0 mean the
+language is faster than Cerulean):
 
 | Language | Slowdown vs Cerulean | Wins |
 |---|---:|---:|

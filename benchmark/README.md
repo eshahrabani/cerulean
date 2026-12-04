@@ -10,12 +10,15 @@
 > November 2026 TIOBE index plus Cerulean, validates every checksum, and
 > publishes per-language medians and geometric-mean slowdown.
 >
-> The comparative result is not a runtime win. The self-hosted C backend is
-> about 28–34x slower than Rust, C++, C, and Go on the geometric mean; the
-> self-hosted LLVM backend (the current default) is a further **6.65x slower
-> than the C backend** on the same suite. The reference LLVM pipeline is
-> measured separately by `run_benchmarks.py` and is near the C/Rust point
-> estimate. See
+> The comparative result is not a runtime win. The optimization pass reduced
+> the self-hosted LLVM backend from 241.65x to **29.94x slower than the
+> per-workload best of C/C++/Rust** (24.7x C, 25.1x C++, 26.6x Rust). It
+> remains far from the compiled baselines. The checked-in `latest` and
+> `llvm-latest` reports are the pre-optimization record; the optimized
+> 19-workload C/C++/Rust measurement is reproduced by `autoresearch.sh` and
+> summarized in [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). The reference
+> LLVM pipeline is measured separately by `run_benchmarks.py` and is near the
+> C/Rust point estimate. See
 > [`comparative/results/latest.md`](comparative/results/latest.md),
 > [`comparative/results/llvm-latest.md`](comparative/results/llvm-latest.md),
 > and the readable summary in [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md).
@@ -211,13 +214,16 @@ C backend** is checked in as
 every checksum but measures a dynamic-value C backend, not the LLVM runtime
 profile; its geometric mean is roughly 12× the best baseline and therefore
 **does not pass** the §13 runtime target. The newer 19-workload
-[`comparative`](comparative/) suite is the current major-language record and
-reports a 28–34x gap against Rust/C++/C/Go for the C backend. The current
-default LLVM backend is 6.65× slower still; see
-[`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). Both self-hosted results are
+[`comparative`](comparative/) suite is the major-language record. The
+optimized LLVM backend is **29.94x slower than the per-workload best of
+C/C++/Rust** (24.66x C, 25.06x C++, 26.64x Rust), 8.07x better than its
+pre-optimization baseline; it remains far from the compiled languages. The
+C-backend 28–34x gap and the pre-optimization LLVM report are historical. See
+[`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). All self-hosted results are
 bootstrap-runtime measurements; the checked-in `latest` report remains the
-LLVM-profile result. This gap is the main reason the self-hosted compiler is
-not yet a drop-in replacement for the reference compiler's performance profile.
+pre-optimization C-backend record and `llvm-latest` the pre-optimization LLVM
+record. The remaining gap is the main reason the self-hosted compiler is not
+yet a drop-in replacement for the reference compiler's performance profile.
 
 ## Self-hosted compiler benchmarks
 

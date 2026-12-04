@@ -1,10 +1,68 @@
 # Comparative benchmarks: LLVM-backed self-hosted compiler
 
-Measured 2026-12-04 on an AMD Ryzen 9 PRO 6950H (Linux 7.0, x86_64, 16 CPUs)
-with the self-hosted compiler at `build/selfhost/ceru-self` (sha256
-`38ef6b141f47928e`). `build`/`run` default to the self-hosted textual LLVM IR
-backend: `llc` assembles the IR and the host linker links the checked-in C
-runtime.
+## Optimized result (2026-12-04)
+
+The compiler was subsequently optimized through the repository's autoresearch
+loop. The final 19-workload harness
+([`autoresearch.sh`](../autoresearch.sh)) compiled the current
+`bootstrap/src` source (`bcd1d002a67f`; compiler binary sha256
+`8b4be524c700…`), then built and ran every workload through the self-hosted
+LLVM backend against live C, C++, and Rust baselines: one warmup, three timed
+rounds, one build per source, every harness checksum validated.
+
+| Metric | Optimization baseline | Final | Improvement |
+|---|---:|---:|---:|
+| Geometric mean vs fastest compiled per workload | 241.65× | **29.94×** | 8.07× |
+| Geometric mean vs C | 197.95× | 24.66× | 8.03× |
+| Geometric mean vs C++ | 211.64× | 25.06× | 8.44× |
+| Geometric mean vs Rust | 222.20× | 26.64× | 8.34× |
+| Worst workload (spectral_norm) | 2,099.32× | 352.10× | 5.96× |
+| Sum of the 19 medians | 20,357.8 ms | 2,967.7 ms | 6.86× |
+
+| Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
+|---|---:|---:|---:|
+| Rust | 0.0375x | 26.6× | 50.0 ms |
+| C++ | 0.0399x | 25.1× | 67.8 ms |
+| C | 0.0406x | 24.7× | 52.8 ms |
+| Best of the three per workload | 0.0334x | 29.9× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **2,967.7 ms** |
+
+| Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
+|---|---:|---|---:|---:|
+| binary_trees | 79.93 | Rust | 0.76 | 105× |
+| fannkuch_redux | 41.23 | Rust | 1.22 | 34× |
+| fasta | 278.62 | Rust | 4.42 | 63× |
+| k_nucleotide | 187.26 | C | 2.03 | 92× |
+| mandelbrot | 157.43 | C | 8.26 | 19× |
+| nbody | 762.31 | C++ | 5.14 | 148× |
+| pidigits | 38.78 | C++ | 0.71 | 55× |
+| regex_redux | 1,116.82 | Rust | 9.61 | 116× |
+| reverse_complement | 176.38 | Rust | 5.78 | 31× |
+| spectral_norm | 46.38 | C | 0.13 | 352× |
+| startup | 3.51 | C | 2.87 | 1× |
+| integer | 26.32 | C | 1.51 | 17× |
+| float | 13.02 | Rust | 0.99 | 13× |
+| memory | 3.21 | Rust | 0.46 | 7× |
+| sort | 12.63 | Rust | 1.28 | 10× |
+| text | 8.33 | Rust | 0.20 | 42× |
+| map | 4.27 | C++ | 0.47 | 9× |
+| concurrency | 2.97 | C | 0.26 | 11× |
+| io | 8.32 | C | 0.25 | 33× |
+
+The optimized backend is still slower than every compiled baseline and than
+the per-workload fastest by roughly 30×. This is a performance record, not a
+runtime-dominance claim. The 11-language tables below are the pre-optimization
+canonical record (5 rounds, 11 languages, compiler `38ef6b14…`) and have not
+been rerun with the optimized compiler; the full 11-language result is pending.
+
+## Canonical pre-optimization report
+
+This report was measured on 2026-12-04 on an AMD Ryzen 9 PRO 6950H (Linux 7.0,
+x86_64, 16 CPUs) with the pre-optimization self-hosted compiler at
+`build/selfhost/ceru-self` (sha256 `38ef6b141f47928e`). `build`/`run` default
+to the self-hosted textual LLVM IR backend: `llc` assembles the IR and the
+host linker links the checked-in C runtime. See the optimized result above for
+the current figures.
 
 Raw report: [`benchmark/comparative/results/llvm-latest.md`](../benchmark/comparative/results/llvm-latest.md)
 and [`.json`](../benchmark/comparative/results/llvm-latest.json) (samples,
@@ -27,20 +85,20 @@ implementation's internal monotonic timer.
 **All 209 language/workload checksums passed**, including the LLVM-built
 Cerulean binaries.
 
-## Headline
+## Pre-optimization headline
 
-The LLVM backend is correct on the full suite but is **6.65× slower than the
-C backend** (geometric mean of the per-workload ratios; sum of medians 20.4 s
-vs 4.3 s). It is slower than every baseline:
+The LLVM backend was correct on the full suite but **6.65× slower than the
+C backend** before the optimization pass (geometric mean of the per-workload
+ratios; sum of medians 20.4 s vs 4.3 s). It was slower than every baseline:
 
 - **1.6× slower than R** and **5.7× slower than Python** on the geometric mean.
 - **190–230× slower than Rust, C, C++, and Go.**
 - **22–35× slower than PHP, Java, JavaScript, and C# (Mono).**
 - Near parity only on `startup` (1.1× behind the fastest baseline).
 
-This measures the current handle-based lowering, not the LLVM optimizer. It is
-a correctness-first bootstrap backend and makes **no runtime-dominance claim**
-for the self-hosted compiler.
+This measured the pre-optimization handle-based lowering, not the LLVM
+optimizer. It was a correctness-first bootstrap backend and made **no
+runtime-dominance claim** for the self-hosted compiler.
 
 ## Language ranking
 
@@ -124,13 +182,24 @@ The C backend keeps values in by-value `CrValue` structs and uses inline
 `cr_add`/`cr_lt` fast paths for primitives. The float loop exercises exactly
 that difference: 1M boxed additions cost 452× the C backend's inline path.
 
-Closing this requires native scalar locals, unboxed arithmetic, and direct
-container fast paths in the LLVM lowering. Those are future work; the present
-backend is the correctness baseline for the self-hosted LLVM path.
+Closing this required native scalar locals, unboxed arithmetic, and direct
+container fast paths in the LLVM lowering. The optimization pass addressed a
+large part of this with stack-slot scalar values, checked numeric fast paths,
+stack-allocated local cells, interned field names, fused `get`/`set`/`push`
+accessors, and arena allocation; the remaining gap is structural: heap value
+structs, boxed scalar returns, and the dynamic text runtime.
 
 ## Reproduce
 
-From the repository root:
+For the optimized 19-workload C/C++/Rust measurement:
+
+```bash
+bash autoresearch.sh
+```
+
+The following commands regenerate the full 11-language report. With the
+optimized compiler this produces the pending 11-language rerun; the checked-in
+`llvm-latest.*` files remain the pre-optimization record.
 
 ```bash
 bootstrap/bootstrap.sh
