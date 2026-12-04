@@ -1,0 +1,12 @@
+module err_impure_contract;
+
+fn sniff() -> bool {
+    print("x");
+    return true;
+}
+
+fn f() -> i32
+requires sniff()
+{
+    return 1;
+}

@@ -1,0 +1,5 @@
+module err_unknown_method;
+
+fn f(v: unknown) -> usize {
+    return v.byte_len();
+}

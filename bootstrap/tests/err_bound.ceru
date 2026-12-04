@@ -1,0 +1,8 @@
+module err_bound;
+
+fn identity[T: Missing](x: T) -> T {
+    return x;
+}
+
+fn main(_caps: Caps) {
+}

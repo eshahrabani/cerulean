@@ -1,0 +1,7 @@
+module err_old_requires;
+
+fn f(x: i32) -> i32
+requires old(x) > 0
+{
+    return x;
+}

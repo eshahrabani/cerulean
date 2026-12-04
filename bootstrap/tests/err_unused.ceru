@@ -1,0 +1,5 @@
+module err_unused;
+
+fn f() {
+    let x = 1;
+}

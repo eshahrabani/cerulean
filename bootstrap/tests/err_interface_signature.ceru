@@ -1,0 +1,15 @@
+module err_interface_signature;
+
+interface Area {
+    fn area(self) -> f64;
+}
+
+struct Shape {
+    side: f64,
+}
+
+impl Area for Shape {
+    fn area(self) -> i32 {
+        return 1;
+    }
+}

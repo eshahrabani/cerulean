@@ -381,7 +381,7 @@ end:
 - typed/optimizing code generation: the self-hosted C backend is a
   dynamic-value backend; after inline numeric fast paths its runtime geometric
   mean is about 12× the best baseline, still far behind the LLVM profile;
-- lower memory use and incremental caching (C emission peaks near 1.0 GiB
+- lower memory use and incremental caching (C emission peaks near 1.3 GiB
   and re-parses the module graph from source);
 - a plan for the checked-in runtime ABI, which remains the trust base.
 
@@ -403,7 +403,7 @@ profile, not evidence for Levels 0–7.
   areas declared, and keep the reference checker authoritative until the
   self-hosted checker proves the same invariants.
 - The bootstrap runtime leaks allocations by design. Checking the compiler
-  peaks near 0.6 GiB and emitting C near 1.0 GiB in the development
+  peaks near 0.8 GiB and emitting C near 1.3 GiB in the development
   environment. Bound diagnostics, keep parser progress checks, and treat
   memory as a bring-up constraint rather than a production performance claim.
 

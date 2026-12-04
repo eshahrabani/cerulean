@@ -1,0 +1,8 @@
+module err_view_borrow;
+
+fn main(_caps: Caps) {
+    let t = "x";
+    let v = &t;
+    let w = &v;
+    print(w);
+}

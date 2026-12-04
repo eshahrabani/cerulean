@@ -1,0 +1,8 @@
+module ok_narrow;
+
+fn f(v: unknown) -> usize {
+    if (v is Text) {
+        return v.byte_len();
+    }
+    return 0;
+}

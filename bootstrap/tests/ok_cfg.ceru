@@ -1,0 +1,9 @@
+module ok_cfg;
+
+@cfg(target_arch = "another")
+fn inactive() -> i32 {
+    return "not checked";
+}
+
+fn main(_caps: Caps) {
+}

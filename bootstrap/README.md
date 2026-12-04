@@ -72,9 +72,12 @@ The installed compiler can be invoked directly:
 ./ceru-self run examples/hello.ceru
 ```
 
-`./ceru` routes `check`, `build`, `run`, and `test` to the installed
-self-hosted compiler when the requested flags are supported and the binary
-exists. Unsupported commands and flags fall back to the Python reference.
+`./ceru` routes compiler core commands `check`, `build`, `run`, `test`, and
+`agent` to the installed self-hosted binary unconditionally; unsupported core
+flags are rejected by the self-hosted compiler rather than falling back to
+Python. `fmt` and `verify` use the self-hosted implementation for supported
+paths and fall back to Python for unsupported paths. The Python implementation
+is the stage-0 seed, conformance reference, and non-core tooling fallback.
 
 ```bash
 ./ceru check examples/hello.ceru          # self-hosted when installed
@@ -104,8 +107,30 @@ The bootstrap profile (`B0`) supports:
 - directory entries containing several modules and application `src/` trees;
 - native `run` and `test` commands, including deterministic property sampling
   and native `FakeFs`;
-- a JSON-RPC `agent` subset with the `check` method and JSONL responses;
-- ownership checks: use after move (`E0301`), use before initialization
+- a clang-backed LLVM path: `--backend llvm` emits LLVM IR and links it, and
+  `--emit llvm` writes the IR; clang must be on `PATH` or supplied with
+  `--cc`;
+- a JSON-RPC `agent` subset with `check`, `verify`, `valid_next`, `capabilities`, and `context` methods and JSONL responses;
+- a whitespace `fmt` command and a `verify` report for one source file that
+  gates formatting, checks, and native tests; the reference formatter remains
+  the full-layout oracle;
+- capability-policy checks for `--deny <cap>`: direct `caps.<cap>` use is
+  propagated to callers; capability-type flow and least authority remain
+  unavailable;
+- inactive `@cfg` item filtering and `is`-narrowing in `if` branches;
+- shadowing (`E0105`), unused-local (`E0112`), and unknown-method (`E0102`)
+  validation;
+- field naming validation (`E0113`), private cross-module function rejection (`E0111`) and required-return
+  checking (`E0209`);
+- interface conformance checks for missing/extra methods and arity, type, and
+  return compatibility, plus generic-bound name and method resolution;
+- `@pure`, `@no_alloc`, and `@no_panic` attribute checks with call-graph
+  fixpoints, plus `@must_use` warnings promoted by `verify`;
+- contract checks for purity, boolean result types, and `old` placement;
+  allocation/panic propagation remains reference-only;
+- ownership checks: use after move (`E0301`), including field-granular moves,
+  stored/rebound/passed-view rejection (`E0309`/`E0310`),
+  move-out-of-index (`E0313`), use before initialization
   (`E0302`), move while borrowed (`E0303`), returned view (`E0304`), mutation
   while borrowed (`E0305`), `take` requires an owned place (`E0307`), `inout`
   requires a mutable place (`E0308`), borrow of a temporary (`E0314`), and
@@ -133,8 +158,8 @@ prove; those remain the reference implementation's responsibility.
 ## Memory and output bounds
 
 The dynamic runtime allocates without a general collector, so peak memory is
-proportional to source size and AST shape. Checking the bootstrap compiler peaks at roughly 0.6 GB RSS; emitting C peaks
-at roughly 1.0 GB RSS in the development environment. Compiling the GUI and
+proportional to source size and AST shape. Checking the bootstrap compiler peaks at roughly 0.8 GB RSS; emitting C peaks
+at roughly 1.3 GB RSS in the development environment. Compiling the GUI and
 VLC applications peaks below 0.2 GB RSS. Diagnostics are capped at 200 entries, and every
 parser loop has a progress guard. If you run the bootstrap in a constrained
 environment, cap virtual memory:

@@ -1,0 +1,11 @@
+module err_no_alloc_transitive;
+
+fn make() -> i32 {
+    let xs: List[i32] = List.new();
+    return 1;
+}
+
+@no_alloc
+fn f() -> i32 {
+    return make();
+}

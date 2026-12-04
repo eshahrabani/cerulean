@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Cerulean compiler launcher.
 
-Core compiler commands use the installed self-hosted binary when it is present
-and the requested flags are supported. The Python implementation remains the
-reference fallback and the stage-0 seed.
+Compiler core commands always use the installed self-hosted binary when it is
+present. The Python implementation is the stage-0 seed, conformance reference,
+and fallback only for non-core tooling.
 """
 import os
 import sys
@@ -25,14 +25,16 @@ def _selfhost_supported(argv):
     if not argv:
         return False
     command = argv[0]
-    if command not in ("check", "build", "run", "test", "agent"):
+    if command not in ("check", "build", "run", "test", "agent", "fmt", "verify"):
         return False
     allowed = {
-        "check": {"--json"},
+        "check": {"--json", "--deny"},
         "build": {"--out", "--release", "--cc", "--stdlib", "--runtime"},
         "run": {"--out", "--release"},
         "test": {"--out"},
         "agent": set(),
+        "fmt": {"--check"},
+        "verify": {"--json"},
     }[command]
     i = 1
     while i < len(argv):
@@ -43,10 +45,18 @@ def _selfhost_supported(argv):
             name = arg.split("=", 1)[0]
             if name not in allowed:
                 return False
-            if name in ("--out", "--cc", "--stdlib", "--runtime") and "=" not in arg:
+            if name in ("--out", "--cc", "--stdlib", "--runtime", "--deny") and "=" not in arg:
                 i += 2
                 continue
         i += 1
+    if command == "fmt" or command == "verify":
+        for arg in argv[1:]:
+            if arg.startswith("--"):
+                continue
+            if os.path.isabs(arg) or arg == ".." or arg.startswith("../"):
+                return False
+            if command == "verify" and not arg.endswith(".ceru"):
+                return False
     if command == "build":
         backend = _flag_value(argv, "--backend")
         if backend not in (None, "c"):
@@ -54,14 +64,18 @@ def _selfhost_supported(argv):
     return True
 
 
+CORE_COMMANDS = ("check", "build", "run", "test", "agent")
+
+
 def main():
     argv = sys.argv[1:]
     if os.environ.get("CERULEAN_REFERENCE") != "1":
         forced = os.environ.get("CERULEAN_SELFHOST") == "1"
-        if forced or _selfhost_supported(argv):
+        core = bool(argv) and argv[0] in CORE_COMMANDS
+        if forced or core or _selfhost_supported(argv):
             if os.path.isfile(SELF) and os.access(SELF, os.X_OK):
                 os.execv(SELF, [SELF, *argv])
-            if forced:
+            if forced and core:
                 print("ceru: self-hosted compiler is not built; run bootstrap/bootstrap.sh", file=sys.stderr)
                 return 2
     sys.path.insert(0, os.path.join(ROOT, "compiler"))

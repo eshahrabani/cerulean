@@ -177,14 +177,24 @@ fn skip_until_semicolon(p: inout P, _ctx: inout diag.Ctx) {
     }
 }
 
-fn skip_attributes(p: inout P, ctx: inout diag.Ctx) {
+fn parse_attributes(p: inout P, ctx: inout diag.Ctx) -> List[Text] {
+    var out: List[Text] = List.new();
     while (at_op(p, "@")) {
         advance(inout p);
-        expect_ident(inout p, inout ctx, "attribute name");
+        var encoded = expect_ident(inout p, inout ctx, "attribute name");
         if (at_op(p, "(")) {
-            skip_balanced(inout p, inout ctx, "(", ")");
+            advance(inout p);
+            while (!at_eof(p) && !at_op(p, ")")) {
+                let tok = advance(inout p);
+                if (tok.kind == "str") {
+                    encoded = f"{encoded}:{tok.text}";
+                }
+            }
+            expect_op(inout p, inout ctx, ")");
         }
+        out.push(encoded);
     }
+    return out;
 }
 
 pub fn parse_path_text(p: inout P, ctx: inout diag.Ctx) -> Text {
@@ -202,13 +212,16 @@ fn parse_type_params(p: inout P, ctx: inout diag.Ctx) -> List[Text] {
     if (eat_op(inout p, "[")) {
         while (!at_eof(p) && !at_op(p, "]")) {
             let name = expect_ident(inout p, inout ctx, "type parameter");
-            names.push(name);
+            var encoded = name;
             if (eat_op(inout p, ":")) {
-                let _bound = parse_type(inout p, inout ctx);
+                let bound = parse_type(inout p, inout ctx);
+                encoded = f"{encoded}:{bound}";
                 while (eat_op(inout p, "+")) {
-                    let _next = parse_type(inout p, inout ctx);
+                    let next = parse_type(inout p, inout ctx);
+                    encoded = f"{encoded}+{next}";
                 }
             }
+            names.push(encoded);
             if (!eat_op(inout p, ",")) {
                 break;
             }
@@ -590,7 +603,7 @@ fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
-        skip_attributes(inout p, inout ctx);
+        let _attrs = parse_attributes(inout p, inout ctx);
         var public = false;
         if (eat_kw(inout p, "pub")) {
             public = true;
@@ -666,13 +679,15 @@ fn parse_interface(p: inout P, ctx: inout diag.Ctx) -> ast.InterfaceDecl {
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
-        skip_attributes(inout p, inout ctx);
+        let attrs = parse_attributes(inout p, inout ctx);
         var public = false;
         if (eat_kw(inout p, "pub")) {
             public = true;
         }
         if (at_kw(p, "fn")) {
-            decl.methods.push(parse_signature(inout p, inout ctx, public));
+            var method = parse_signature(inout p, inout ctx, public);
+            method.attrs = attrs;
+            decl.methods.push(method);
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
@@ -703,13 +718,15 @@ fn parse_impl(p: inout P, ctx: inout diag.Ctx) -> ast.ImplDecl {
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
-        skip_attributes(inout p, inout ctx);
+        let attrs = parse_attributes(inout p, inout ctx);
         var public = false;
         if (eat_kw(inout p, "pub")) {
             public = true;
         }
         if (at_kw(p, "fn") || at_kw(p, "unsafe") || at_kw(p, "async")) {
-            decl.methods.push(parse_fn(inout p, inout ctx, public));
+            var method = parse_fn(inout p, inout ctx, public);
+            method.attrs = attrs;
+            decl.methods.push(method);
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
@@ -745,7 +762,7 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
     var mod = ast.new_module(name, file);
     while (!at_eof(p)) {
         let before = p.pos;
-        skip_attributes(inout p, inout ctx);
+        let attrs = parse_attributes(inout p, inout ctx);
         var public = false;
         if (eat_kw(inout p, "pub")) {
             public = true;
@@ -757,7 +774,8 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
             require_semicolon(inout p, inout ctx);
             mod.imports.push(ast.new_import(path, start.line, start.col));
         } else if (at_kw(p, "fn") || at_kw(p, "async") || at_kw(p, "unsafe")) {
-            let decl = parse_fn(inout p, inout ctx, public);
+            var decl = parse_fn(inout p, inout ctx, public);
+            decl.attrs = attrs;
             mod.fns.push(decl);
         } else if (at_kw(p, "struct")) {
             let decl = parse_struct(inout p, inout ctx);

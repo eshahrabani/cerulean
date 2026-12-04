@@ -120,6 +120,7 @@ pub struct FnDecl {
     pub pub_visibility: bool,
     pub is_unsafe: bool,
     pub is_foreign: bool,
+    pub attrs: List[Text],
 }
 
 pub struct ForeignDecl {
@@ -238,7 +239,7 @@ pub fn new_const(name: Text, ty: Text, value: Ex, line: usize, col: usize) -> Co
 }
 
 pub fn new_fn(name: Text, line: usize, col: usize) -> FnDecl {
-    return FnDecl { name: name, params: List.new(), ret: "()", type_params: List.new(), body: List.new(), tail: new_ex("unit", line, col), requires_exprs: List.new(), ensures_exprs: List.new(), line: line, col: col, pub_visibility: false, is_unsafe: false, is_foreign: false };
+    return FnDecl { name: name, params: List.new(), ret: "()", type_params: List.new(), body: List.new(), tail: new_ex("unit", line, col), requires_exprs: List.new(), ensures_exprs: List.new(), line: line, col: col, pub_visibility: false, is_unsafe: false, is_foreign: false, attrs: List.new() };
 }
 
 pub fn new_foreign(abi: Text, name: Text, line: usize, col: usize) -> ForeignDecl {

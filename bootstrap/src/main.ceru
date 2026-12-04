@@ -5,14 +5,18 @@ import cgen;
 import check;
 import diag;
 import driver;
+import fmt;
 import index;
 import std.json;
+import std.text;
 
 fn usage() {
     print("ceru-self 0.1 (bootstrap stage)");
     print("usage: ceru-self check <entry> [--stdlib DIR]");
     print("       ceru-self emit <entry> --out FILE [--stdlib DIR] [--runtime DIR]");
     print("       ceru-self build <entry> --out FILE [--stdlib DIR] [--runtime DIR] [--cc CC]");
+    print("       ceru-self fmt [--check] <path>...");
+    print("       ceru-self verify <entry> [--json]");
 }
 
 fn io_error(message: Text) -> ParseError {
@@ -256,6 +260,60 @@ fn build_command(caps: Caps, cc: Text, out: Text, cpath: Text, libs: List[Text],
     return run_shell(caps, out, cxx, argv);
 }
 
+fn emit_llvm(caps: Caps, clang: Text, out: Text, cpath: Text, libs: List[Text]) -> Result[(), ParseError] {
+    var common: List[Text] = List.new();
+    for (lib in libs) {
+        let package = pkg_name(lib);
+        if (package != "") {
+            append_all(inout common, pkg_flags(caps, package, "--cflags"));
+        }
+    }
+    var argv: List[Text] = List.new();
+    argv.push(clang);
+    argv.push("-S");
+    argv.push("-emit-llvm");
+    argv.push("-O2");
+    argv.push("-fno-ident");
+    argv.push("-pthread");
+    append_all(inout argv, common);
+    argv.push(cpath);
+    argv.push("-o");
+    argv.push(out);
+    return run_shell(caps, out, clang, argv);
+}
+
+fn build_llvm(caps: Caps, clang: Text, out: Text, cpath: Text, libs: List[Text]) -> Result[(), ParseError] {
+    let ir = f"{out}.ll";
+    match (emit_llvm(caps, clang, ir, cpath, libs)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    var link_flags: List[Text] = List.new();
+    for (lib in libs) {
+        let package = pkg_name(lib);
+        if (package != "") {
+            append_all(inout link_flags, pkg_flags(caps, package, "--libs"));
+        } else {
+            link_flags.push(f"-l{lib}");
+        }
+    }
+    var argv: List[Text] = List.new();
+    argv.push(clang);
+    argv.push("-O2");
+    argv.push("-fno-ident");
+    argv.push("-pthread");
+    argv.push("-o");
+    argv.push(out);
+    argv.push(ir);
+    append_all(inout argv, link_flags);
+    argv.push("-lm");
+    argv.push("-pthread");
+    return run_shell(caps, out, clang, argv);
+}
+
 fn json_id(request: json.Json) -> Text {
     return match (json.get(request, "id")) {
         Some(value) => json.stringify(value),
@@ -289,6 +347,159 @@ fn json_error(id: Text, code: i64, message: Text) -> Text {
     return f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":\"{message}\"}}}}";
 }
 
+fn json_text_field(object: json.Json, key: Text, fallback_value: Text) -> Text {
+    return match (json.get(object, key)) {
+        Some(json.Json.Text { value }) => value,
+        _ => fallback_value,
+    };
+}
+
+fn json_usize_field(object: json.Json, key: Text, fallback_value: usize) -> usize {
+    return match (json.get(object, key)) {
+        Some(json.Json.Int { value }) => {
+            if (value < 0) {
+                fallback_value
+            } else {
+                match (value as? usize) {
+                    Some(converted) => converted,
+                    None => fallback_value,
+                }
+            }
+        },
+        _ => fallback_value,
+    };
+}
+
+fn agent_valid_next(caps: Caps, params: json.Json) -> Text {
+    let file = json_text_field(params, "file", "");
+    let position = json_usize_field(params, "position", 0);
+    if (file == "") {
+        return "";
+    }
+    let source = match (caps.fs.read_text(file)) {
+        Ok(value) => value,
+        Err(_) => {
+            return "";
+        },
+    };
+    let data = source.bytes();
+    var at = position;
+    if (at > data.len()) {
+        at = data.len();
+    }
+    var state = "expr.start";
+    var categories = "[\"identifier\", \"literal\", \"(\", \"[\", \"if\", \"match\", \"unsafe\"]";
+    while (at > 0) {
+        let c = data.get(at - 1) ?? 0;
+        if (c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8) {
+            at -= 1;
+            continue;
+        }
+        if (c == 123u8) {
+            state = "stmt.start";
+            categories = "[\"let\", \"var\", \"if\", \"while\", \"for\", \"return\", \"identifier\"]";
+        } else if (c == 59u8) {
+            state = "stmt.start";
+            categories = "[\"let\", \"var\", \"if\", \"while\", \"for\", \"return\", \"identifier\"]";
+        } else if (c == 40u8) {
+            state = "expr.start";
+        } else if (c == 46u8) {
+            state = "postfix.field";
+            categories = "[\"identifier\"]";
+        } else if (c == 62u8 && at >= 2 && (data.get(at - 2) ?? 0) == 45u8) {
+            state = "type.start";
+            categories = "[\"type\"]";
+        } else if (c == 61u8 || c == 43u8 || c == 45u8 || c == 42u8 || c == 47u8 || c == 37u8) {
+            state = "expr.after_operator";
+        }
+        break;
+    }
+    return f"{{\"file\": \"{diag.json_escape(file)}\", \"position\": {position}, \"grammar_state\": \"{state}\", \"valid_categories\": {categories}, \"expected_types\": [], \"borrow_state\": {{}}, \"symbols\": []}}";
+}
+
+fn agent_context(caps: Caps, path: Text, stdlib: Text, symbol: Text) -> Text {
+    var ctx = diag.new_ctx();
+    let prog = driver.load(caps, path, stdlib, inout ctx);
+    if (ctx.failed) {
+        return "";
+    }
+    let idx = index.build(prog);
+    check.program(prog, idx, inout ctx);
+    var target = "";
+    var found = false;
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            let key = f"{mod.name}.{decl.name}";
+            if (decl.name == symbol || key == symbol || key.ends_with(f".{symbol}")) {
+                target = key;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        return "";
+    }
+    var requires_list: List[Text] = List.new();
+    var ensures_list: List[Text] = List.new();
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            let key = f"{mod.name}.{decl.name}";
+            if (key != target) {
+                continue;
+            }
+            let source = match (caps.fs.read_text(mod.path)) {
+                Ok(value) => value,
+                Err(_) => "",
+            };
+            let lines = source.split("\n");
+            var in_fn = false;
+            for (line in lines) {
+                if (!in_fn && line.contains(f"fn {decl.name}")) {
+                    in_fn = true;
+                    continue;
+                }
+                if (in_fn) {
+                    let body = text.trim_start(line);
+                    if (body.starts_with("{")) {
+                        break;
+                    }
+                    if (body.starts_with("requires ")) {
+                        requires_list.push(text.suffix_from(body, 9));
+                    } else if (body.starts_with("ensures ")) {
+                        ensures_list.push(text.suffix_from(body, 8));
+                    }
+                }
+            }
+        }
+    }
+    let callers = check.function_callers(prog, idx, target);
+    return f"{{\"symbol\": \"{diag.json_escape(target)}\", \"requires\": {agent_strings(requires_list)}, \"ensures\": {agent_strings(ensures_list)}, \"callers\": {agent_strings(callers)}}}";
+}
+
+fn agent_strings(values: List[Text]) -> Text {
+    var out = "[";
+    var i: usize = 0;
+    while (i < values.len()) {
+        if (i > 0) {
+            out = f"{out},";
+        }
+        out = f"{out}\"{diag.json_escape(values.get(i) ?? "")}\"";
+        i += 1;
+    }
+    out = f"{out}]";
+    return out;
+}
+
+fn agent_capabilities(caps: Caps, path: Text, stdlib: Text) -> Text {
+    var ctx = diag.new_ctx();
+    let prog = driver.load(caps, path, stdlib, inout ctx);
+    if (ctx.failed) {
+        return "[]";
+    }
+    check.program(prog, index.build(prog), inout ctx);
+    return check.capabilities_payload(prog);
+}
+
 fn agent_loop(caps: Caps, stdlib: Text) -> Result[(), ParseError] {
     while (true) {
         let line = match (caps.stdin.read_line()) {
@@ -309,10 +520,6 @@ fn agent_loop(caps: Caps, stdlib: Text) -> Result[(), ParseError] {
         };
         let id = json_id(request);
         let method = json_method(request);
-        if (method != "check") {
-            print(json_error(id, -32601, f"unknown method `{method}`"));
-            continue;
-        }
         let params = match (json.get(request, "params")) {
             Some(value) => value,
             None => {
@@ -324,6 +531,39 @@ fn agent_loop(caps: Caps, stdlib: Text) -> Result[(), ParseError] {
             },
         };
         let path = params_path(params);
+        if (method == "verify") {
+            let report = agent_verify(caps, path, stdlib);
+            print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{report}}}");
+            continue;
+        }
+        if (method == "context") {
+            let symbol = json_text_field(params, "symbol", "");
+            let result = agent_context(caps, path, stdlib, symbol);
+            if (result == "") {
+                print(json_error(id, -32602, "context requires a known symbol"));
+            } else {
+                print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");
+            }
+            continue;
+        }
+        if (method == "capabilities") {
+            let result = agent_capabilities(caps, path, stdlib);
+            print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");
+            continue;
+        }
+        if (method == "valid_next") {
+            let result = agent_valid_next(caps, params);
+            if (result == "") {
+                print(json_error(id, -32602, "valid_next requires an existing `file` and `position`"));
+            } else {
+                print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");
+            }
+            continue;
+        }
+        if (method != "check") {
+            print(json_error(id, -32601, f"unknown method `{method}`"));
+            continue;
+        }
         var ctx = diag.new_ctx();
         let prog = driver.load(caps, path, stdlib, inout ctx);
         if (!ctx.failed) {
@@ -331,6 +571,204 @@ fn agent_loop(caps: Caps, stdlib: Text) -> Result[(), ParseError] {
             check.program(prog, symbols, inout ctx);
         }
         print(f"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{diag.render_json_line(ctx)}}}");
+    }
+    return Ok(());
+}
+
+fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
+    var ctx = diag.new_ctx();
+    let prog = driver.load(caps, path, stdlib, inout ctx);
+    if (ctx.failed) {
+        return verify_report_text(ctx, false, false, false, false, false, false, false, false, false, "skipped", "skipped: checks failed");
+    }
+    check.program(prog, index.build(prog), inout ctx);
+    let format_ok = sources_formatted(caps, prog);
+    let parse_ok = !check_code(ctx, "E000");
+    let names_ok = !check_code(ctx, "E01");
+    let types_ok = !check_codes(ctx, "E02", "E07");
+    let ownership_ok = !check_code(ctx, "E03");
+    let caps_ok = !check_code(ctx, "E05");
+    let contracts_ok = !check_code(ctx, "E04") && !check_code(ctx, "W0102");
+    let policy_ok = !policy_failed(ctx);
+    var tests_ok = false;
+    var test_status = "skipped";
+    var test_message = "skipped: checks failed";
+    if (!ctx.failed) {
+        let out = "build/bootstrap/agent-verify-tests";
+        match (build_tests(caps, prog, "compiler/ceru/runtime", "cc", out, inout ctx)) {
+            Ok(_) => {
+                let run_result = match (caps.proc.run(out, [])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        test_status = "failed";
+                        test_message = f"cannot run tests: {error.message}";
+                        return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, false, test_status, test_message);
+                    },
+                };
+                tests_ok = run_result.status == 0;
+                test_status = if (tests_ok) {
+                    "passed"
+                } else {
+                    "failed"
+                };
+                test_message = "";
+            },
+            Err(error) => {
+                test_status = "failed";
+                test_message = error.message;
+            },
+        }
+    }
+    return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, test_message);
+}
+
+fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text, ctx: inout diag.Ctx) -> Result[(), ParseError] {
+    let generated_tests = cgen.generate_tests(caps, prog, runtime, inout ctx);
+    if (ctx.failed) {
+        return Err(io_error("test code generation failed"));
+    }
+    let cpath = f"{out}.c";
+    match (write_file(caps, cpath, generated_tests.source)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    return build_command(caps, cc, out, cpath, generated_tests.libs, generated_tests.cxx);
+}
+
+fn check_code(ctx: diag.Ctx, prefix: Text) -> bool {
+    for (item in ctx.diags) {
+        if (item.code.starts_with(prefix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn check_codes(ctx: diag.Ctx, first: Text, second: Text) -> bool {
+    return check_code(ctx, first) || check_code(ctx, second);
+}
+
+fn policy_failed(ctx: diag.Ctx) -> bool {
+    for (item in ctx.diags) {
+        if (item.code == "E0502" || item.code == "E0504") {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn sources_formatted(caps: Caps, prog: ast.Program) -> bool {
+    for (mod in prog.modules) {
+        let source = match (caps.fs.read_text(mod.path)) {
+            Ok(value) => value,
+            Err(_) => {
+                return false;
+            },
+        };
+        if (fmt.format_text(source) != source) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn ok_label(ok: bool) -> Text {
+    if (ok) {
+        return "ok";
+    }
+    return "FAIL";
+}
+
+fn check_json(ok: bool) -> Text {
+    if (ok) {
+        return "{\"ok\": true, \"duration_ms\": 0.0}";
+    }
+    return "{\"ok\": false, \"duration_ms\": 0.0}";
+}
+
+fn run_verify(caps: Caps, prog: ast.Program, runtime: Text, json_mode: bool) -> Result[(), ParseError] {
+    var ctx = diag.new_ctx();
+    check.program(prog, index.build(prog), inout ctx);
+    let format_ok = sources_formatted(caps, prog);
+    let parse_ok = !check_code(ctx, "E000");
+    let names_ok = !check_code(ctx, "E01");
+    let types_ok = !check_codes(ctx, "E02", "E07");
+    let ownership_ok = !check_code(ctx, "E03");
+    let caps_ok = !check_code(ctx, "E05");
+    let contracts_ok = !check_code(ctx, "E04") && !check_code(ctx, "W0102");
+    let policy_ok = !policy_failed(ctx);
+    var tests_ok = false;
+    var test_status = "skipped";
+    var test_message = "skipped: checks failed";
+    if (!ctx.failed) {
+        let out = "build/bootstrap/verify-tests";
+        match (build_tests(caps, prog, runtime, "cc", out, inout ctx)) {
+            Ok(_) => {
+                let run_result = match (caps.proc.run(out, [])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        test_status = "failed";
+                        test_message = f"cannot run tests: {error.message}";
+                        return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, false, test_status, test_message, json_mode);
+                    },
+                };
+                if (!json_mode) {
+                    print(run_result.stdout);
+                    eprint(run_result.stderr);
+                }
+                tests_ok = run_result.status == 0;
+                test_status = if (tests_ok) {
+                    "passed"
+                } else {
+                    "failed"
+                };
+                test_message = "";
+            },
+            Err(error) => {
+                test_status = "failed";
+                test_message = error.message;
+            },
+        }
+    }
+    return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, test_message, json_mode);
+}
+
+fn verify_report_text(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, test_status: Text, test_message: Text) -> Text {
+    let ok = format_ok && parse_ok && names_ok && types_ok && ownership_ok && caps_ok && contracts_ok && policy_ok && tests_ok;
+    var tests = "";
+    if (test_status == "skipped") {
+        tests = f"{{\"name\": \"bootstrap-tests\", \"status\": \"skipped\", \"duration_ms\": 0.0, \"message\": \"{diag.json_escape(test_message)}\"}}";
+    } else if (test_status == "passed") {
+        tests = "{\"name\": \"bootstrap-tests\", \"status\": \"passed\", \"duration_ms\": 0.0}";
+    } else {
+        tests = f"{{\"name\": \"bootstrap-tests\", \"status\": \"failed\", \"duration_ms\": 0.0, \"message\": \"{diag.json_escape(test_message)}\"}}";
+    }
+    return f"{{\"schema\": \"cerulean.verify.v1\", \"ok\": {ok}, \"toolchain\": \"cerulean-self 0.1.0\", \"target\": \"x86_64-unknown-linux-gnu\", \"checks\": {{\"fmt\": {check_json(format_ok)}, \"parse\": {check_json(parse_ok)}, \"names\": {check_json(names_ok)}, \"types\": {check_json(types_ok)}, \"ownership\": {check_json(ownership_ok)}, \"caps\": {check_json(caps_ok)}, \"contracts\": {check_json(contracts_ok)}, \"tests\": {check_json(tests_ok)}, \"policy\": {check_json(policy_ok)}}}, \"diagnostics\": {diag.render_json_array(ctx)}, \"tests\": [{tests}], \"certificate\": null}}";
+}
+
+fn finish_verify(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, test_status: Text, test_message: Text, json_mode: bool) -> Result[(), ParseError] {
+    let ok = format_ok && parse_ok && names_ok && types_ok && ownership_ok && caps_ok && contracts_ok && policy_ok && tests_ok;
+    let report = verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, test_message);
+    if (json_mode) {
+        print(report);
+    } else {
+        eprint(diag.render(ctx));
+        print(f"fmt         {ok_label(format_ok)}");
+        print(f"parse       {ok_label(parse_ok)}");
+        print(f"names       {ok_label(names_ok)}");
+        print(f"types       {ok_label(types_ok)}");
+        print(f"ownership   {ok_label(ownership_ok)}");
+        print(f"caps        {ok_label(caps_ok)}");
+        print(f"contracts   {ok_label(contracts_ok)}");
+        print(f"tests       {ok_label(tests_ok)}");
+        print(f"policy      {ok_label(policy_ok)}");
+        print(f"test bootstrap-tests: {test_status}");
+    }
+    if (!ok) {
+        return Err(io_error("verify failed"));
     }
     return Ok(());
 }
@@ -359,12 +797,38 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     if (command == "agent") {
         return agent_loop(caps, "stdlib");
     }
+    if (command == "fmt") {
+        var paths: List[Text] = List.new();
+        var want_check = false;
+        var fi: usize = 1;
+        while (fi < args.len()) {
+            let flag = args.get(fi) ?? "";
+            if (flag == "--check") {
+                want_check = true;
+                fi += 1;
+                continue;
+            }
+            if (flag.starts_with("--")) {
+                print(f"ceru-self: unknown flag `{flag}`");
+                return Err(io_error(f"unknown flag `{flag}`"));
+            }
+            paths.push(flag);
+            fi += 1;
+        }
+        if (paths.is_empty()) {
+            paths.push(".");
+        }
+        return fmt.run(caps, paths, want_check);
+    }
     var entry = "";
     var out = "build/bootstrap/program";
     var stdlib = "stdlib";
     var runtime = "compiler/ceru/runtime";
     var cc = "cc";
+    var backend = "c";
+    var emit = "";
     var json_mode = false;
+    var deny = "";
     var i: usize = 1;
     while (i < args.len()) {
         let flag = args.get(i) ?? "";
@@ -388,6 +852,16 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             i += 2;
             continue;
         }
+        if (flag == "--backend") {
+            backend = flag_value(args, i + 1, backend);
+            i += 2;
+            continue;
+        }
+        if (flag == "--emit") {
+            emit = flag_value(args, i + 1, emit);
+            i += 2;
+            continue;
+        }
         if (flag == "--release") {
             i += 1;
             continue;
@@ -395,6 +869,11 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         if (flag == "--json") {
             json_mode = true;
             i += 1;
+            continue;
+        }
+        if (flag == "--deny") {
+            deny = flag_value(args, i + 1, deny);
+            i += 2;
             continue;
         }
         if (flag.starts_with("--")) {
@@ -408,6 +887,19 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         print(f"ceru-self: unexpected argument `{flag}`");
         return Err(io_error(f"unexpected argument `{flag}`"));
+    }
+    if (backend != "c" && backend != "llvm") {
+        print(f"ceru-self: unsupported backend `{backend}`");
+        return Err(io_error(f"unsupported backend `{backend}`"));
+    }
+    if (backend == "llvm" && cc == "cc") {
+        cc = "clang";
+    }
+    if (emit == "llvm" && backend == "c") {
+        backend = "llvm";
+        if (cc == "cc") {
+            cc = "clang";
+        }
     }
     if (entry == "") {
         usage();
@@ -429,6 +921,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         return Ok(());
     }
     check.program(prog, symbols, inout ctx);
+    check.policy(prog, symbols, deny, inout ctx);
+    if (command == "verify") {
+        return run_verify(caps, prog, runtime, json_mode);
+    }
     if (ctx.failed) {
         if (json_mode) {
             print(diag.render_json(ctx));
@@ -449,20 +945,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         return Ok(());
     }
     if (command == "test") {
-        let generated_tests = cgen.generate_tests(caps, prog, runtime, inout ctx);
-        if (ctx.failed) {
-            eprint(diag.render(ctx));
-            return Err(io_error("test code generation failed"));
-        }
-        let cpath = f"{out}.c";
-        match (write_file(caps, cpath, generated_tests.source)) {
-            Ok(_) => {
-            },
-            Err(error) => {
-                return Err(error);
-            },
-        }
-        match (build_command(caps, cc, out, cpath, generated_tests.libs, generated_tests.cxx)) {
+        match (build_tests(caps, prog, runtime, cc, out, inout ctx)) {
             Ok(_) => {
             },
             Err(error) => {
@@ -493,7 +976,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         return Err(io_error("code generation failed"));
     }
     var cpath = out;
-    if (command == "build" || command == "run") {
+    if (command == "build" || command == "run" || backend == "llvm") {
         cpath = f"{out}.c";
     }
     match (write_file(caps, cpath, source)) {
@@ -504,7 +987,43 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         },
     }
     print(f"wrote {cpath} ({source.len()} bytes)");
-    if (command == "build" || command == "run") {
+    if (backend == "llvm") {
+        if (!generated.cxx.is_empty()) {
+            return Err(io_error("LLVM backend does not support C++ foreign sources"));
+        }
+        if (command == "emit" || emit == "llvm") {
+            match (emit_llvm(caps, cc, out, cpath, generated.libs)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            print(f"wrote {out} (LLVM IR)");
+            return Ok(());
+        }
+        if (command == "build" || command == "run") {
+            match (build_llvm(caps, cc, out, cpath, generated.libs)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            print(f"built {out} (LLVM)");
+        }
+    } else if (command == "build" || command == "run") {
+        if (emit == "c") {
+            match (write_file(caps, out, source)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            print(f"wrote {out}");
+            return Ok(());
+        }
         match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
             Ok(_) => {
             },

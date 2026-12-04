@@ -91,18 +91,25 @@ declares profile **B0**:
 - directory entries containing several modules and application `src/` trees;
 - native `run` and `test` commands, deterministic property sampling, and a
   native `FakeFs`;
-- a JSON-RPC `agent` subset with the `check` method;
-- ownership checks for moves, definite initialization, borrow conflicts
-  through a view's last use, returned views, and `inout`/`take` places.
+- a JSON-RPC `agent` subset with the `check`, `verify`, `valid_next`, `capabilities`, and `context` methods;
+- a whitespace formatter (`fmt`) and a schema-valid `verify` report for one
+  source file, with a format gate and native test execution;
+- a clang-backed LLVM path for `--backend llvm` and `--emit llvm`;
+- ownership checks for moves, field-granular moves, definite initialization,
+  borrow conflicts through a view's last use, returned views, stored-view
+  storage/rebinding rejection, move-out-of-index rejection, and `inout`/`take`
+  places.
 
 B0 rejects `async`, inline assembly, foreign Rust/assembly execution, and
-`static mut`. It checks moves, definite initialization, borrow conflicts through a view's
-last use, returned views, and `inout`/`take` places, but not field-granular
-moves, stored views, capability flow, or contract purity. Interface method bodies are
-compiled and dispatched dynamically; interface conformance is not statically
-proved by the bootstrap checker. `requires`
-clauses are emitted as runtime checks; `ensures`/`old`/`result` are parsed but
-not evaluated by the bootstrap backend.
+`static mut`. It checks moves, field-granular moves, definite initialization,
+borrow conflicts through a view's last use, returned views, stored/rebound/passed-view
+rejection, move-out-of-index rejection, and `inout`/`take`
+places, but not full alias analysis, capability-type flow, or generic-bound method
+resolution beyond declared interface bounds. `@must_use` warnings are emitted and promoted by `verify`. Interface method bodies are compiled and
+dispatched dynamically; the bootstrap checker verifies method names, arity,
+parameter types, and return types, and validates generic bound names and calls through bound interfaces. `requires` clauses are emitted as runtime checks; `ensures`/`old`/`result` are
+parsed but not evaluated by the bootstrap backend. Contract purity, boolean
+contract types, and `old` placement are checked.
 
 The emitted C links the checked-in dynamic runtime in
 `compiler/ceru/runtime/`. The runtime therefore remains part of the trust base:
@@ -124,10 +131,10 @@ runs the feature fixture with stage 2, and asserts the negative fixtures fail
 with catalogued codes. The checked-in test file performs the same fixpoint and
 fixture checks under a 2 GiB address-space limit.
 
-At the time of writing the generated C for the 13-module, 345-function
-bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,142,464
+At the time of writing the generated C for the 14-module, 423-function
+bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,384,138
 bytes; stage 1 and stage 2 produced identical bytes. Peak resident memory for
-checking is approximately 0.6 GiB and for C emission approximately 1.0 GiB in
+checking is approximately 0.8 GiB and for C emission approximately 1.3 GiB in
 the development environment. These numbers are informative measurements, not
 conformance thresholds.
 

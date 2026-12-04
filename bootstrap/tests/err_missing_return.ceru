@@ -1,0 +1,5 @@
+module err_missing_return;
+
+fn f(x: i32) -> i32 {
+    let y = x;
+}

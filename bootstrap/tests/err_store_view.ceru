@@ -1,0 +1,7 @@
+module err_store_view;
+
+fn main(_caps: Caps) {
+    let t = "x";
+    let h = [&t];
+    print(f"{h}");
+}

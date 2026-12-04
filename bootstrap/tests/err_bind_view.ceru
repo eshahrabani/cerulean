@@ -1,0 +1,8 @@
+module err_bind_view;
+
+fn main(_caps: Caps) {
+    let t = "x";
+    let v = &t;
+    let w = v;
+    print(w);
+}

@@ -77,6 +77,8 @@ compiler/
 | `ceru run <file> [--native]` | interpreter by default; `--native` builds and runs the LLVM-backend executable; C/C++ foreign blocks compile with the host compiler |
 | `ceru test [paths] [--json] [--filter] [--seed]` | implemented |
 | `ceru verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
+| self-hosted `fmt` / `verify` | whitespace formatter and one-file verify report; full-layout formatting, certificates, and multi-path verification remain reference features |
+| self-hosted `--backend llvm` / `--emit llvm` | clang-backed C→LLVM IR path; requires clang and does not match the reference IR contract |
 | `ceru fix [--dry-run] [--safe] [--all]` | implemented for structured fixes emitted by the checker |
 | `ceru explain CODE [--json]` | implemented from the normative catalog |
 | `ceru caps [--json]` | implemented |
@@ -152,7 +154,7 @@ in Cerulean: lexer,
 recursive-descent/Pratt parser, name/arity/mutability/basic-type checker,
 module and directory loader, C emitter over the checked-in dynamic runtime,
 closures, C/C++ FFI, link discovery, and native run/test harnesses. It
-compiles its own sources plus `std.collections`, `std.path`, `std.text`, and `std.json`,
+compiles its own sources plus `std.collections`, `std.path`, `std.text`, `std.json`, and the compiler's `fmt` module,
 builds the native GTK4/VLC applications and the supported examples, and serves
 the JSON-RPC `check` method over `agent`.
 

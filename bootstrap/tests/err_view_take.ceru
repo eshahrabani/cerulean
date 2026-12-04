@@ -1,0 +1,10 @@
+module err_view_take;
+
+fn consume(take value: Text) {
+}
+
+fn main(_caps: Caps) {
+    let t = "x";
+    let v = &t;
+    consume(take v);
+}

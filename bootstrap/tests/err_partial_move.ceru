@@ -1,0 +1,18 @@
+module err_partial_move;
+
+struct Pair {
+    a: Text,
+    b: Text,
+}
+
+fn consume(take value: Text) -> Text {
+    return value;
+}
+
+fn main(_caps: Caps) {
+    var p = Pair { a: "a", b: "b" };
+    let x = consume(take p.a);
+    print(p.a);
+    print(p.b);
+    print(x);
+}

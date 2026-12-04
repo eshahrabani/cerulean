@@ -1,0 +1,5 @@
+module err_naming;
+
+struct bad {
+    X: i32,
+}

@@ -1,0 +1,10 @@
+module err_no_panic_transitive;
+
+fn bad(xs: [i32]) -> i32 {
+    return xs[0];
+}
+
+@no_panic
+fn f(xs: [i32]) -> i32 {
+    return bad(xs);
+}

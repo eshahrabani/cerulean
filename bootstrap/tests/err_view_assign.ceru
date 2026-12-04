@@ -1,0 +1,11 @@
+module err_view_assign;
+
+struct Holder {
+    value: Text,
+}
+
+fn main(_caps: Caps) {
+    let t = "x";
+    var h = Holder { value: "y" };
+    h.value = &t;
+}

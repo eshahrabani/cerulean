@@ -1,0 +1,188 @@
+module fmt;
+
+// Whitespace canonicalizer for the bootstrap formatter.  It is deliberately
+// token-free: it removes trailing whitespace, expands leading tabs, and
+// normalizes the final newline without touching comments, strings, or raw
+// foreign code.  The reference formatter remains the oracle for full layout.
+import std.text;
+
+fn trim_line_end(value: Text) -> Text {
+    let data = value.bytes();
+    var end = data.len();
+    while (end > 0) {
+        let c = data.get(end - 1) ?? 0;
+        if (c != 32u8 && c != 9u8 && c != 13u8) {
+            break;
+        }
+        end -= 1;
+    }
+    if (end == data.len()) {
+        return value;
+    }
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < end) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => value,
+    };
+}
+
+fn expand_leading(value: Text) -> Text {
+    let data = value.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 9u8) {
+            out.push(32u8);
+            out.push(32u8);
+            out.push(32u8);
+            out.push(32u8);
+            i += 1;
+            continue;
+        }
+        if (c == 32u8) {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    while (i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => value,
+    };
+}
+
+fn is_contract_line(value: Text) -> bool {
+    let body = text.trim_start(value);
+    return body.starts_with("requires ") || body.starts_with("ensures ") || body.starts_with("but ") || body.starts_with("invariant ");
+}
+
+fn normalize_indent(value: Text) -> Text {
+    let data = value.bytes();
+    if (data.len() < 3) {
+        return value;
+    }
+    if ((data.get(0) ?? 0) != 32u8 || (data.get(1) ?? 0) != 32u8 || (data.get(2) ?? 0) == 32u8) {
+        return value;
+    }
+    var out = Bytes.new();
+    out.push(32u8);
+    out.push(32u8);
+    out.push(32u8);
+    out.push(32u8);
+    var i: usize = 2;
+    while (i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    let text = match (Text.from_utf8(out)) {
+        Ok(text_value) => text_value,
+        Err(_) => value,
+    };
+    if (is_contract_line(text)) {
+        return value;
+    }
+    return text;
+}
+
+fn normalize_line(value: Text) -> Text {
+    return normalize_indent(expand_leading(trim_line_end(value)));
+}
+
+pub fn format_text(source: Text) -> Text {
+    let lines = source.split("\n");
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < lines.len()) {
+        let line = lines.get(i) ?? "";
+        if (i + 1 == lines.len() && line == "") {
+            i += 1;
+            continue;
+        }
+        out.push(normalize_line(line));
+        i += 1;
+    }
+    while (!out.is_empty()) {
+        let last = out.get(out.len() - 1) ?? "";
+        if (last != "") {
+            break;
+        }
+        out.pop();
+    }
+    let joined = text.join_list(out, "\n");
+    return f"{joined}\n";
+}
+
+fn run_find(caps: Caps, entry: Text) -> Result[List[Text], ParseError] {
+    let output = match (caps.proc.run("find", [entry, "-name", "*.ceru", "-type", "f"])) {
+        Ok(text_value) => text_value,
+        Err(error) => {
+            return Err(ParseError { message: f"cannot scan `{entry}`: {error.message}" });
+        },
+    };
+    if (output.status != 0) {
+        return Err(ParseError { message: f"cannot scan `{entry}`: {output.stderr}" });
+    }
+    return Ok(output.stdout.split("\n"));
+}
+
+pub fn run(caps: Caps, paths: List[Text], check: bool) -> Result[(), ParseError] {
+    var files: List[Text] = List.new();
+    for (entry in paths) {
+        if (entry.ends_with(".ceru")) {
+            files.push(entry);
+            continue;
+        }
+        let found = match (run_find(caps, entry)) {
+            Ok(text_value) => text_value,
+            Err(error) => {
+                return Err(error);
+            },
+        };
+        for (file in found) {
+            if (file != "") {
+                files.push(file);
+            }
+        }
+    }
+    var changed: List[Text] = List.new();
+    for (file in files) {
+        let source = match (caps.fs.read_text(file)) {
+            Ok(text_value) => text_value,
+            Err(error) => {
+                return Err(ParseError { message: f"cannot read `{file}`: {error.message}" });
+            },
+        };
+        let formatted = format_text(source);
+        if (formatted == source) {
+            continue;
+        }
+        changed.push(file);
+        if (check) {
+            eprint(f"would reformat {file}");
+            continue;
+        }
+        match (caps.fs.write_text(file, formatted)) {
+            Ok(_) => {
+                print(f"formatted {file}");
+            },
+            Err(error) => {
+                return Err(ParseError { message: f"cannot write `{file}`: {error.message}" });
+            },
+        }
+    }
+    if (check && !changed.is_empty()) {
+        return Err(ParseError { message: "source is not canonically formatted" });
+    }
+    return Ok(());
+}

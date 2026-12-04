@@ -1,0 +1,13 @@
+module err_move_index;
+
+struct B {
+    n: i32,
+}
+
+fn consume(b: take B) {
+}
+
+fn main(_caps: Caps) {
+    var xs = [B { n: 1 }];
+    consume(take xs[0]);
+}

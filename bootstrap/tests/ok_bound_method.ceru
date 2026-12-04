@@ -1,0 +1,23 @@
+module ok_bound_method;
+
+interface Area {
+    fn area(self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+impl Area for Circle {
+    fn area(self) -> f64 {
+        return 3.14 * self.r * self.r;
+    }
+}
+
+fn measure[T: Area](x: T) -> f64 {
+    return x.area();
+}
+
+fn main(_caps: Caps) {
+    print(f"{measure(Circle { r: 2.0 })}");
+}

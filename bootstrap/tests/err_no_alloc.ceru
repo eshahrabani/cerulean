@@ -1,0 +1,7 @@
+module err_no_alloc;
+
+@no_alloc
+fn f() -> i32 {
+    let xs: List[i32] = List.new();
+    return 1;
+}

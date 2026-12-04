@@ -1,0 +1,10 @@
+module err_pure_transitive;
+
+fn noisy() {
+    print("x");
+}
+
+@pure
+fn f() {
+    noisy();
+}

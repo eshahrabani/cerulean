@@ -1,0 +1,6 @@
+module err_pure;
+
+@pure
+fn f() {
+    print("x");
+}
