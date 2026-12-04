@@ -457,6 +457,41 @@ fn bin_payload(g: inout IrGen, base: Text) -> Text {
     return out;
 }
 
+fn load_typed(g: inout IrGen, ty: Text, base: Text, off: i64) -> Text {
+    let p = fresh(inout g, "lp");
+    g.body.push(f"  {p} = getelementptr i8, ptr {base}, i64 {off}");
+    let out = fresh(inout g, "lv");
+    g.body.push(f"  {out} = load {ty}, ptr {p}");
+    return out;
+}
+
+fn store_typed(g: inout IrGen, ty: Text, base: Text, off: i64, value: Text) {
+    let p = fresh(inout g, "st");
+    g.body.push(f"  {p} = getelementptr i8, ptr {base}, i64 {off}");
+    g.body.push(f"  store {ty} {value}, ptr {p}");
+}
+
+fn addr_offset(g: inout IrGen, base: Text, off: Text) -> Text {
+    let out = fresh(inout g, "ad");
+    g.body.push(f"  {out} = getelementptr i8, ptr {base}, i64 {off}");
+    return out;
+}
+
+fn mul_const(g: inout IrGen, value: Text, constant: i64) -> Text {
+    let out = fresh(inout g, "mu");
+    g.body.push(f"  {out} = mul i64 {value}, {constant}");
+    return out;
+}
+
+fn copy_value(g: inout IrGen, src: Text, dst: Text) {
+    var off: i64 = 0;
+    while (off < 24) {
+        let word = load_typed(inout g, "i64", src, off);
+        store_typed(inout g, "i64", dst, off, word);
+        off += 8;
+    }
+}
+
 fn bin_load_i64(g: inout IrGen, base: Text) -> Text {
     let p = bin_payload(inout g, base);
     let out = fresh(inout g, "i64v");
@@ -801,6 +836,68 @@ fn truth(g: inout IrGen, handle: Text) -> Text {
     let out = fresh(inout g, "bool");
     g.body.push(f"  {out} = phi i1 [ {fast_flag}, %{fast} ], [ {slow_flag}, %{slow} ]");
     return out;
+}
+
+fn emit_index_fast(g: inout IrGen, base: Text, index: Text, slot: Text) {
+    let slow = new_label(inout g, "idx_slow_");
+    let done = new_label(inout g, "idx_done_");
+    let base_chk = new_label(inout g, "idx_base_");
+    let index_chk = new_label(inout g, "idx_type_");
+    let idx_ok = new_label(inout g, "idx_ok_");
+    let meta = new_label(inout g, "idx_meta_");
+    let mode_chk = new_label(inout g, "idx_mode_");
+    let i64_path = new_label(inout g, "idx_i64_");
+    let items_path = new_label(inout g, "idx_items_");
+    let ln = fresh(inout g, "inn");
+    g.body.push(f"  {ln} = icmp ne ptr {base}, null");
+    let rn = fresh(inout g, "irn");
+    g.body.push(f"  {rn} = icmp ne ptr {index}, null");
+    let nn = fresh(inout g, "inn2");
+    g.body.push(f"  {nn} = and i1 {ln}, {rn}");
+    cond_br(inout g, nn, base_chk, slow);
+    label_at(inout g, base_chk);
+    let btag = load_typed(inout g, "i32", base, 0);
+    let isseq = fresh(inout g, "isseq");
+    g.body.push(f"  {isseq} = icmp eq i32 {btag}, 8");
+    cond_br(inout g, isseq, index_chk, slow);
+    label_at(inout g, index_chk);
+    let itag = load_typed(inout g, "i32", index, 0);
+    let isint = fresh(inout g, "isint");
+    g.body.push(f"  {isint} = icmp eq i32 {itag}, 2");
+    cond_br(inout g, isint, idx_ok, slow);
+    label_at(inout g, idx_ok);
+    let idx = load_typed(inout g, "i64", index, 8);
+    let nonneg = fresh(inout g, "nonneg");
+    g.body.push(f"  {nonneg} = icmp sge i64 {idx}, 0");
+    cond_br(inout g, nonneg, meta, slow);
+    label_at(inout g, meta);
+    let seq = load_typed(inout g, "ptr", base, 8);
+    let len = load_typed(inout g, "i64", seq, 0);
+    let inb = fresh(inout g, "inb");
+    g.body.push(f"  {inb} = icmp slt i64 {idx}, {len}");
+    cond_br(inout g, inb, mode_chk, slow);
+    label_at(inout g, mode_chk);
+    let mode = load_typed(inout g, "i32", seq, 32);
+    let is_i64 = fresh(inout g, "isi64");
+    g.body.push(f"  {is_i64} = icmp ne i32 {mode}, 0");
+    cond_br(inout g, is_i64, i64_path, items_path);
+    label_at(inout g, i64_path);
+    let i64items = load_typed(inout g, "ptr", seq, 24);
+    let ioff = mul_const(inout g, idx, 8);
+    let iaddr = addr_offset(inout g, i64items, ioff);
+    let ival = load_typed(inout g, "i64", iaddr, 0);
+    bin_store_i64(inout g, slot, ival);
+    br(inout g, done);
+    label_at(inout g, items_path);
+    let items = load_typed(inout g, "ptr", seq, 16);
+    let soff = mul_const(inout g, idx, 24);
+    let saddr = addr_offset(inout g, items, soff);
+    copy_value(inout g, saddr, slot);
+    br(inout g, done);
+    label_at(inout g, slow);
+    g.body.push(f"  call void @crh_index_into(ptr {base}, ptr {index}, ptr {slot})");
+    br(inout g, done);
+    label_at(inout g, done);
 }
 
 fn ptr_array(g: inout IrGen, values: List[Text]) -> Text {
@@ -1716,7 +1813,7 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
         let slot = value_slot(inout g);
-        g.body.push(f"  call void @crh_index_into(ptr {base}, ptr {pos}, ptr {slot})");
+        emit_index_fast(inout g, base, pos, slot);
         return slot;
     }
     if (e.kind == "call") {
