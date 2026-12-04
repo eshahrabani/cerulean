@@ -12,9 +12,13 @@
 >
 > The comparative result is not a runtime win. The self-hosted C backend is
 > about 28–34x slower than Rust, C++, C, and Go on the geometric mean; the
-> reference LLVM pipeline is measured separately by `run_benchmarks.py` and is
-> near the C/Rust point estimate. See
-> [`comparative/results/latest.md`](comparative/results/latest.md).
+> self-hosted LLVM backend (the current default) is a further **6.65x slower
+> than the C backend** on the same suite. The reference LLVM pipeline is
+> measured separately by `run_benchmarks.py` and is near the C/Rust point
+> estimate. See
+> [`comparative/results/latest.md`](comparative/results/latest.md),
+> [`comparative/results/llvm-latest.md`](comparative/results/llvm-latest.md),
+> and the readable summary in [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md).
 >
 > This file documents the older C/C++/Rust microbenchmark retained for the
 > `spec/13-evaluation.md` runtime-dominance experiment. Its baselines are not
@@ -208,7 +212,9 @@ every checksum but measures a dynamic-value C backend, not the LLVM runtime
 profile; its geometric mean is roughly 12× the best baseline and therefore
 **does not pass** the §13 runtime target. The newer 19-workload
 [`comparative`](comparative/) suite is the current major-language record and
-reports a 28–34x gap against Rust/C++/C/Go. Both self-hosted results are
+reports a 28–34x gap against Rust/C++/C/Go for the C backend. The current
+default LLVM backend is 6.65× slower still; see
+[`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). Both self-hosted results are
 bootstrap-runtime measurements; the checked-in `latest` report remains the
 LLVM-profile result. This gap is the main reason the self-hosted compiler is
 not yet a drop-in replacement for the reference compiler's performance profile.

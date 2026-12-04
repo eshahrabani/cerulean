@@ -1229,22 +1229,63 @@ fn emit_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
     return call(inout g, "ptr", "crh_call_static", f"ptr {type_name}, ptr {method}, ptr {arr}, i64 {values.len()}");
 }
 
-fn emit_binary_value(g: inout IrGen, op: Text, left: Text, right: Text) -> Text {
-    if (op == "&&" || op == "||" || op == "implies") {
-        let lt = call(inout g, "i32", "crh_truth", f"ptr {left}");
-        let rt = call(inout g, "i32", "crh_truth", f"ptr {right}");
-        let out = fresh(inout g, "log");
-        if (op == "&&") {
-            g.body.push(f"  {out} = and i32 {lt}, {rt}");
-        } else if (op == "||") {
-            g.body.push(f"  {out} = or i32 {lt}, {rt}");
-        } else {
-            let neg = fresh(inout g, "notl");
-            g.body.push(f"  {neg} = xor i32 {lt}, 1");
-            g.body.push(f"  {out} = or i32 {neg}, {rt}");
-        }
-        return call(inout g, "ptr", "crh_bool", f"i32 {out}");
+fn emit_logical(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, left_ex: ast.Ex, right_ex: ast.Ex, op: Text) -> Text {
+    let out = entry_alloca(inout g, "ptr");
+    let init = unit(inout g);
+    g.body.push(f"  store ptr {init}, ptr {out}");
+    let left = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex);
+    let left_true = truth(inout g, left);
+    let rhs_l = new_label(inout g, "logic_rhs_");
+    let short_l = new_label(inout g, "logic_short_");
+    let done_l = new_label(inout g, "logic_done_");
+    if (op == "||") {
+        cond_br(inout g, left_true, short_l, rhs_l);
+    } else {
+        cond_br(inout g, left_true, rhs_l, short_l);
     }
+    label_at(inout g, rhs_l);
+    let right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
+    let right_true = truth(inout g, right);
+    let right_handle = bool_handle(inout g, right_true);
+    g.body.push(f"  store ptr {right_handle}, ptr {out}");
+    br(inout g, done_l);
+    label_at(inout g, short_l);
+    var short_value = 0;
+    if (op == "||" || op == "implies") {
+        short_value = 1;
+    }
+    let short_handle = call(inout g, "ptr", "crh_bool", f"i32 {short_value}");
+    g.body.push(f"  store ptr {short_handle}, ptr {out}");
+    br(inout g, done_l);
+    label_at(inout g, done_l);
+    return load_handle(inout g, out);
+}
+
+fn emit_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, left_ex: ast.Ex, right_ex: ast.Ex) -> Text {
+    let out = entry_alloca(inout g, "ptr");
+    let init = unit(inout g);
+    g.body.push(f"  store ptr {init}, ptr {out}");
+    let left = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex);
+    let some_raw = call(inout g, "i32", "crh_option_some", f"ptr {left}");
+    let some = fresh(inout g, "coal_some");
+    g.body.push(f"  {some} = icmp ne i32 {some_raw}, 0");
+    let some_l = new_label(inout g, "coal_some_");
+    let none_l = new_label(inout g, "coal_none_");
+    let done_l = new_label(inout g, "coal_done_");
+    cond_br(inout g, some, some_l, none_l);
+    label_at(inout g, some_l);
+    let inside = call(inout g, "ptr", "crh_option_value", f"ptr {left}");
+    g.body.push(f"  store ptr {inside}, ptr {out}");
+    br(inout g, done_l);
+    label_at(inout g, none_l);
+    let right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
+    g.body.push(f"  store ptr {right}, ptr {out}");
+    br(inout g, done_l);
+    label_at(inout g, done_l);
+    return load_handle(inout g, out);
+}
+
+fn emit_binary_value(g: inout IrGen, op: Text, left: Text, right: Text) -> Text {
     let op_sym = global_text(inout g, op);
     return call(inout g, "ptr", "crh_binary", f"ptr {op_sym}, ptr {left}, ptr {right}");
 }
@@ -1390,29 +1431,16 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         return unit(inout g);
     }
     if (e.kind == "binary") {
-        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
-        if (e.op == "??") {
-            let some_raw = call(inout g, "i32", "crh_option_some", f"ptr {left}");
-            let some = fresh(inout g, "coal_some");
-            g.body.push(f"  {some} = icmp ne i32 {some_raw}, 0");
-            let out = entry_alloca(inout g, "ptr");
-            let init = unit(inout g);
-            g.body.push(f"  store ptr {init}, ptr {out}");
-            let some_l = new_label(inout g, "coal_some_");
-            let none_l = new_label(inout g, "coal_none_");
-            let done_l = new_label(inout g, "coal_done_");
-            cond_br(inout g, some, some_l, none_l);
-            label_at(inout g, some_l);
-            let inside = call(inout g, "ptr", "crh_option_value", f"ptr {left}");
-            g.body.push(f"  store ptr {inside}, ptr {out}");
-            br(inout g, done_l);
-            label_at(inout g, none_l);
-            g.body.push(f"  store ptr {right}, ptr {out}");
-            br(inout g, done_l);
-            label_at(inout g, done_l);
-            return load_handle(inout g, out);
+        let left_ex = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let right_ex = e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col);
+        if (e.op == "&&" || e.op == "||" || e.op == "implies") {
+            return emit_logical(inout g, mod, prog, idx, inout ctx, left_ex, right_ex, e.op);
         }
+        if (e.op == "??") {
+            return emit_coalesce(inout g, mod, prog, idx, inout ctx, left_ex, right_ex);
+        }
+        let left = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex);
+        let right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
         return emit_binary_value(inout g, e.op, left, right);
     }
     if (e.kind == "range") {

@@ -84,18 +84,28 @@ python3 benchmark/comparative/run_comparative_benchmarks.py --repetitions 1 \
 
 The runner prepends `~/.cargo/bin` and the Homebrew prefix to `PATH`; adjust
 `runtime_env()` for a different host. The measured compiler is
-`build/selfhost/ceru-self`; run `bootstrap/bootstrap.sh` first.
+`build/selfhost/ceru-self`; run `bootstrap/bootstrap.sh` first. The runner uses
+the compiler's default backend, which is the self-hosted LLVM IR backend in
+this revision.
 
 ## Checked-in results
 
-The reference host is an AMD Ryzen 9 PRO 6950H, Linux 7.0, x86_64, with the
-self-hosted Cerulean C backend. The checked-in report is
-[`results/latest.md`](results/latest.md) with raw samples, confidence
-intervals, peak RSS, hashes, and toolchain versions in
-[`results/latest.json`](results/latest.json).
+The reference host is an AMD Ryzen 9 PRO 6950H, Linux 7.0, x86_64. The original
+checked-in [`results/latest.md`](results/latest.md) was generated with the
+self-hosted **C backend**; raw samples, confidence intervals, peak RSS, hashes,
+and toolchain versions are in [`results/latest.json`](results/latest.json).
 
-Geometric-mean slowdown relative to Cerulean across the 19 workloads (lower is
-faster; values below 1.0 mean the language is faster than Cerulean):
+With the LLVM IR backend as the default, [`results/llvm-latest.md`](results/llvm-latest.md)
+records the same suite for the LLVM backend (compiler sha256 `38ef6b14…`), with
+raw data in [`results/llvm-latest.json`](results/llvm-latest.json). It is
+**6.65× slower than the C backend** on the geometric mean; a readable summary
+and the per-workload table are in
+[`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md). Neither report is a
+runtime-dominance claim.
+
+Geometric-mean slowdown relative to the C-backend Cerulean reference across the
+19 workloads (lower is faster; values below 1.0 mean the language is faster
+than Cerulean):
 
 | Language | Slowdown vs Cerulean | Wins |
 |---|---:|---:|
@@ -111,11 +121,11 @@ faster; values below 1.0 mean the language is faster than Cerulean):
 | Cerulean (C backend) | 1.000x | 1 |
 | R 4.6 | 4.064x | 0 |
 
-The result is deliberately uncomfortable: the current self-hosted Cerulean C
-backend is slower than every compiled baseline. Its geometric mean is slightly
-faster than Python's, but Python wins most individual algorithm kernels; the
-Python geometric mean is pulled down by process startup and process-pool
-concurrency costs. That is a valid benchmark outcome, not a claim of dominance.
+The C-backend result is deliberately uncomfortable: it is slower than every
+compiled baseline. Its geometric mean is slightly faster than Python's, but
+Python wins most individual algorithm kernels; the Python geometric mean is
+pulled down by process startup and process-pool concurrency costs. That is a
+valid benchmark outcome, not a claim of dominance.
 The Cerulean runtime is a dynamic-value C runtime; C, C++, Rust, Go, Java, C#,
 JavaScript, PHP, and R use optimized native or JIT execution. Python wins
 several workloads because its dictionary, sorting, and string operations are
