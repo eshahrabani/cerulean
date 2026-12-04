@@ -64,6 +64,26 @@ CrH crh_char(unsigned int value) { return crh_box(cr_char(value)); }
 CrH crh_text(const char *value, size_t len) { return crh_box(cr_text_len(value, len)); }
 CrH crh_text_cstr(const char *value) { return crh_box(cr_text(value)); }
 CrH crh_bytes(const unsigned char *value, size_t len) { return crh_box(cr_bytes(value, len)); }
+void crh_bytes_grow(CrH handle) {
+    if (!handle || handle->tag != CR_BYTES) return;
+    CrBytes *b = handle->u.bytes;
+    if (b->growable && b->len < b->cap) return;
+    size_t cap = b->cap ? b->cap * 2 : 64;
+    if (cap <= b->len) cap = b->len + 1;
+    if (!b->growable) {
+        unsigned char *data = (unsigned char *)malloc(cap);
+        if (!data) cr_fail("R0007", "out of memory");
+        if (b->len) memcpy(data, b->data, b->len);
+        b->data = data;
+        b->cap = cap;
+        b->growable = 1;
+    } else {
+        unsigned char *data = (unsigned char *)realloc(b->data, cap);
+        if (!data) cr_fail("R0007", "out of memory");
+        b->data = data;
+        b->cap = cap;
+    }
+}
 CrH crh_none(void) { return crh_box(cr_none()); }
 CrH crh_some(CrH value) { return crh_box(cr_some(value ? *value : cr_unit())); }
 CrH crh_ok(CrH value) { return crh_box(cr_ok(value ? *value : cr_unit())); }
