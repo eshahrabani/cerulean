@@ -1,0 +1,245 @@
+module systems;
+
+import std.args;
+import std.time;
+
+// Systems workloads shared by the native Cerulean suite: startup, integer
+// arithmetic, floating point, allocation, sorting, text hashing, maps,
+// structured concurrency, and file I/O. No other language participates.
+const N_INT: i64 = 2000000;
+
+const N_FLOAT: f64 = 1000000.0;
+
+const N_MEM: usize = 100000;
+
+const N_SORT: usize = 20000;
+
+const N_TEXT: usize = 1024;
+
+const N_PAR: i32 = 400000;
+
+const PATTERN: Text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn integer_work() -> i64 {
+    var total: i64 = 0;
+    var i: i64 = 0;
+    while (i < N_INT) {
+        total = total + (i * 3 + 1) % 1000003;
+        i += 1;
+    }
+    return total;
+}
+
+fn float_work() -> i64 {
+    var x: f64 = 0.0;
+    var i: f64 = 0.0;
+    while (i < N_FLOAT) {
+        x = x + (i / 1000000.0 + 1.0) * 0.999;
+        i = i + 1.0;
+    }
+    unsafe "benchmark checksum conversion is local and value-bounded" {
+        return (x * 1000.0) as! i64;
+    }
+}
+
+fn memory_work() -> i64 {
+    var xs: List[i64] = List.filled(N_MEM, 0);
+    var value: i64 = 3;
+    for (slot in inout xs) {
+        slot = value;
+        value += 17;
+        if (value >= 1000003) {
+            value -= 1000003;
+        }
+    }
+    var total: i64 = 0;
+    for (item in xs) {
+        total += item;
+    }
+    return total;
+}
+
+fn sift_down(xs: inout List[i64], start: usize, end: usize) {
+    var root = start;
+    while (root * 2 + 1 <= end) {
+        var child = root * 2 + 1;
+        if (child + 1 <= end && xs[child] < xs[child + 1]) {
+            child += 1;
+        }
+        let root_value = xs[root];
+        let child_value = xs[child];
+        if (root_value < child_value) {
+            xs.set(root, child_value);
+            xs.set(child, root_value);
+            root = child;
+        } else {
+            return;
+        }
+    }
+}
+
+fn heap_sort(xs: inout List[i64]) {
+    let count = xs.len();
+    if (count < 2) {
+        return;
+    }
+    var start = count / 2;
+    while (start > 0) {
+        start -= 1;
+        sift_down(inout xs, start, count - 1);
+    }
+    var end = count - 1;
+    while (end > 0) {
+        let first = xs[0];
+        let last = xs[end];
+        xs.set(0, last);
+        xs.set(end, first);
+        end -= 1;
+        if (end > 0) {
+            sift_down(inout xs, 0, end);
+        }
+    }
+}
+
+fn sort_work() -> i64 {
+    var xs: List[i64] = List.filled(N_SORT, 0);
+    var x: i64 = 1;
+    var i: usize = 0;
+    while (i < N_SORT) {
+        x = (x * 1103515245 + 12345) % 2147483647;
+        xs.set(i, x);
+        i += 1;
+    }
+    heap_sort(inout xs);
+    var total: i64 = 0;
+    for (item in xs) {
+        total = (total * 31 + item) % 1000000007;
+    }
+    return total;
+}
+
+fn text_work() -> i64 {
+    let bytes = PATTERN.bytes();
+    var hash: i64 = 5381;
+    var round: usize = 0;
+    while (round < N_TEXT) {
+        var i: usize = 0;
+        while (i < bytes.len()) {
+            hash = (hash * 33 + (bytes[i] as i64)) % 1000000007;
+            i += 1;
+        }
+        round += 1;
+    }
+    return hash;
+}
+
+fn map_work() -> i64 {
+    var values: Map[i64, i64] = Map.with_capacity(8192);
+    var i: i64 = 0;
+    while (i < 10000) {
+        let key = (i * 7919) % 100003;
+        let previous = values.get(key) ?? 0;
+        values.insert(key, previous + i);
+        i += 1;
+    }
+    var total: i64 = 0;
+    i = 0;
+    while (i < 10000) {
+        let key = (i * 7919) % 100003;
+        total += values.get(key) ?? 0;
+        i += 1;
+    }
+    return total;
+}
+
+fn chunk_sum(start: i32, count: i32) -> i32 {
+    var total: i32 = 0;
+    var i: i32 = 0;
+    while (i < count) {
+        total += (start + i) % 97;
+        i += 1;
+    }
+    return total;
+}
+
+fn parallel_scope(spawn: Spawn) -> Result[i32, TaskError] {
+    return spawn.scope(|s|     {
+        let quarter = N_PAR / 4;
+        let a: Task[i32] = s.task(|| chunk_sum(0, quarter));
+        let b: Task[i32] = s.task(|| chunk_sum(quarter, quarter));
+        let c: Task[i32] = s.task(|| chunk_sum(quarter * 2, quarter));
+        let d: Task[i32] = s.task(|| chunk_sum(quarter * 3, quarter));
+        let av = match (a.join()) {
+            Ok(value) => value,
+            Err(_) => 0,
+        };
+        let bv = match (b.join()) {
+            Ok(value) => value,
+            Err(_) => 0,
+        };
+        let cv = match (c.join()) {
+            Ok(value) => value,
+            Err(_) => 0,
+        };
+        let dv = match (d.join()) {
+            Ok(value) => value,
+            Err(_) => 0,
+        };
+        return Ok(av + bv + cv + dv);
+    });
+}
+
+fn parallel_work(spawn: Spawn) -> i64 {
+    let value = match (parallel_scope(spawn)) {
+        Ok(value) => value,
+        _ => 0,
+    };
+    return value as i64;
+}
+
+fn io_read(fs: Fs, path: Text) -> i64 {
+    let text = match (fs.read_text(path)) {
+        Ok(value) => value,
+        Err(_) => {
+            return -1;
+        },
+    };
+    let bytes = text.bytes();
+    var total: i64 = 0;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        total = (total * 31 + (bytes[i] as i64)) % 1000000007;
+        i += 1;
+    }
+    return total;
+}
+
+fn dispatch(caps: Caps, which: Text) -> i64 {
+    if (which == "integer") {
+        return integer_work();
+    } else if (which == "float") {
+        return float_work();
+    } else if (which == "memory") {
+        return memory_work();
+    } else if (which == "sort") {
+        return sort_work();
+    } else if (which == "text") {
+        return text_work();
+    } else if (which == "map") {
+        return map_work();
+    } else if (which == "concurrency") {
+        return parallel_work(caps.spawn);
+    } else if (which == "io") {
+        return io_read(caps.fs, "build/native/io.txt");
+    }
+    return 0;
+}
+
+fn main(caps: Caps) {
+    let which = args.get(caps.args, 0) ?? "startup";
+    let start = time.now(caps.clock);
+    let value = dispatch(caps, which);
+    let end = time.now(caps.clock);
+    let elapsed = time.elapsed(start, end);
+    print(f"RESULT {value} {elapsed.nanos}");
+}

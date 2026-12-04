@@ -29,8 +29,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = Path(__file__).resolve().parent
 BUILD = ROOT / "build" / "compiler-bench"
-DEFAULT_COMPILER = BUILD / "ceru-self"
-IO_PATH = BUILD / "io.txt"
+DEFAULT_COMPILER = ROOT / "build" / "selfhost" / "ceru-self"
+IO_PATH = ROOT / "build" / "native" / "io.txt"
 
 DOMAINS = {
     "integer": 999999000045,
@@ -65,6 +65,7 @@ def sha256(path: Path) -> str:
 
 
 def io_fixture() -> None:
+    IO_PATH.parent.mkdir(parents=True, exist_ok=True)
     pattern = bytes(((i * 31 + 7) % 95) + 32 for i in range(1024))
     IO_PATH.write_bytes((pattern * 64)[:65536])
 
@@ -164,7 +165,7 @@ def make_domains(compiler: Path, samples: int, quick: bool) -> list[dict]:
         raise SystemExit(f"emit-self determinism failed:\n{emit_domain['detail']}")
 
     measure("check-examples", "check", [str(compiler), "check", "examples"])
-    kernel_src = ROOT / "benchmark/kernels/cerulean/all.ceru"
+    kernel_src = ROOT / "benchmark/native/kernels/systems.ceru"
     kernel_exe = BUILD / "kernel"
     measure("build-kernel", "build", [str(compiler), "build", rel(kernel_src), "--out", rel(kernel_exe)], output=kernel_exe)
 

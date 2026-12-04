@@ -1,0 +1,187 @@
+module regex_redux;
+
+// Computer Language Benchmarks Game: regex-redux.
+// A small alternation/character-class matcher runs the nine standard
+// regex-redux patterns over a deterministic DNA sequence, then performs the
+// standard substitution. No host regex library is used.
+import std.time;
+
+const IM: i64 = 139968;
+const IA: i64 = 3877;
+const IC: i64 = 29573;
+const LENGTH: usize = 100000;
+
+struct Lcg {
+    seed: i64,
+}
+
+struct Token {
+    kind: Text,
+    value: Text,
+}
+
+struct Branch {
+    tokens: List[Token],
+}
+
+fn random(state: inout Lcg) -> f64 {
+    state.seed = (state.seed * IA + IC) % IM;
+    return (state.seed as f64) / (IM as f64);
+}
+
+fn base_for(value: f64) -> u8 {
+    if (value < 0.25) {
+        return 97u8;
+    }
+    if (value < 0.5) {
+        return 99u8;
+    }
+    if (value < 0.75) {
+        return 103u8;
+    }
+    return 116u8;
+}
+
+fn parse_branch(value: Text) -> List[Token] {
+    let chars = value.chars();
+    var tokens: List[Token] = List.new();
+    var i: usize = 0;
+    while (i < chars.len()) {
+        let ch = chars.get(i) ?? "";
+        if (ch == "[") {
+            var members = "";
+            i += 1;
+            while (i < chars.len() && (chars.get(i) ?? "") != "]") {
+                members = f"{members}{chars.get(i) ?? ""}";
+                i += 1;
+            }
+            tokens.push(Token { kind: "class", value: members });
+        } else {
+            tokens.push(Token { kind: "lit", value: ch });
+        }
+        i += 1;
+    }
+    return tokens;
+}
+
+fn parse_pattern(value: Text) -> List[Branch] {
+    var branches: List[Branch] = List.new();
+    for (part in value.split("|")) {
+        branches.push(Branch { tokens: parse_branch(part) });
+    }
+    return branches;
+}
+
+fn match_branch(branch: Branch, data: Bytes, start: usize) -> usize {
+    var pos = start;
+    var t: usize = 0;
+    while (t < branch.tokens.len()) {
+        if (pos >= data.len()) {
+            return 0;
+        }
+        let token = branch.tokens[t];
+        let byte = data.get(pos) ?? 0;
+        if (token.kind == "lit") {
+            let expected = token.value.bytes();
+            if (expected.len() != 1 || (expected.get(0) ?? 0) != byte) {
+                return 0;
+            }
+        } else {
+            var found = false;
+            let members = token.value.bytes();
+            var m: usize = 0;
+            while (m < members.len()) {
+                if ((members.get(m) ?? 0) == byte) {
+                    found = true;
+                    break;
+                }
+                m += 1;
+            }
+            if (!found) {
+                return 0;
+            }
+        }
+        pos += 1;
+        t += 1;
+    }
+    return pos - start;
+}
+
+fn match_at(patterns: [Branch], data: Bytes, start: usize) -> usize {
+    for (branch in patterns) {
+        let length = match_branch(branch, data, start);
+        if (length > 0) {
+            return length;
+        }
+    }
+    return 0;
+}
+
+fn count_matches(patterns: [Branch], data: Bytes) -> i64 {
+    var count: i64 = 0;
+    var pos: usize = 0;
+    while (pos < data.len()) {
+        let length = match_at(patterns, data, pos);
+        if (length > 0) {
+            count += 1;
+            pos += length;
+        } else {
+            pos += 1;
+        }
+    }
+    return count;
+}
+
+fn replace_matches(patterns: [Branch], data: Bytes) -> Bytes {
+    var out = Bytes.new();
+    var pos: usize = 0;
+    while (pos < data.len()) {
+        let length = match_at(patterns, data, pos);
+        if (length > 0) {
+            out.push(45);
+            pos += length;
+        } else {
+            out.push(data.get(pos) ?? 0);
+            pos += 1;
+        }
+    }
+    return out;
+}
+
+fn add_pattern(patterns: inout List[List[Branch]], value: Text) {
+    patterns.push(parse_pattern(value));
+}
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    var state = Lcg { seed: 42 };
+    var data = Bytes.new();
+    var i: usize = 0;
+    while (i < LENGTH) {
+        data.push(base_for(random(inout state)));
+        i += 1;
+    }
+    var patterns: List[List[Branch]] = List.new();
+    add_pattern(inout patterns, "agggtaaa|tttaccct");
+    add_pattern(inout patterns, "[cgt]gggtaaa|tttaccc[acg]");
+    add_pattern(inout patterns, "a[act]ggtaaa|tttacc[agt]t");
+    add_pattern(inout patterns, "ag[act]gtaaa|tttac[agt]ct");
+    add_pattern(inout patterns, "agg[act]taaa|ttta[agt]cct");
+    add_pattern(inout patterns, "aggg[acg]aaa|ttt[cgt]ccct");
+    add_pattern(inout patterns, "agggt[cgt]aa|tt[acg]accct");
+    add_pattern(inout patterns, "agggta[cgt]a|t[acg]taccct");
+    add_pattern(inout patterns, "agggtaa[cgt]|[acg]ttaccct");
+    var checksum: i64 = 0;
+    for (pattern in patterns) {
+        checksum = (checksum * 31 + count_matches(pattern, data)) % 1000000007;
+    }
+    let replaced = replace_matches(patterns.get(8) ?? List.new(), data);
+    var hash: i64 = 5381;
+    i = 0;
+    while (i < replaced.len()) {
+        hash = (hash * 33 + (replaced.get(i) ?? 0) as i64) % 1000000007;
+        i += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {(checksum * 1000000007 + hash)} {elapsed}");
+}

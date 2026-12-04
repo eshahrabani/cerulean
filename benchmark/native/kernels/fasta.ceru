@@ -1,0 +1,59 @@
+module fasta;
+
+// Computer Language Benchmarks Game: fasta.
+// Generates deterministic DNA with the reference LCG and weighted nucleotide
+// selection, then hashes the result. No file output is timed.
+import std.time;
+
+const IM: i64 = 139968;
+const IA: i64 = 3877;
+const IC: i64 = 29573;
+const LENGTH: usize = 500000;
+
+struct Lcg {
+    seed: i64,
+}
+
+fn random(state: inout Lcg) -> f64 {
+    state.seed = (state.seed * IA + IC) % IM;
+    return (state.seed as f64) / (IM as f64);
+}
+
+fn select(cumulative: [f64], value: f64) -> usize {
+    var i: usize = 0;
+    while (i < cumulative.len()) {
+        if (value < cumulative[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    return cumulative.len() - 1;
+}
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    let letters = "acgt";
+    let alphabet = letters.chars();
+    let cumulative: List[f64] = List.new();
+    var i: usize = 0;
+    while (i < 4) {
+        cumulative.push(((i + 1) as f64) / 4.0);
+        i += 1;
+    }
+    var state = Lcg { seed: 42 };
+    var hash: i64 = 5381;
+    i = 0;
+    while (i < LENGTH) {
+        let pick = select(cumulative, random(inout state));
+        let byte = match (alphabet.get(pick) ?? "a") {
+            "a" => 97,
+            "c" => 99,
+            "g" => 103,
+            _ => 116,
+        };
+        hash = (hash * 33 + (byte as i64)) % 1000000007;
+        i += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {hash} {elapsed}");
+}

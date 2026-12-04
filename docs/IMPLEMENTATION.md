@@ -49,7 +49,7 @@ This is a recommendation, not a conformance requirement. An implementation in C+
 │   └── tests/                  compiler unit/integration tests
 ├── stdlib/                     Cerulean standard library source
 ├── conformance/                language conformance suite
-└── benchmark/                  native cross-language benchmarks and results; CADS tracks remain planned
+└── benchmark/                  Cerulean-native comprehensive suite (native/) plus the legacy cross-language runtime experiment; CADS tracks remain planned
 ```
 
 The existing `spec/` and `examples/` remain at the root. Do not duplicate normative rules into compiler comments; link to the spec.
@@ -420,15 +420,18 @@ profile, not evidence for Levels 0–7.
 Current bring-up status: front end, checker, interpreter, LLVM IR/C/WASM
 backends, C/C++ FFI, source standard library, GTK4 desktop example, tests,
 schema-shaped diagnostics/verify reports, manifest/lockfile resolution,
-SMT-style contract proving, native pthread task scopes, a standardized
-Cerulean/C/C++/Rust native benchmark suite, the CLI/agent subset, and a
-self-hosted bootstrap compiler with a verified stage-0 → stage-1 → stage-2
-fixpoint exist.
+SMT-style contract proving, native pthread task scopes, a Cerulean-only
+comprehensive benchmark suite (ten Benchmarks Game tasks, systems workloads,
+and compiler workloads), the CLI/agent subset, and a self-hosted bootstrap
+compiler with a verified stage-0 → stage-1 → stage-2 fixpoint exist. The
+self-hosted compiler is the default implementation for compiler commands.
 Remaining for the definition above: the CADS pilot and the broader
 language/runtime features listed as deviations. LLVM, C, and WASM artifacts
 are tested on the core examples and standard library; LLVM and C backends are
-checked for differential output. The benchmark report is
-[`../benchmark/results/latest.md`](../benchmark/results/latest.md); it records
-the current runtime geometric-mean ratio with its confidence interval,
-paired effect sizes, raw and Holm-adjusted exact Wilcoxon p-values, per-domain
-results, and any failures rather than suppressing them.
+checked for differential output. The primary comprehensive report is
+[`../benchmark/native/results/latest.md`](../benchmark/native/results/latest.md);
+it records absolute self-hosted runtime, build latency, binary size, peak RSS,
+raw samples, confidence intervals, checksums, and compiler workloads with no
+other-language implementation. The separate cross-language
+[`../benchmark/results/latest.md`](../benchmark/results/latest.md) remains the
+`spec/13-evaluation.md` runtime-dominance experiment.

@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/native-benchmark.v1.schema.json",
+  "title": "Cerulean native comprehensive benchmark report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "suite",
+    "generated_at",
+    "environment",
+    "compiler",
+    "methodology",
+    "builds",
+    "benchmarks",
+    "compiler_workloads",
+    "summary"
+  ],
+  "properties": {
+    "schema": { "const": "cerulean.native-benchmark.v1" },
+    "suite": { "const": "cerulean-native-comprehensive-v1" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "kernel",
+        "machine",
+        "cpu",
+        "cpus",
+        "affinity",
+        "python",
+        "git",
+        "toolchains"
+      ],
+      "properties": {
+        "os": { "type": "string" },
+        "kernel": { "type": "string" },
+        "machine": { "type": "string" },
+        "cpu": { "type": "string" },
+        "cpus": { "type": ["integer", "null"] },
+        "affinity": { "type": "array", "items": { "type": "integer" } },
+        "python": { "type": "string" },
+        "git": { "type": ["string", "null"] },
+        "toolchains": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cc", "clang", "selfhost", "selfhost_sha256"],
+          "properties": {
+            "cc": { "type": ["string", "null"] },
+            "clang": { "type": ["string", "null"] },
+            "selfhost": { "type": ["string", "null"] },
+            "selfhost_sha256": { "type": "string" }
+          }
+        }
+      }
+    },
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "backend"],
+      "properties": {
+        "path": { "type": "string" },
+        "sha256": { "type": "string" },
+        "backend": { "enum": ["c", "llvm"] }
+      }
+    },
+    "methodology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suite",
+        "languages",
+        "standard_sources",
+        "implementation_policy",
+        "build",
+        "warmups",
+        "repetitions",
+        "build_repetitions",
+        "measurement_order",
+        "internal_timing",
+        "external_timing",
+        "checksum_validation",
+        "confidence_level",
+        "bootstrap_rounds",
+        "affinity",
+        "statistics",
+        "compiler_workloads"
+      ],
+      "properties": {
+        "suite": { "const": "cerulean-native-comprehensive-v1" },
+        "languages": {
+          "type": "array",
+          "items": { "const": "cerulean" },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "standard_sources": { "type": "array", "items": { "type": "string" } },
+        "implementation_policy": { "type": "string" },
+        "build": { "type": "string" },
+        "warmups": { "type": "integer", "minimum": 0 },
+        "repetitions": { "type": "integer", "minimum": 1 },
+        "build_repetitions": { "type": "integer", "minimum": 1 },
+        "measurement_order": { "type": "string" },
+        "internal_timing": { "type": "string" },
+        "external_timing": { "type": "string" },
+        "checksum_validation": { "type": "string" },
+        "confidence_level": { "const": 0.95 },
+        "bootstrap_rounds": { "type": "integer", "minimum": 100 },
+        "affinity": { "type": "string" },
+        "statistics": { "type": "string" },
+        "compiler_workloads": { "type": "string" }
+      }
+    },
+    "builds": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/build" }
+    },
+    "benchmarks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/benchmark" }
+    },
+    "compiler_workloads": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/workload" }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["validated", "benchmark_count", "build_count"],
+      "properties": {
+        "validated": { "type": "boolean" },
+        "benchmark_count": { "type": "integer", "minimum": 0 },
+        "build_count": { "type": "integer", "minimum": 0 },
+        "total_internal_ms": { "type": "number", "minimum": 0 },
+        "total_external_ms": { "type": "number", "minimum": 0 },
+        "median_build_ms": { "type": "number", "minimum": 0 },
+        "total_binary_bytes": { "type": "integer", "minimum": 0 },
+        "fastest_internal": { "type": "string" },
+        "slowest_internal": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "samples_ms",
+        "median_ms",
+        "mean_ms",
+        "min_ms",
+        "max_ms",
+        "stdev_ms",
+        "cv",
+        "iqr_ms",
+        "mad_ms",
+        "bootstrap_95_ci_ms"
+      ],
+      "properties": {
+        "samples_ms": { "type": "array", "items": { "type": "number", "minimum": 0 } },
+        "median_ms": { "type": "number", "minimum": 0 },
+        "mean_ms": { "type": "number", "minimum": 0 },
+        "min_ms": { "type": "number", "minimum": 0 },
+        "max_ms": { "type": "number", "minimum": 0 },
+        "stdev_ms": { "type": "number", "minimum": 0 },
+        "cv": { "type": "number", "minimum": 0 },
+        "iqr_ms": { "type": "number", "minimum": 0 },
+        "mad_ms": { "type": "number", "minimum": 0 },
+        "bootstrap_95_ci_ms": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "binary",
+        "backend",
+        "binary_bytes",
+        "source_sha256",
+        "peak_rss_kib",
+        "samples_ms",
+        "median_ms",
+        "mean_ms",
+        "min_ms",
+        "max_ms",
+        "stdev_ms",
+        "cv",
+        "iqr_ms",
+        "mad_ms",
+        "bootstrap_95_ci_ms"
+      ],
+      "properties": {
+        "source": { "type": "string" },
+        "binary": { "type": "string" },
+        "backend": { "enum": ["c", "llvm"] },
+        "binary_bytes": { "type": "integer", "minimum": 0 },
+        "source_sha256": { "type": "string" },
+        "peak_rss_kib": { "type": ["integer", "null"], "minimum": 0 },
+        "samples_ms": { "type": "array", "items": { "type": "number", "minimum": 0 } },
+        "median_ms": { "type": "number", "minimum": 0 },
+        "mean_ms": { "type": "number", "minimum": 0 },
+        "min_ms": { "type": "number", "minimum": 0 },
+        "max_ms": { "type": "number", "minimum": 0 },
+        "stdev_ms": { "type": "number", "minimum": 0 },
+        "cv": { "type": "number", "minimum": 0 },
+        "iqr_ms": { "type": "number", "minimum": 0 },
+        "mad_ms": { "type": "number", "minimum": 0 },
+        "bootstrap_95_ci_ms": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "category", "expected", "validated"],
+      "properties": {
+        "name": { "type": "string" },
+        "source": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "workload": { "type": "string" },
+        "expected": { "type": "integer" },
+        "validated": { "type": "boolean" },
+        "peak_rss_kib": { "type": ["integer", "null"], "minimum": 0 },
+        "internal": { "$ref": "#/$defs/stats" },
+        "external": { "$ref": "#/$defs/stats" }
+      }
+    },
+    "workload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "peak_rss_kib",
+        "samples_ms",
+        "median_ms",
+        "mean_ms",
+        "min_ms",
+        "max_ms",
+        "stdev_ms",
+        "cv",
+        "iqr_ms",
+        "mad_ms",
+        "bootstrap_95_ci_ms"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "peak_rss_kib": { "type": ["integer", "null"], "minimum": 0 },
+        "samples_ms": { "type": "array", "items": { "type": "number", "minimum": 0 } },
+        "median_ms": { "type": "number", "minimum": 0 },
+        "mean_ms": { "type": "number", "minimum": 0 },
+        "min_ms": { "type": "number", "minimum": 0 },
+        "max_ms": { "type": "number", "minimum": 0 },
+        "stdev_ms": { "type": "number", "minimum": 0 },
+        "cv": { "type": "number", "minimum": 0 },
+        "iqr_ms": { "type": "number", "minimum": 0 },
+        "mad_ms": { "type": "number", "minimum": 0 },
+        "bootstrap_95_ci_ms": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    }
+  }
+}

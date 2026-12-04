@@ -1,0 +1,1489 @@
+{
+  "benchmarks": [
+    {
+      "category": "allocation/tree",
+      "description": "build, traverse, and release 8 arena-backed binary trees",
+      "expected": 14272324,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          75.398563,
+          77.127724
+        ],
+        "cv": 0.024246,
+        "iqr_ms": 1.363731,
+        "mad_ms": 0.667367,
+        "max_ms": 80.36291,
+        "mean_ms": 76.643043,
+        "median_ms": 76.461528,
+        "min_ms": 74.563954,
+        "samples_ms": [
+          76.461528,
+          76.792462,
+          80.36291,
+          77.127724,
+          75.794161,
+          75.398563,
+          74.563954
+        ],
+        "stdev_ms": 1.858294
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          70.388748,
+          71.796155
+        ],
+        "cv": 0.024316,
+        "iqr_ms": 1.249454,
+        "mad_ms": 0.927336,
+        "max_ms": 74.984289,
+        "mean_ms": 71.416923,
+        "median_ms": 70.648005,
+        "min_ms": 69.720669,
+        "samples_ms": [
+          70.648005,
+          71.796155,
+          74.984289,
+          71.736049,
+          70.388748,
+          70.644548,
+          69.720669
+        ],
+        "stdev_ms": 1.736566
+      },
+      "name": "binary_trees",
+      "peak_rss_kib": 14652,
+      "source": "binary_trees.ceru",
+      "validated": true,
+      "workload": "depth 14, 8 rounds"
+    },
+    {
+      "category": "integer/permutation",
+      "description": "pancake-flip checksum over all permutations",
+      "expected": 1616,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          254.756425,
+          263.420787
+        ],
+        "cv": 0.016868,
+        "iqr_ms": 6.481883,
+        "mad_ms": 2.608013,
+        "max_ms": 264.455288,
+        "mean_ms": 258.1595,
+        "median_ms": 256.6754,
+        "min_ms": 253.541177,
+        "samples_ms": [
+          264.455288,
+          254.756425,
+          259.283413,
+          263.420787,
+          253.541177,
+          254.98401,
+          256.6754
+        ],
+        "stdev_ms": 4.354641
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          242.595356,
+          249.276751
+        ],
+        "cv": 0.015402,
+        "iqr_ms": 5.032237,
+        "mad_ms": 2.460833,
+        "max_ms": 250.400934,
+        "mean_ms": 244.909606,
+        "median_ms": 242.856425,
+        "min_ms": 240.395592,
+        "samples_ms": [
+          249.276751,
+          242.595356,
+          246.112631,
+          250.400934,
+          240.395592,
+          242.729552,
+          242.856425
+        ],
+        "stdev_ms": 3.772138
+      },
+      "name": "fannkuch_redux",
+      "peak_rss_kib": 144816,
+      "source": "fannkuch_redux.ceru",
+      "validated": true,
+      "workload": "N=8"
+    },
+    {
+      "category": "text/random-generation",
+      "description": "LCG DNA generation with weighted nucleotides",
+      "expected": 558746800,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          308.471212,
+          313.499782
+        ],
+        "cv": 0.015003,
+        "iqr_ms": 3.729913,
+        "mad_ms": 2.390838,
+        "max_ms": 319.492929,
+        "mean_ms": 311.199131,
+        "median_ms": 310.86205,
+        "min_ms": 304.422958,
+        "samples_ms": [
+          313.499782,
+          309.606866,
+          310.86205,
+          319.492929,
+          312.038122,
+          304.422958,
+          308.471212
+        ],
+        "stdev_ms": 4.668886
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          297.835664,
+          302.912015
+        ],
+        "cv": 0.015211,
+        "iqr_ms": 3.858925,
+        "mad_ms": 2.598887,
+        "max_ms": 307.743819,
+        "mean_ms": 300.410843,
+        "median_ms": 301.293797,
+        "min_ms": 293.059286,
+        "samples_ms": [
+          302.912015,
+          298.69491,
+          301.293797,
+          307.743819,
+          301.336408,
+          293.059286,
+          297.835664
+        ],
+        "stdev_ms": 4.569574
+      },
+      "name": "fasta",
+      "peak_rss_kib": 111676,
+      "source": "fasta.ceru",
+      "validated": true,
+      "workload": "500,000 bases"
+    },
+    {
+      "category": "associative-map/text",
+      "description": "all 2-mer and 4-mer counts over generated DNA",
+      "expected": 599254204,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          231.606811,
+          235.925351
+        ],
+        "cv": 0.01112,
+        "iqr_ms": 2.958455,
+        "mad_ms": 1.152016,
+        "max_ms": 237.363145,
+        "mean_ms": 233.358932,
+        "median_ms": 232.758827,
+        "min_ms": 229.770235,
+        "samples_ms": [
+          235.925351,
+          231.606811,
+          237.363145,
+          229.770235,
+          233.843264,
+          232.758827,
+          232.244894
+        ],
+        "stdev_ms": 2.595017
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          219.48093,
+          221.137823
+        ],
+        "cv": 0.008891,
+        "iqr_ms": 1.424758,
+        "mad_ms": 0.77314,
+        "max_ms": 224.543825,
+        "mean_ms": 220.597076,
+        "median_ms": 220.25407,
+        "min_ms": 218.409398,
+        "samples_ms": [
+          220.773054,
+          219.48093,
+          224.543825,
+          218.409398,
+          221.137823,
+          219.580431,
+          220.25407
+        ],
+        "stdev_ms": 1.961426
+      },
+      "name": "k_nucleotide",
+      "peak_rss_kib": 143304,
+      "source": "k_nucleotide.ceru",
+      "validated": true,
+      "workload": "100,000 bases"
+    },
+    {
+      "category": "floating-point",
+      "description": "escape-time bitmap over the standard cardioid view",
+      "expected": 222912727,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          713.367713,
+          767.880519
+        ],
+        "cv": 0.034746,
+        "iqr_ms": 28.754873,
+        "mad_ms": 3.357971,
+        "max_ms": 768.322606,
+        "mean_ms": 751.200903,
+        "median_ms": 764.522548,
+        "min_ms": 712.757094,
+        "samples_ms": [
+          767.276392,
+          713.367713,
+          768.322606,
+          712.757094,
+          767.880519,
+          764.522548,
+          764.279452
+        ],
+        "stdev_ms": 26.101006
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          708.092611,
+          762.895442
+        ],
+        "cv": 0.03507,
+        "iqr_ms": 29.072239,
+        "mad_ms": 3.503419,
+        "max_ms": 763.53155,
+        "mean_ms": 746.26237,
+        "median_ms": 759.392023,
+        "min_ms": 707.964566,
+        "samples_ms": [
+          762.895442,
+          707.964566,
+          763.53155,
+          708.092611,
+          762.651023,
+          759.392023,
+          759.309375
+        ],
+        "stdev_ms": 26.171664
+      },
+      "name": "mandelbrot",
+      "peak_rss_kib": 2368,
+      "source": "mandelbrot.ceru",
+      "validated": true,
+      "workload": "400x400, 50 iterations"
+    },
+    {
+      "category": "floating-point",
+      "description": "symplectic five-body solar-system integration",
+      "expected": -169079859,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          909.694772,
+          926.205621
+        ],
+        "cv": 0.017896,
+        "iqr_ms": 13.786853,
+        "mad_ms": 6.724829,
+        "max_ms": 934.33017,
+        "mean_ms": 914.971398,
+        "median_ms": 916.300472,
+        "min_ms": 883.281008,
+        "samples_ms": [
+          909.694772,
+          883.281008,
+          934.33017,
+          926.205621,
+          916.300472,
+          911.962444,
+          923.025301
+        ],
+        "stdev_ms": 16.374671
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          875.788389,
+          892.043408
+        ],
+        "cv": 0.018751,
+        "iqr_ms": 14.090074,
+        "mad_ms": 6.257604,
+        "max_ms": 901.282292,
+        "mean_ms": 880.718933,
+        "median_ms": 882.045993,
+        "min_ms": 849.359646,
+        "samples_ms": [
+          875.788389,
+          849.359646,
+          901.282292,
+          892.043408,
+          882.045993,
+          876.293837,
+          888.218965
+        ],
+        "stdev_ms": 16.514658
+      },
+      "name": "nbody",
+      "peak_rss_kib": 424248,
+      "source": "nbody.ceru",
+      "validated": true,
+      "workload": "100,000 steps"
+    },
+    {
+      "category": "big-integer",
+      "description": "spigot expansion of pi using a fixed integer array",
+      "expected": 992944354,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          85.621731,
+          89.696985
+        ],
+        "cv": 0.02478,
+        "iqr_ms": 2.626996,
+        "mad_ms": 1.16983,
+        "max_ms": 91.12004,
+        "mean_ms": 87.49544,
+        "median_ms": 86.791561,
+        "min_ms": 85.257703,
+        "samples_ms": [
+          85.257703,
+          89.696985,
+          87.5794,
+          91.12004,
+          85.621731,
+          86.791561,
+          86.400663
+        ],
+        "stdev_ms": 2.168095
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          80.214305,
+          84.238613
+        ],
+        "cv": 0.028055,
+        "iqr_ms": 2.957504,
+        "mad_ms": 1.276605,
+        "max_ms": 86.131727,
+        "mean_ms": 82.113955,
+        "median_ms": 81.49091,
+        "min_ms": 80.077293,
+        "samples_ms": [
+          80.214305,
+          84.238613,
+          81.49091,
+          86.131727,
+          80.377067,
+          82.267767,
+          80.077293
+        ],
+        "stdev_ms": 2.303691
+      },
+      "name": "pidigits",
+      "peak_rss_kib": 22576,
+      "source": "pidigits.ceru",
+      "validated": true,
+      "workload": "500 decimal digits"
+    },
+    {
+      "category": "regex/text",
+      "description": "nine alternation/character-class patterns plus substitution",
+      "expected": 118192453639518276,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          1390.60749,
+          1430.873672
+        ],
+        "cv": 0.015016,
+        "iqr_ms": 36.250247,
+        "mad_ms": 11.598021,
+        "max_ms": 1434.364086,
+        "mean_ms": 1408.599877,
+        "median_ms": 1397.037804,
+        "min_ms": 1385.439783,
+        "samples_ms": [
+          1385.439783,
+          1430.873672,
+          1427.055309,
+          1434.364086,
+          1390.60749,
+          1397.037804,
+          1394.820998
+        ],
+        "stdev_ms": 21.150943
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          1324.938489,
+          1364.218182
+        ],
+        "cv": 0.015165,
+        "iqr_ms": 35.885193,
+        "mad_ms": 11.385004,
+        "max_ms": 1366.048287,
+        "mean_ms": 1342.747284,
+        "median_ms": 1331.793838,
+        "min_ms": 1320.408834,
+        "samples_ms": [
+          1320.408834,
+          1366.048287,
+          1362.157025,
+          1364.218182,
+          1324.938489,
+          1331.793838,
+          1329.666333
+        ],
+        "stdev_ms": 20.363051
+      },
+      "name": "regex_redux",
+      "peak_rss_kib": 826140,
+      "source": "regex_redux.ceru",
+      "validated": true,
+      "workload": "100,000-base DNA sequence"
+    },
+    {
+      "category": "text/bytes",
+      "description": "reverse complement of generated DNA",
+      "expected": 258231837,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          236.99996,
+          238.667343
+        ],
+        "cv": 0.019655,
+        "iqr_ms": 1.014904,
+        "mad_ms": 0.283454,
+        "max_ms": 248.167807,
+        "mean_ms": 238.799938,
+        "median_ms": 238.516745,
+        "min_ms": 232.418706,
+        "samples_ms": [
+          238.595716,
+          238.667343,
+          248.167807,
+          236.99996,
+          238.516745,
+          238.233291,
+          232.418706
+        ],
+        "stdev_ms": 4.69357
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          230.647063,
+          232.157466
+        ],
+        "cv": 0.020098,
+        "iqr_ms": 1.043955,
+        "mad_ms": 0.368726,
+        "max_ms": 241.227616,
+        "mean_ms": 232.10494,
+        "median_ms": 231.78874,
+        "min_ms": 225.419712,
+        "samples_ms": [
+          232.035743,
+          231.458237,
+          241.227616,
+          230.647063,
+          232.157466,
+          231.78874,
+          225.419712
+        ],
+        "stdev_ms": 4.66488
+      },
+      "name": "reverse_complement",
+      "peak_rss_kib": 41908,
+      "source": "reverse_complement.ceru",
+      "validated": true,
+      "workload": "500,000 bases"
+    },
+    {
+      "category": "floating-point",
+      "description": "power iteration on the implicit spectral-norm matrix",
+      "expected": 1123044485,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          69.506579,
+          72.701878
+        ],
+        "cv": 0.023357,
+        "iqr_ms": 2.83273,
+        "mad_ms": 1.610224,
+        "max_ms": 73.426927,
+        "mean_ms": 71.379333,
+        "median_ms": 71.816703,
+        "min_ms": 69.383082,
+        "samples_ms": [
+          71.816703,
+          72.64516,
+          73.426927,
+          72.701878,
+          69.506579,
+          70.175,
+          69.383082
+        ],
+        "stdev_ms": 1.667234
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          65.55951,
+          67.429892
+        ],
+        "cv": 0.02097,
+        "iqr_ms": 1.673475,
+        "mad_ms": 1.207713,
+        "max_ms": 68.234213,
+        "mean_ms": 66.407304,
+        "median_ms": 66.818101,
+        "min_ms": 64.112069,
+        "samples_ms": [
+          67.086956,
+          66.818101,
+          67.429892,
+          68.234213,
+          65.610388,
+          64.112069,
+          65.55951
+        ],
+        "stdev_ms": 1.392593
+      },
+      "name": "spectral_norm",
+      "peak_rss_kib": 17880,
+      "source": "spectral_norm.ceru",
+      "validated": true,
+      "workload": "N=100, 10 iterations"
+    },
+    {
+      "category": "process-startup",
+      "description": "launch, construct capabilities, dispatch, and exit",
+      "expected": 0,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          4.522331,
+          5.170552
+        ],
+        "cv": 0.184678,
+        "iqr_ms": 0.507361,
+        "mad_ms": 0.246291,
+        "max_ms": 5.465147,
+        "mean_ms": 4.614733,
+        "median_ms": 4.768622,
+        "min_ms": 2.832364,
+        "samples_ms": [
+          4.522331,
+          4.768622,
+          4.588808,
+          5.170552,
+          5.465147,
+          4.955309,
+          2.832364
+        ],
+        "stdev_ms": 0.852238
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          0.001183,
+          0.001934
+        ],
+        "cv": 0.225418,
+        "iqr_ms": 0.00042,
+        "mad_ms": 0.000171,
+        "max_ms": 0.002094,
+        "mean_ms": 0.001656,
+        "median_ms": 0.001763,
+        "min_ms": 0.001102,
+        "samples_ms": [
+          0.001713,
+          0.001763,
+          0.002094,
+          0.001803,
+          0.001183,
+          0.001934,
+          0.001102
+        ],
+        "stdev_ms": 0.000373
+      },
+      "name": "startup",
+      "peak_rss_kib": 2376,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "single dispatch"
+    },
+    {
+      "category": "integer",
+      "description": "dependent 64-bit arithmetic and modulo",
+      "expected": 999999000045,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          20.857443,
+          21.378952
+        ],
+        "cv": 0.014396,
+        "iqr_ms": 0.455331,
+        "mad_ms": 0.221243,
+        "max_ms": 21.386116,
+        "mean_ms": 21.096251,
+        "median_ms": 21.157709,
+        "min_ms": 20.598567,
+        "samples_ms": [
+          20.598567,
+          21.342061,
+          21.157709,
+          21.386116,
+          20.952907,
+          21.378952,
+          20.857443
+        ],
+        "stdev_ms": 0.303701
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          16.878895,
+          17.442554
+        ],
+        "cv": 0.022754,
+        "iqr_ms": 0.369863,
+        "mad_ms": 0.191777,
+        "max_ms": 17.928183,
+        "mean_ms": 17.185338,
+        "median_ms": 17.070672,
+        "min_ms": 16.783872,
+        "samples_ms": [
+          17.008563,
+          17.442554,
+          17.070672,
+          16.878895,
+          17.928183,
+          16.783872,
+          17.18463
+        ],
+        "stdev_ms": 0.391037
+      },
+      "name": "integer",
+      "peak_rss_kib": 2384,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "2,000,000 iterations"
+    },
+    {
+      "category": "floating-point",
+      "description": "dependent f64 arithmetic",
+      "expected": 1498499500,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          4.915874,
+          5.813012
+        ],
+        "cv": 0.249859,
+        "iqr_ms": 0.728591,
+        "mad_ms": 0.38085,
+        "max_ms": 8.557678,
+        "mean_ms": 5.635039,
+        "median_ms": 5.296724,
+        "min_ms": 4.081927,
+        "samples_ms": [
+          5.296724,
+          4.915874,
+          5.670049,
+          4.081927,
+          8.557678,
+          5.813012,
+          5.110006
+        ],
+        "stdev_ms": 1.407965
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          0.983764,
+          1.375394
+        ],
+        "cv": 0.672398,
+        "iqr_ms": 0.271249,
+        "mad_ms": 0.137303,
+        "max_ms": 3.997496,
+        "mean_ms": 1.594486,
+        "median_ms": 1.238091,
+        "min_ms": 0.973795,
+        "samples_ms": [
+          0.983764,
+          1.375394,
+          1.238091,
+          0.973795,
+          3.997496,
+          1.220998,
+          1.371867
+        ],
+        "stdev_ms": 1.072129
+      },
+      "name": "float",
+      "peak_rss_kib": 2340,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "1,000,000 iterations"
+    },
+    {
+      "category": "allocation",
+      "description": "allocate, initialize, mutate, and sum i64 values",
+      "expected": 43823326472,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          7.624341,
+          8.7985
+        ],
+        "cv": 0.07876,
+        "iqr_ms": 0.95822,
+        "mad_ms": 0.504346,
+        "max_ms": 8.969066,
+        "mean_ms": 8.222993,
+        "median_ms": 8.46472,
+        "min_ms": 7.255264,
+        "samples_ms": [
+          7.624341,
+          8.46472,
+          8.595671,
+          8.969066,
+          7.255264,
+          8.7985,
+          7.85339
+        ],
+        "stdev_ms": 0.647642
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          4.111263,
+          4.400116
+        ],
+        "cv": 0.040666,
+        "iqr_ms": 0.213619,
+        "mad_ms": 0.124378,
+        "max_ms": 4.534293,
+        "mean_ms": 4.259134,
+        "median_ms": 4.281249,
+        "min_ms": 4.034887,
+        "samples_ms": [
+          4.295256,
+          4.034887,
+          4.400116,
+          4.534293,
+          4.111263,
+          4.156871,
+          4.281249
+        ],
+        "stdev_ms": 0.173201
+      },
+      "name": "memory",
+      "peak_rss_kib": 4644,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "100,000 elements"
+    },
+    {
+      "category": "sorting",
+      "description": "heap-sort deterministically generated i64 values",
+      "expected": 942903744,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          45.958805,
+          47.813255
+        ],
+        "cv": 0.022245,
+        "iqr_ms": 1.552838,
+        "mad_ms": 0.867541,
+        "max_ms": 48.544145,
+        "mean_ms": 46.924818,
+        "median_ms": 46.945714,
+        "min_ms": 45.77386,
+        "samples_ms": [
+          47.813255,
+          47.344588,
+          45.958805,
+          46.945714,
+          46.093362,
+          48.544145,
+          45.77386
+        ],
+        "stdev_ms": 1.043822
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          42.160881,
+          43.829395
+        ],
+        "cv": 0.018748,
+        "iqr_ms": 1.118607,
+        "mad_ms": 0.534975,
+        "max_ms": 44.161232,
+        "mean_ms": 42.965276,
+        "median_ms": 42.695856,
+        "min_ms": 42.053115,
+        "samples_ms": [
+          44.161232,
+          42.695856,
+          42.053115,
+          42.643875,
+          43.212575,
+          43.829395,
+          42.160881
+        ],
+        "stdev_ms": 0.805517
+      },
+      "name": "sort",
+      "peak_rss_kib": 2768,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "20,000 elements"
+    },
+    {
+      "category": "text/bytes",
+      "description": "FNV-style hash over a 64-byte ASCII pattern",
+      "expected": 752565202,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          11.582721,
+          11.908195
+        ],
+        "cv": 0.034175,
+        "iqr_ms": 0.307529,
+        "mad_ms": 0.211695,
+        "max_ms": 12.476884,
+        "mean_ms": 11.77112,
+        "median_ms": 11.80116,
+        "min_ms": 11.160363,
+        "samples_ms": [
+          11.879049,
+          11.589465,
+          11.582721,
+          12.476884,
+          11.908195,
+          11.80116,
+          11.160363
+        ],
+        "stdev_ms": 0.402277
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          7.266386,
+          7.775852
+        ],
+        "cv": 0.035984,
+        "iqr_ms": 0.399441,
+        "mad_ms": 0.249008,
+        "max_ms": 7.944284,
+        "mean_ms": 7.528594,
+        "median_ms": 7.526844,
+        "min_ms": 7.22684,
+        "samples_ms": [
+          7.526844,
+          7.22684,
+          7.944284,
+          7.775852,
+          7.624682,
+          7.266386,
+          7.335267
+        ],
+        "stdev_ms": 0.27091
+      },
+      "name": "text",
+      "peak_rss_kib": 2340,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "1,024 rounds"
+    },
+    {
+      "category": "associative-map",
+      "description": "insert/update and look up integer-keyed entries",
+      "expected": 49995000,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          7.292916,
+          7.858459
+        ],
+        "cv": 0.0622,
+        "iqr_ms": 0.400151,
+        "mad_ms": 0.24034,
+        "max_ms": 7.866464,
+        "mean_ms": 7.525304,
+        "median_ms": 7.618119,
+        "min_ms": 6.571736,
+        "samples_ms": [
+          7.618119,
+          7.858459,
+          7.852097,
+          7.292916,
+          6.571736,
+          7.617338,
+          7.866464
+        ],
+        "stdev_ms": 0.468074
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          3.395933,
+          3.67083
+        ],
+        "cv": 0.037966,
+        "iqr_ms": 0.207082,
+        "mad_ms": 0.121584,
+        "max_ms": 3.673725,
+        "mean_ms": 3.51219,
+        "median_ms": 3.46742,
+        "min_ms": 3.338684,
+        "samples_ms": [
+          3.673725,
+          3.589004,
+          3.46742,
+          3.67083,
+          3.338684,
+          3.449736,
+          3.395933
+        ],
+        "stdev_ms": 0.133345
+      },
+      "name": "map",
+      "peak_rss_kib": 5584,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "10,000 entries"
+    },
+    {
+      "category": "concurrency",
+      "description": "four independent sums joined through structured tasks",
+      "expected": 19199034,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          9.390263,
+          10.26589
+        ],
+        "cv": 0.050813,
+        "iqr_ms": 0.769143,
+        "mad_ms": 0.124097,
+        "max_ms": 10.29781,
+        "mean_ms": 9.848705,
+        "median_ms": 10.173713,
+        "min_ms": 9.079999,
+        "samples_ms": [
+          10.26589,
+          9.535301,
+          10.29781,
+          10.173713,
+          10.19796,
+          9.079999,
+          9.390263
+        ],
+        "stdev_ms": 0.500441
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          5.413237,
+          5.703392
+        ],
+        "cv": 0.046243,
+        "iqr_ms": 0.197293,
+        "mad_ms": 0.145077,
+        "max_ms": 5.788285,
+        "mean_ms": 5.503341,
+        "median_ms": 5.558314,
+        "min_ms": 5.003793,
+        "samples_ms": [
+          5.580397,
+          5.475966,
+          5.788285,
+          5.703392,
+          5.558314,
+          5.003793,
+          5.413237
+        ],
+        "stdev_ms": 0.25449
+      },
+      "name": "concurrency",
+      "peak_rss_kib": 2320,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "4 x 100,000 iterations"
+    },
+    {
+      "category": "file-io",
+      "description": "read a deterministic 64 KiB ASCII file and hash its bytes",
+      "expected": 805670409,
+      "external": {
+        "bootstrap_95_ci_ms": [
+          10.123638,
+          11.65487
+        ],
+        "cv": 0.068765,
+        "iqr_ms": 1.266736,
+        "mad_ms": 0.75745,
+        "max_ms": 11.665881,
+        "mean_ms": 10.813447,
+        "median_ms": 10.89742,
+        "min_ms": 9.871584,
+        "samples_ms": [
+          10.239249,
+          11.65487,
+          10.123638,
+          11.665881,
+          10.89742,
+          11.241488,
+          9.871584
+        ],
+        "stdev_ms": 0.74359
+      },
+      "internal": {
+        "bootstrap_95_ci_ms": [
+          6.634195,
+          7.259913
+        ],
+        "cv": 0.053736,
+        "iqr_ms": 0.576169,
+        "mad_ms": 0.268384,
+        "max_ms": 7.512958,
+        "mean_ms": 6.948037,
+        "median_ms": 6.902579,
+        "min_ms": 6.528583,
+        "samples_ms": [
+          6.635707,
+          7.512958,
+          7.259913,
+          7.162326,
+          6.634195,
+          6.902579,
+          6.528583
+        ],
+        "stdev_ms": 0.373358
+      },
+      "name": "io",
+      "peak_rss_kib": 2376,
+      "source": "systems.ceru",
+      "validated": true,
+      "workload": "65,536 bytes"
+    }
+  ],
+  "builds": {
+    "binary_trees.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/binary_trees",
+      "binary_bytes": 109744,
+      "bootstrap_95_ci_ms": [
+        1017.377227,
+        1035.994235
+      ],
+      "cv": 0.009501,
+      "iqr_ms": 9.308504,
+      "mad_ms": 4.352419,
+      "max_ms": 1035.994235,
+      "mean_ms": 1025.033703,
+      "median_ms": 1021.729646,
+      "min_ms": 1017.377227,
+      "peak_rss_kib": 75532,
+      "samples_ms": [
+        1021.729646,
+        1017.377227,
+        1035.994235
+      ],
+      "source": "benchmark/native/kernels/binary_trees.ceru",
+      "source_sha256": "3bc3649cdb4a4607a11d37465e480fbd7798c2007bf1dab985d923bc948a535d",
+      "stdev_ms": 9.738369
+    },
+    "fannkuch_redux.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/fannkuch_redux",
+      "binary_bytes": 113752,
+      "bootstrap_95_ci_ms": [
+        1122.600652,
+        1162.119476
+      ],
+      "cv": 0.017497,
+      "iqr_ms": 19.759412,
+      "mad_ms": 14.87532,
+      "max_ms": 1162.119476,
+      "mean_ms": 1140.732033,
+      "median_ms": 1137.475972,
+      "min_ms": 1122.600652,
+      "peak_rss_kib": 77280,
+      "samples_ms": [
+        1162.119476,
+        1137.475972,
+        1122.600652
+      ],
+      "source": "benchmark/native/kernels/fannkuch_redux.ceru",
+      "source_sha256": "b2967eeb3286c0e98d5091c7e6519a03bfc40647153e5260eb7d9a54fa91c83c",
+      "stdev_ms": 19.959605
+    },
+    "fasta.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/fasta",
+      "binary_bytes": 109616,
+      "bootstrap_95_ci_ms": [
+        1032.969109,
+        1082.461601
+      ],
+      "cv": 0.025887,
+      "iqr_ms": 24.746246,
+      "mad_ms": 3.725849,
+      "max_ms": 1082.461601,
+      "mean_ms": 1064.722154,
+      "median_ms": 1078.735752,
+      "min_ms": 1032.969109,
+      "peak_rss_kib": 76504,
+      "samples_ms": [
+        1078.735752,
+        1082.461601,
+        1032.969109
+      ],
+      "source": "benchmark/native/kernels/fasta.ceru",
+      "source_sha256": "31772750f4b4190e91120fd7d9da51092168408bb75feea5426f952015c6aa70",
+      "stdev_ms": 27.561974
+    },
+    "k_nucleotide.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/k_nucleotide",
+      "binary_bytes": 121984,
+      "bootstrap_95_ci_ms": [
+        1144.032444,
+        1189.090459
+      ],
+      "cv": 0.019698,
+      "iqr_ms": 22.529007,
+      "mad_ms": 15.127422,
+      "max_ms": 1189.090459,
+      "mean_ms": 1164.094256,
+      "median_ms": 1159.159866,
+      "min_ms": 1144.032444,
+      "peak_rss_kib": 80272,
+      "samples_ms": [
+        1144.032444,
+        1159.159866,
+        1189.090459
+      ],
+      "source": "benchmark/native/kernels/k_nucleotide.ceru",
+      "source_sha256": "0cc95f480e8e22ee84f2e12a3c13411be8f8b8ed1967d847abe155fedab3a65b",
+      "stdev_ms": 22.930707
+    },
+    "mandelbrot.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/mandelbrot",
+      "binary_bytes": 113728,
+      "bootstrap_95_ci_ms": [
+        1045.307278,
+        1063.617998
+      ],
+      "cv": 0.009702,
+      "iqr_ms": 9.15536,
+      "mad_ms": 1.147779,
+      "max_ms": 1063.617998,
+      "mean_ms": 1057.131832,
+      "median_ms": 1062.470219,
+      "min_ms": 1045.307278,
+      "peak_rss_kib": 76924,
+      "samples_ms": [
+        1045.307278,
+        1063.617998,
+        1062.470219
+      ],
+      "source": "benchmark/native/kernels/mandelbrot.ceru",
+      "source_sha256": "eb0e4e7036269855f3875f1254de51919b9d95b2d6103ce77378a5d751526c1d",
+      "stdev_ms": 10.256432
+    },
+    "nbody.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/nbody",
+      "binary_bytes": 151864,
+      "bootstrap_95_ci_ms": [
+        1383.672375,
+        1399.435857
+      ],
+      "cv": 0.005823,
+      "iqr_ms": 7.881741,
+      "mad_ms": 4.580165,
+      "max_ms": 1399.435857,
+      "mean_ms": 1392.654641,
+      "median_ms": 1394.855692,
+      "min_ms": 1383.672375,
+      "peak_rss_kib": 89776,
+      "samples_ms": [
+        1399.435857,
+        1383.672375,
+        1394.855692
+      ],
+      "source": "benchmark/native/kernels/nbody.ceru",
+      "source_sha256": "a938de1b667bf0e730dfc426c524bba198b2d4aea5977f82de272728d92988d4",
+      "stdev_ms": 8.108965
+    },
+    "pidigits.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/pidigits",
+      "binary_bytes": 113720,
+      "bootstrap_95_ci_ms": [
+        1098.306468,
+        1114.017037
+      ],
+      "cv": 0.007654,
+      "iqr_ms": 7.855285,
+      "mad_ms": 2.321437,
+      "max_ms": 1114.017037,
+      "mean_ms": 1108.006368,
+      "median_ms": 1111.6956,
+      "min_ms": 1098.306468,
+      "peak_rss_kib": 77756,
+      "samples_ms": [
+        1114.017037,
+        1098.306468,
+        1111.6956
+      ],
+      "source": "benchmark/native/kernels/pidigits.ceru",
+      "source_sha256": "62f8d87fdc9ca6a909c605bc520b35498d7e753e0a3d6311e5529d41189cec60",
+      "stdev_ms": 8.480172
+    },
+    "regex_redux.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/regex_redux",
+      "binary_bytes": 126128,
+      "bootstrap_95_ci_ms": [
+        1166.314876,
+        1179.337635
+      ],
+      "cv": 0.005794,
+      "iqr_ms": 6.511379,
+      "mad_ms": 3.10307,
+      "max_ms": 1179.337635,
+      "mean_ms": 1173.962359,
+      "median_ms": 1176.234565,
+      "min_ms": 1166.314876,
+      "peak_rss_kib": 81288,
+      "samples_ms": [
+        1176.234565,
+        1166.314876,
+        1179.337635
+      ],
+      "source": "benchmark/native/kernels/regex_redux.ceru",
+      "source_sha256": "6e2fcfd9a0089ff5f1fb888ef542e5c4c0ee0d2e08ee9812d45236fa9dff5734",
+      "stdev_ms": 6.802224
+    },
+    "reverse_complement.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/reverse_complement",
+      "binary_bytes": 109648,
+      "bootstrap_95_ci_ms": [
+        1021.460971,
+        1044.016346
+      ],
+      "cv": 0.011385,
+      "iqr_ms": 11.277688,
+      "mad_ms": 5.381406,
+      "max_ms": 1044.016346,
+      "mean_ms": 1034.704086,
+      "median_ms": 1038.63494,
+      "min_ms": 1021.460971,
+      "peak_rss_kib": 76060,
+      "samples_ms": [
+        1044.016346,
+        1021.460971,
+        1038.63494
+      ],
+      "source": "benchmark/native/kernels/reverse_complement.ceru",
+      "source_sha256": "f6c0a9e3580cbeaa913f9b328f0838cd4f5270d3a1e5c40bfb7a98c78ed48946",
+      "stdev_ms": 11.780278
+    },
+    "spectral_norm.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/spectral_norm",
+      "binary_bytes": 118792,
+      "bootstrap_95_ci_ms": [
+        1107.355685,
+        1123.359413
+      ],
+      "cv": 0.007179,
+      "iqr_ms": 8.001864,
+      "mad_ms": 7.536573,
+      "max_ms": 1123.359413,
+      "mean_ms": 1115.202452,
+      "median_ms": 1114.892258,
+      "min_ms": 1107.355685,
+      "peak_rss_kib": 79324,
+      "samples_ms": [
+        1107.355685,
+        1114.892258,
+        1123.359413
+      ],
+      "source": "benchmark/native/kernels/spectral_norm.ceru",
+      "source_sha256": "d1848e4fda2d8fb0f7eaf6946b1000b0ba46f0e17b0de8513655f5c65eb23fcc",
+      "stdev_ms": 8.006372
+    },
+    "systems.ceru": {
+      "backend": "c",
+      "binary": "build/native-bench/systems",
+      "binary_bytes": 134632,
+      "bootstrap_95_ci_ms": [
+        1248.50293,
+        1270.156859
+      ],
+      "cv": 0.009129,
+      "iqr_ms": 10.826964,
+      "mad_ms": 4.026801,
+      "max_ms": 1270.156859,
+      "mean_ms": 1261.596616,
+      "median_ms": 1266.130058,
+      "min_ms": 1248.50293,
+      "peak_rss_kib": 85488,
+      "samples_ms": [
+        1248.50293,
+        1266.130058,
+        1270.156859
+      ],
+      "source": "benchmark/native/kernels/systems.ceru",
+      "source_sha256": "99c93c3506bb2b8f73ea2827dffea6e651b88ea4b643a2d19dfcb25f8334f356",
+      "stdev_ms": 11.516824
+    }
+  },
+  "compiler": {
+    "backend": "c",
+    "path": "build/selfhost/ceru-self",
+    "sha256": "15daa9c189e796f8c6ad3a909e65805d68634d17a95c38ca016fc740f90af21a"
+  },
+  "compiler_workloads": [
+    {
+      "bootstrap_95_ci_ms": [
+        1465.830967,
+        1475.214417
+      ],
+      "cv": 0.00321,
+      "iqr_ms": 4.691725,
+      "kind": "check",
+      "mad_ms": 3.804857,
+      "max_ms": 1475.214417,
+      "mean_ms": 1470.227069,
+      "median_ms": 1469.635824,
+      "min_ms": 1465.830967,
+      "name": "check-self",
+      "peak_rss_kib": 879848,
+      "samples_ms": [
+        1469.635824,
+        1465.830967,
+        1475.214417
+      ],
+      "stdev_ms": 4.719583
+    },
+    {
+      "bootstrap_95_ci_ms": [
+        440.407939,
+        443.073423
+      ],
+      "cv": 0.003351,
+      "iqr_ms": 1.332742,
+      "kind": "check",
+      "mad_ms": 0.221103,
+      "max_ms": 443.073423,
+      "mean_ms": 441.370135,
+      "median_ms": 440.629042,
+      "min_ms": 440.407939,
+      "name": "check-examples",
+      "peak_rss_kib": 250428,
+      "samples_ms": [
+        440.407939,
+        440.629042,
+        443.073423
+      ],
+      "stdev_ms": 1.479228
+    },
+    {
+      "bootstrap_95_ci_ms": [
+        2281.963742,
+        2311.581221
+      ],
+      "cv": 0.006449,
+      "iqr_ms": 14.808739,
+      "kind": "emit",
+      "mad_ms": 14.445875,
+      "max_ms": 2311.581221,
+      "mean_ms": 2296.651527,
+      "median_ms": 2296.409617,
+      "min_ms": 2281.963742,
+      "name": "emit-self",
+      "peak_rss_kib": 1417680,
+      "samples_ms": [
+        2296.409617,
+        2281.963742,
+        2311.581221
+      ],
+      "stdev_ms": 14.810221
+    }
+  ],
+  "environment": {
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "cpu": "AMD Ryzen 9 PRO 6950H with Radeon Graphics",
+    "cpus": 16,
+    "git": "acceee4",
+    "kernel": "7.0.0-44-generic",
+    "machine": "x86_64",
+    "os": "Linux",
+    "python": "3.14.7",
+    "toolchains": {
+      "cc": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+      "clang": null,
+      "selfhost": "ceru-self 0.1.0",
+      "selfhost_sha256": "15daa9c189e796f8c6ad3a909e65805d68634d17a95c38ca016fc740f90af21a"
+    }
+  },
+  "generated_at": "2026-12-04T17:36:47.296956+00:00",
+  "methodology": {
+    "affinity": "single CPU for single-threaded kernels; up to four CPUs for concurrency",
+    "bootstrap_rounds": 5000,
+    "build": "self-hosted Cerulean compiler, --release, C backend",
+    "build_repetitions": 3,
+    "checksum_validation": "every benchmark output is compared to an independently computed reference value before timing",
+    "compiler_workloads": "self-check, check-examples, and self-emission with the measured compiler",
+    "confidence_level": 0.95,
+    "external_timing": "wall time for the complete process, including startup and dispatch",
+    "implementation_policy": "all measured kernels are Cerulean source; no other-language benchmark code or binaries are linked",
+    "internal_timing": "CLOCK_MONOTONIC around the kernel body; printed as RESULT <checksum> <nanoseconds>",
+    "languages": [
+      "cerulean"
+    ],
+    "measurement_order": "round-robin across benchmarks; each round runs every benchmark once",
+    "repetitions": 7,
+    "standard_sources": [
+      "Computer Language Benchmarks Game core tasks (2026-12 snapshot)",
+      "Cerulean systems kernels (startup, integer, float, memory, sort, text, map, concurrency, io)"
+    ],
+    "statistics": "median, mean, min, max, stdev, CV, IQR, MAD, and percentile-bootstrap CI for the median",
+    "suite": "cerulean-native-comprehensive-v1",
+    "warmups": 1
+  },
+  "schema": "cerulean.native-benchmark.v1",
+  "suite": "cerulean-native-comprehensive-v1",
+  "summary": {
+    "benchmark_count": 19,
+    "build_count": 11,
+    "fastest_internal": "startup",
+    "median_build_ms": 1114.892,
+    "slowest_internal": "regex_redux",
+    "total_binary_bytes": 1323608,
+    "total_external_ms": 4478.868,
+    "total_internal_ms": 4277.125,
+    "validated": true
+  }
+}

@@ -1,155 +1,169 @@
 {
   "compiler": {
-    "path": "/home/elan/git/cerulean/build/compiler-bench/ceru-self",
-    "sha256": "146b3f54525c95589796ea8e34027a28e28bbd518db3641eb213ebb091840851",
+    "path": "/home/elan/git/cerulean/build/selfhost/ceru-self",
+    "sha256": "15daa9c189e796f8c6ad3a909e65805d68634d17a95c38ca016fc740f90af21a",
     "version": "ceru-self 0.1.0"
   },
   "domains": [
     {
       "detail": "",
       "kind": "check",
-      "max_ms": 1638.81,
-      "median_ms": 1619.409,
-      "min_ms": 1610.655,
+      "max_ms": 1482.597,
+      "median_ms": 1475.163,
+      "min_ms": 1455.659,
       "name": "check-self",
       "ok": true,
       "output_bytes": null,
-      "peak_rss_kib": 868212,
+      "peak_rss_kib": 879916,
       "samples_ms": [
-        1619.409,
-        1638.81,
-        1610.655
+        1455.659,
+        1475.163,
+        1469.639,
+        1477.915,
+        1482.597
       ]
     },
     {
       "detail": "",
       "kind": "emit",
-      "max_ms": 2566.691,
-      "median_ms": 2537.367,
-      "min_ms": 2536.154,
+      "max_ms": 2318.735,
+      "median_ms": 2306.233,
+      "min_ms": 2293.494,
       "name": "emit-self",
       "ok": true,
-      "output_bytes": 1384138,
-      "peak_rss_kib": 1398472,
+      "output_bytes": 1401078,
+      "peak_rss_kib": 1417712,
       "samples_ms": [
-        2536.154,
-        2537.367,
-        2566.691
+        2318.735,
+        2293.494,
+        2298.117,
+        2307.559,
+        2306.233
       ]
     },
     {
       "detail": "",
       "kind": "check",
-      "max_ms": 493.512,
-      "median_ms": 492.759,
-      "min_ms": 492.099,
+      "max_ms": 447.945,
+      "median_ms": 444.174,
+      "min_ms": 435.432,
       "name": "check-examples",
       "ok": true,
       "output_bytes": null,
-      "peak_rss_kib": 250136,
+      "peak_rss_kib": 250560,
       "samples_ms": [
-        493.512,
-        492.099,
-        492.759
+        445.235,
+        435.432,
+        447.945,
+        443.532,
+        444.174
       ]
     },
     {
       "detail": "",
       "kind": "build",
-      "max_ms": 1416.207,
-      "median_ms": 1398.73,
-      "min_ms": 1388.95,
+      "max_ms": 1292.785,
+      "median_ms": 1254.976,
+      "min_ms": 1240.725,
       "name": "build-kernel",
       "ok": true,
-      "output_bytes": 134616,
-      "peak_rss_kib": 86580,
+      "output_bytes": 134632,
+      "peak_rss_kib": 85144,
       "samples_ms": [
-        1416.207,
-        1398.73,
-        1388.95
+        1292.785,
+        1257.127,
+        1250.198,
+        1240.725,
+        1254.976
       ]
     },
     {
       "detail": "external wall time for the nine validated runtime domains",
       "kind": "runtime",
-      "max_ms": 51.242,
-      "median_ms": 8.606,
-      "min_ms": 2.708,
+      "max_ms": 44.72,
+      "median_ms": 7.66,
+      "min_ms": 2.225,
       "name": "runtime-kernels",
       "ok": true,
       "output_bytes": null,
       "peak_rss_kib": null,
       "samples_ms": [
-        21.439,
-        2.708,
-        7.793,
-        51.242,
-        9.769,
-        5.258,
-        8.297,
-        8.916
+        18.182,
+        2.225,
+        5.534,
+        44.72,
+        9.037,
+        4.616,
+        7.208,
+        8.113
       ]
     },
     {
       "detail": "",
       "kind": "build",
-      "max_ms": 4138.341,
-      "median_ms": 4088.541,
-      "min_ms": 4086.429,
+      "max_ms": 3652.879,
+      "median_ms": 3614.832,
+      "min_ms": 3585.686,
       "name": "build-gui",
       "ok": true,
       "output_bytes": 371192,
-      "peak_rss_kib": 212012,
+      "peak_rss_kib": 209964,
       "samples_ms": [
-        4088.541,
-        4086.429,
-        4138.341
+        3585.686,
+        3652.879,
+        3646.121,
+        3603.578,
+        3614.832
       ]
     },
     {
       "detail": "",
       "kind": "build",
-      "max_ms": 2981.66,
-      "median_ms": 2978.012,
-      "min_ms": 2971.514,
+      "max_ms": 2656.475,
+      "median_ms": 2651.745,
+      "min_ms": 2647.219,
       "name": "build-vlc",
       "ok": true,
       "output_bytes": 249616,
-      "peak_rss_kib": 185528,
+      "peak_rss_kib": 183988,
       "samples_ms": [
-        2971.514,
-        2978.012,
-        2981.66
+        2651.745,
+        2653.643,
+        2648.738,
+        2647.219,
+        2656.475
       ]
     },
     {
       "detail": "",
       "kind": "test",
-      "max_ms": 1166.75,
-      "median_ms": 1129.4,
-      "min_ms": 1105.081,
+      "max_ms": 1006.945,
+      "median_ms": 999.7,
+      "min_ms": 984.645,
       "name": "test-contracts",
       "ok": true,
       "output_bytes": 109760,
-      "peak_rss_kib": 77072,
+      "peak_rss_kib": 75160,
       "samples_ms": [
-        1105.081,
-        1166.75,
-        1129.4
+        990.916,
+        1004.943,
+        999.7,
+        1006.945,
+        984.645
       ]
     },
     {
       "detail": "stage 1 and stage 2 generated C compared byte-for-byte",
       "kind": "fixpoint",
-      "max_ms": 36744.203,
-      "median_ms": 36744.203,
-      "min_ms": 36744.203,
+      "max_ms": 32951.391,
+      "median_ms": 32951.391,
+      "min_ms": 32951.391,
       "name": "self-fixpoint",
       "ok": true,
-      "output_bytes": 1384138,
+      "output_bytes": 1401078,
       "peak_rss_kib": null,
       "samples_ms": [
-        36744.203
+        32951.391
       ]
     }
   ],
@@ -157,17 +171,17 @@
     "compiler_flags": "-std=gnu11 -O2 -fno-ident (generated C), cc through Proc",
     "compiler_version": "ceru-self 0.1.0",
     "cpu": "AMD Ryzen 9 PRO 6950H with Radeon Graphics",
-    "git": "50f5c9747790dd4e5de5e28db5b315240c31913a",
+    "git": "acceee42e7bbf9f88510b88a1a5ae4e34dda6795",
     "host": "elan-ThinkPad-Z16",
     "kernel": "7.0.0-44-generic",
     "logical_cpus": 16,
     "machine": "x86_64",
     "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
     "python": "3.14.7",
-    "timestamp": "2026-12-04T08:58:41.602348+00:00"
+    "timestamp": "2026-12-04T17:37:02.548390+00:00"
   },
   "ok": true,
   "quick": false,
-  "samples": 3,
+  "samples": 5,
   "schema": "cerulean.compiler-benchmark.v1"
 }

@@ -29,11 +29,11 @@ def _selfhost_supported(argv):
         return False
     allowed = {
         "check": {"--json", "--deny"},
-        "build": {"--out", "--release", "--cc", "--stdlib", "--runtime"},
-        "run": {"--out", "--release"},
+        "build": {"--out", "--release", "--cc", "--stdlib", "--runtime", "--backend", "--emit"},
+        "run": {"--out", "--release", "--backend"},
         "test": {"--out"},
         "agent": set(),
-        "fmt": {"--check"},
+        "fmt": {"--check", "--json"},
         "verify": {"--json"},
     }[command]
     i = 1
@@ -45,7 +45,7 @@ def _selfhost_supported(argv):
             name = arg.split("=", 1)[0]
             if name not in allowed:
                 return False
-            if name in ("--out", "--cc", "--stdlib", "--runtime", "--deny") and "=" not in arg:
+            if name in ("--out", "--cc", "--stdlib", "--runtime", "--deny", "--backend", "--emit") and "=" not in arg:
                 i += 2
                 continue
         i += 1
@@ -55,11 +55,13 @@ def _selfhost_supported(argv):
                 continue
             if os.path.isabs(arg) or arg == ".." or arg.startswith("../"):
                 return False
-            if command == "verify" and not arg.endswith(".ceru"):
-                return False
+
     if command == "build":
         backend = _flag_value(argv, "--backend")
-        if backend not in (None, "c"):
+        if backend not in (None, "c", "llvm"):
+            return False
+        emit = _flag_value(argv, "--emit")
+        if emit not in (None, "c", "llvm", "exe", "native"):
             return False
     return True
 

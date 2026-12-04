@@ -1,0 +1,69 @@
+module reverse_complement;
+
+// Computer Language Benchmarks Game: reverse-complement.
+// Generates a deterministic DNA sequence, then computes its reverse
+// complement. The benchmark hashes the result instead of writing a file.
+import std.time;
+
+const IM: i64 = 139968;
+const IA: i64 = 3877;
+const IC: i64 = 29573;
+const LENGTH: usize = 500000;
+
+struct Lcg {
+    seed: i64,
+}
+
+fn random(state: inout Lcg) -> f64 {
+    state.seed = (state.seed * IA + IC) % IM;
+    return (state.seed as f64) / (IM as f64);
+}
+
+fn base_for(value: f64) -> u8 {
+    if (value < 0.25) {
+        return 97u8;
+    }
+    if (value < 0.5) {
+        return 99u8;
+    }
+    if (value < 0.75) {
+        return 103u8;
+    }
+    return 116u8;
+}
+
+fn complement(value: u8) -> u8 {
+    if (value == 97u8) {
+        return 116u8;
+    }
+    if (value == 99u8) {
+        return 103u8;
+    }
+    if (value == 103u8) {
+        return 99u8;
+    }
+    if (value == 116u8) {
+        return 97u8;
+    }
+    return value;
+}
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    var state = Lcg { seed: 42 };
+    var input = Bytes.new();
+    var i: usize = 0;
+    while (i < LENGTH) {
+        input.push(base_for(random(inout state)));
+        i += 1;
+    }
+    var hash: i64 = 5381;
+    i = 0;
+    while (i < LENGTH) {
+        let byte = complement(input.get(LENGTH - 1 - i) ?? 0);
+        hash = (hash * 33 + (byte as i64)) % 1000000007;
+        i += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {hash} {elapsed}");
+}

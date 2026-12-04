@@ -279,6 +279,33 @@ If the interval crosses the target or parity, do not describe the pass as an
 established overall win. If the target is not met, report the failure; do not
 drop slow kernels or substitute a weaker baseline.
 
+### 13.10.4 Cerulean-native comprehensive profile
+
+A separate profile measures the Cerulean implementation itself, without
+cross-language baselines. It reports absolute performance for the self-hosted
+compiler and the native code it produces. It MUST NOT be substituted for the
+§13.10.3 ratio and it MUST NOT be described as a cross-language dominance
+result.
+
+The profile uses Cerulean-only source. No other-language benchmark source or
+binary participates. The standardized layer is the ten core Computer Language
+Benchmarks Game tasks
+([`benchmarksgame-team.pages.debian.net/benchmarksgame`](https://benchmarksgame-team.pages.debian.net/benchmarksgame/)): `binary-trees`, `fannkuch-redux`, `fasta`,
+`k-nucleotide`, `mandelbrot`, `n-body`, `pidigits`, `regex-dna`,
+`reverse-complement`, and `spectral-norm`. A systems layer covers startup,
+integer arithmetic, floating point, allocation, sorting, text/bytes,
+associative maps, structured concurrency, and file I/O. A compiler layer
+measures self-check, complete-corpus check, and self-emission.
+
+The report MUST publish the measured workload sizes, every checksum, the
+self-hosted compiler binary hash and backend, build samples and binary size,
+kernel-internal and process-external time samples, peak RSS where available,
+affinity policy, and confidence intervals. Workload sizes MAY be scaled for a
+practical run, but the scaling MUST be explicit and MUST NOT be presented as
+the upstream official timing size. The checked-in runner and schema are
+`benchmark/native/run_native_benchmarks.py` and
+`benchmark/native/report.schema.json`.
+
 ## 13.11 Reporting template
 
 Every result should report:

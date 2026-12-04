@@ -1,4 +1,16 @@
-# Cerulean native performance benchmarks
+# Cerulean performance benchmarks
+
+> The primary general-purpose benchmark is the Cerulean-only comprehensive
+> suite in [`native/`](native/). It contains ten standardized Computer Language
+> Benchmarks Game tasks, nine systems kernels, and three self-hosted compiler
+> workloads, with no other-language benchmark code or binaries. Start there for
+> current performance results.
+>
+> This file documents the older cross-language microbenchmark retained for the
+> `spec/13-evaluation.md` runtime-dominance experiment. Its C/C++/Rust baselines
+> are not part of the native comprehensive suite and are not included in its
+> reports.
+
 
 This directory contains the standardized native microbenchmark suite used for
 the `Runtime` metric in [`spec/13-evaluation.md`](../spec/13-evaluation.md)

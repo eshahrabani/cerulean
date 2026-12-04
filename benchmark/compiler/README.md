@@ -14,12 +14,12 @@ runtime performance is measured separately by `benchmark/run_benchmarks.py`.
 ## Build the measured compiler
 
 ```bash
-./ceru build bootstrap/src/main.ceru --backend c --out build/bootstrap/ceru-self0
-mkdir -p build/compiler-bench
-cp build/bootstrap/ceru-self0 build/compiler-bench/ceru-self
+bootstrap/bootstrap.sh
 ```
 
-The measured binary must be built from the current `bootstrap/src` sources.
+The measured binary defaults to the installed `build/selfhost/ceru-self` and
+must be built from the current `bootstrap/src` sources. Pass `--compiler` to
+measure a different self-hosted binary.
 The compiler emits C and invokes the host C/C++ toolchain; `pkg-config` is used
 for GUI foreign modules.
 
@@ -43,8 +43,8 @@ Domains:
 | `check-self` | parse, load, index, and check the 12-module compiler |
 | `emit-self` | checker plus deterministic C emission for the compiler |
 | `check-examples` | the complete examples tree, including both applications |
-| `build-kernel` | check and native build of the runtime benchmark kernel |
-| `runtime-kernels` | external wall time for all nine validated runtime checksums |
+| `build-kernel` | check and native build of `benchmark/native/kernels/systems.ceru` |
+| `runtime-kernels` | external wall time for all nine validated systems checksums |
 | `build-gui` | native GUI studio build with GTK4/Cairo |
 | `build-vlc` | native VLC-style application build with libvlc |
 | `test-contracts` | native test/property harness for `examples/contracts.ceru` |

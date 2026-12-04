@@ -1,0 +1,49 @@
+module mandelbrot;
+
+// Computer Language Benchmarks Game: mandelbrot.
+// Computes the escape bitmap for the standard cardioid view. The benchmark
+// hashes the bitmap instead of writing a PBM file so the measurement covers
+// only the numeric kernel and deterministic output construction.
+import std.time;
+
+const SIZE: usize = 400;
+const LIMIT: usize = 50;
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    var checksum: i64 = 0;
+    var y: usize = 0;
+    while (y < SIZE) {
+        let ci = (2.0 * (y as f64) / (SIZE as f64)) - 1.0;
+        var row_hash: i64 = 0;
+        var x: usize = 0;
+        while (x < SIZE) {
+            let cr = (2.0 * (x as f64) / (SIZE as f64)) - 1.5;
+            var zr: f64 = 0.0;
+            var zi: f64 = 0.0;
+            var i: usize = 0;
+            var inside = true;
+            while (i < LIMIT) {
+                let zr2 = zr * zr;
+                let zi2 = zi * zi;
+                if (zr2 + zi2 > 4.0) {
+                    inside = false;
+                    break;
+                }
+                zi = 2.0 * zr * zi + ci;
+                zr = zr2 - zi2 + cr;
+                i += 1;
+            }
+            if (inside) {
+                row_hash = (row_hash * 31 + 1) % 1000000007;
+            } else {
+                row_hash = (row_hash * 31) % 1000000007;
+            }
+            x += 1;
+        }
+        checksum = (checksum * 31 + row_hash) % 1000000007;
+        y += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {checksum} {elapsed}");
+}

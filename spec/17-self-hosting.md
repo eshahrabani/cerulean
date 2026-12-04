@@ -131,8 +131,8 @@ runs the feature fixture with stage 2, and asserts the negative fixtures fail
 with catalogued codes. The checked-in test file performs the same fixpoint and
 fixture checks under a 2 GiB address-space limit.
 
-At the time of writing the generated C for the 14-module, 423-function
-bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,384,138
+At the time of writing the generated C for the 14-module, 429-function
+bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,401,078
 bytes; stage 1 and stage 2 produced identical bytes. Peak resident memory for
 checking is approximately 0.8 GiB and for C emission approximately 1.3 GiB in
 the development environment. These numbers are informative measurements, not

@@ -29,9 +29,9 @@ Python compiler for that operation.
 | deterministic C fixpoint | implemented | `stage1.c == stage2.c` |
 | `check --json` | implemented subset | schema-valid; spans use zero byte offsets |
 | `build`, `run`, `test` | implemented | native C backend |
-| `./ceru` routing | partial | compiler core commands are self-host-only when installed; non-core tooling and unsupported `fmt`/`verify` paths fall back to Python |
-| `verify` | partial | self-hosted report over check/tests and a whitespace format gate; no certificate or must-use promotion |
-| `fmt` | partial | whitespace canonicalizer: trailing whitespace, leading tabs, two-space indentation, final newline; full layout remains Python-only |
+| `./ceru` routing | implemented for compiler commands | `check`, `build`, `run`, `test`, `agent`, `fmt`, and `verify` execute the installed self-hosted binary for their supported flags. Non-compiler tooling (`fix`, `explain`, `caps`, `context`, `impact`, `audit`, package commands, checkpoints) remains in the reference CLI. |
+| `verify` | implemented | per-file and directory verification, format gate, aggregate checks, per-source native test harnesses, schema-valid `cerulean.verify.v1`; certificate remains `null` |
+| `fmt` | implemented | canonical self-hosted formatter: trailing whitespace, leading tabs, brace-consistent two-space indentation, final newline; `--check`, `--json`, files and directories. The Python layout oracle is not invoked. |
 | `fix`, `explain`, `caps`, `audit`, `context`, `impact` | **missing** | Python-only today |
 | manifest/lockfile/vendor | **missing** | directory scanning only |
 | agent JSON-RPC, checkpoints | partial | self-hosted `agent` supports `check`, `verify`, `valid_next`, `capabilities`, and `context`; other methods and checkpoints are Python-only |
@@ -40,7 +40,7 @@ Python compiler for that operation.
 
 - Compiler core commands are self-host-only when installed; unsupported core
   flags are rejected rather than delegated to Python.
-- The bootstrap fixpoint is 14 modules, 423 functions, and 1,384,138 generated
+- The bootstrap fixpoint is 14 modules, 429 functions, and 1,401,078 generated
   C bytes; stage 1 and stage 2 are byte-identical.
 - The self-hosted checker covers `@cfg` activity filtering, `is`-narrowing,
   private cross-module calls and missing
@@ -49,21 +49,36 @@ Python compiler for that operation.
   contract purity, all direct attribute checks, and `@must_use` promotion.
 - The agent surface supports `check`, `verify`, `valid_next`, `capabilities`,
   and `context` over JSONL JSON-RPC.
-- The full test suite is 163 tests; compiler benchmarks cover nine domains and
-  publish schema-validated results.
+- The self-hosted compiler is the default implementation for every compiler
+  command. Python is the stage-0 seed and the implementation of non-compiler
+  agent tooling; no compiler command invokes it when the self-hosted binary is
+  installed.
+- The native comprehensive benchmark suite (10 Benchmarks Game kernels, 9
+  systems kernels, 3 compiler workloads) is Cerulean-only and is run with the
+  self-hosted compiler. Results are checked in under
+  `benchmark/native/results/`.
 
-Remaining before replacement: a self-hosted LLVM backend/runtime-dominance
-result, generic-bound checking, and general interprocedural view-escape
-analysis.
+Remaining before the Python reference implementation can be retired entirely:
+non-compiler tooling commands (`fix`, `explain`, `caps`, `context`, `impact`,
+`audit`, package management, checkpoints), a self-hosted LLVM/DOM backend with
+a runtime-dominance result, generic-bound checking, and general
+interprocedural view-escape analysis. These are declared, not hidden.
 
 ## Benchmarks
 
-The runtime suite under `benchmark/` is complete and schema-validated. Running
-it with the self-hosted C backend validates all nine checksums; the checked-in
-`benchmark/results/selfhost-latest.*` report records the measured runtime gap.
-The compiler suite under `benchmark/compiler/` measures check, emit, examples,
-app builds, tests, runtime kernels, and fixpoint, with schema-validated results
-under `benchmark/compiler/results/`.
+The primary comprehensive suite is `benchmark/native/`. It is Cerulean-only:
+ten standardized Computer Language Benchmarks Game tasks, nine systems
+workloads, and three compiler workloads. Every measured program is compiled by
+the self-hosted compiler. The checked-in report is
+`benchmark/native/results/latest.{json,md}` and validates against
+`benchmark/native/report.schema.json`.
+
+The compiler suite under `benchmark/compiler/` separately measures checking,
+emission, application builds, tests, runtime kernels, and the stage-1/stage-2
+fixpoint. The older cross-language microbenchmark under `benchmark/` remains
+the `spec/13-evaluation.md` runtime-dominance experiment; it is not part of the
+Cerulean-only comprehensive suite and its baselines are not included in the
+native reports.
 
 A replacement release must publish both reports and must not replace the
 LLVM-profile `benchmark/results/latest.*` numbers with the self-hosted C

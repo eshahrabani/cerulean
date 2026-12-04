@@ -136,7 +136,43 @@ fn run_find(caps: Caps, entry: Text) -> Result[List[Text], ParseError] {
     return Ok(output.stdout.split("\n"));
 }
 
-pub fn run(caps: Caps, paths: List[Text], check: bool) -> Result[(), ParseError] {
+fn json_quote(value: Text) -> Text {
+    var out = Bytes.new();
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 34) {
+            out.push(92);
+            out.push(34);
+        } else if (c == 92) {
+            out.push(92);
+            out.push(92);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+fn json_list(values: List[Text]) -> Text {
+    var out = "";
+    var first = true;
+    for (value in values) {
+        if (!first) {
+            out = f"{out}, ";
+        }
+        out = f"{out}\"{json_quote(value)}\"";
+        first = false;
+    }
+    return f"[{out}]";
+}
+
+pub fn run(caps: Caps, paths: List[Text], check: bool, json_mode: bool) -> Result[(), ParseError] {
     var files: List[Text] = List.new();
     for (entry in paths) {
         if (entry.ends_with(".ceru")) {
@@ -169,16 +205,27 @@ pub fn run(caps: Caps, paths: List[Text], check: bool) -> Result[(), ParseError]
         }
         changed.push(file);
         if (check) {
-            eprint(f"would reformat {file}");
+            if (!json_mode) {
+                eprint(f"would reformat {file}");
+            }
             continue;
         }
         match (caps.fs.write_text(file, formatted)) {
             Ok(_) => {
-                print(f"formatted {file}");
+                if (!json_mode) {
+                    print(f"formatted {file}");
+                }
             },
             Err(error) => {
                 return Err(ParseError { message: f"cannot write `{file}`: {error.message}" });
             },
+        }
+    }
+    if (json_mode) {
+        if (check) {
+            print(f"{{\"schema\": \"cerulean.fmt.v1\", \"ok\": {changed.is_empty()}, \"files\": {json_list(changed)}}}");
+        } else {
+            print(f"{{\"schema\": \"cerulean.fmt.v1\", \"ok\": true, \"formatted\": {json_list(changed)}}}");
         }
     }
     if (check && !changed.is_empty()) {

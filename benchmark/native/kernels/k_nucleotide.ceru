@@ -1,0 +1,113 @@
+module k_nucleotide;
+
+// Computer Language Benchmarks Game: k-nucleotide.
+// Builds a deterministic DNA sequence, counts every 2-mer and every 4-mer,
+// and folds the ordered counts into a checksum. Map operations dominate.
+import std.text;
+import std.time;
+
+const IM: i64 = 139968;
+const IA: i64 = 3877;
+const IC: i64 = 29573;
+const LENGTH: usize = 100000;
+
+struct Lcg {
+    seed: i64,
+}
+
+fn random(state: inout Lcg) -> f64 {
+    state.seed = (state.seed * IA + IC) % IM;
+    return (state.seed as f64) / (IM as f64);
+}
+
+fn base_for(value: f64) -> u8 {
+    if (value < 0.25) {
+        return 97u8;
+    }
+    if (value < 0.5) {
+        return 99u8;
+    }
+    if (value < 0.75) {
+        return 103u8;
+    }
+    return 116u8;
+}
+
+fn slice_text(source: Text, start: usize, count: usize) -> Text {
+    let data = source.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < count && start + i < data.len()) {
+        out.push(data.get(start + i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn add(counts: inout Map[Text, i64], key: Text) {
+    let previous = counts.get(key) ?? 0;
+    counts.insert(key, previous + 1);
+}
+
+fn count_kmers(counts: inout Map[Text, i64], dna: Text, k: usize) {
+    let data = dna.bytes();
+    var i: usize = 0;
+    while (i + k <= data.len()) {
+        add(inout counts, slice_text(dna, i, k));
+        i += 1;
+    }
+}
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    var state = Lcg { seed: 42 };
+    var dna = Bytes.new();
+    var i: usize = 0;
+    while (i < LENGTH) {
+        dna.push(base_for(random(inout state)));
+        i += 1;
+    }
+    let sequence = match (Text.from_utf8(dna)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    var two: Map[Text, i64] = Map.new();
+    var four: Map[Text, i64] = Map.new();
+    count_kmers(inout two, sequence, 2);
+    count_kmers(inout four, sequence, 4);
+    let alphabet = "acgt".chars();
+    var checksum: i64 = 0;
+    var a: usize = 0;
+    while (a < 4) {
+        var b: usize = 0;
+        while (b < 4) {
+            let key = f"{alphabet.get(a) ?? "a"}{alphabet.get(b) ?? "a"}";
+            checksum = (checksum * 31 + (two.get(key) ?? 0)) % 1000000007;
+            b += 1;
+        }
+        a += 1;
+    }
+    a = 0;
+    while (a < 4) {
+        var b: usize = 0;
+        while (b < 4) {
+            var c: usize = 0;
+            while (c < 4) {
+                var d: usize = 0;
+                while (d < 4) {
+                    let key = f"{alphabet.get(a) ?? "a"}{alphabet.get(b) ?? "a"}{alphabet.get(c) ?? "a"}{alphabet.get(d) ?? "a"}";
+                    checksum = (checksum * 31 + (four.get(key) ?? 0)) % 1000000007;
+                    d += 1;
+                }
+                c += 1;
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {checksum} {elapsed}");
+}

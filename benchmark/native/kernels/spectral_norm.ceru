@@ -1,0 +1,71 @@
+module spectral_norm;
+
+// Computer Language Benchmarks Game: spectral-norm.
+// Power iteration on an implicit symmetric matrix; no foreign code, no
+// allocations inside the timed loop beyond the fixed vectors.
+import std.math;
+import std.time;
+
+const N: usize = 100;
+
+fn eval_a(i: usize, j: usize) -> f64 {
+    let fi = i as f64;
+    let fj = j as f64;
+    return 1.0 / ((fi + fj) * (fi + fj + 1.0) / 2.0 + fi + 1.0);
+}
+
+fn multiply_av(v: [f64], out: inout List[f64]) {
+    var i: usize = 0;
+    while (i < N) {
+        var total: f64 = 0.0;
+        var j: usize = 0;
+        while (j < N) {
+            total += eval_a(i, j) * (v.get(j) ?? 0.0);
+            j += 1;
+        }
+        out.set(i, total);
+        i += 1;
+    }
+}
+
+fn multiply_atv(v: [f64], out: inout List[f64]) {
+    var i: usize = 0;
+    while (i < N) {
+        var total: f64 = 0.0;
+        var j: usize = 0;
+        while (j < N) {
+            total += eval_a(j, i) * (v.get(j) ?? 0.0);
+            j += 1;
+        }
+        out.set(i, total);
+        i += 1;
+    }
+}
+
+fn main(_caps: Caps) {
+    let start = _caps.clock.now();
+    var u: List[f64] = List.filled(N, 1.0);
+    var v: List[f64] = List.filled(N, 0.0);
+    var iteration: usize = 0;
+    while (iteration < 10) {
+        multiply_av(u, inout v);
+        multiply_atv(v, inout u);
+        iteration += 1;
+    }
+    var vbv: f64 = 0.0;
+    var vv: f64 = 0.0;
+    var i: usize = 0;
+    while (i < N) {
+        let ui = u.get(i) ?? 0.0;
+        let vi = v.get(i) ?? 0.0;
+        vbv += ui * vi;
+        vv += vi * vi;
+        i += 1;
+    }
+    let result = math.sqrt(vbv / vv);
+    let elapsed = _caps.clock.now().nanos - start.nanos;
+    let scaled = unsafe "benchmark checksum conversion is value-bounded" {
+        (result * 1000000000.0) as! i64
+    };
+    print(f"RESULT {scaled} {elapsed}");
+}

@@ -1,0 +1,51 @@
+module binary_trees;
+
+// Computer Language Benchmarks Game: binary-trees.
+// Cerulean has no recursive value structs, so nodes live in parallel arena
+// lists. This preserves the allocation, traversal, and destruction workload
+// while remaining inside the language's safe subset.
+import std.time;
+
+const DEPTH: usize = 14;
+const ROUNDS: usize = 8;
+
+fn make_tree(left: inout List[i64], right: inout List[i64], depth: usize) -> i64 {
+    if (depth == 0) {
+        let index = left.len() as i64;
+        left.push(-1);
+        right.push(-1);
+        return index;
+    }
+    let l = make_tree(inout left, inout right, depth - 1);
+    let r = make_tree(inout left, inout right, depth - 1);
+    let index = left.len() as i64;
+    left.push(l);
+    right.push(r);
+    return index;
+}
+
+fn check_tree(left: [i64], right: [i64], index: i64) -> i64 {
+    let i = index as usize;
+    let l = left[i];
+    if (l < 0) {
+        return 1;
+    }
+    return 1 + check_tree(left, right, l) + check_tree(left, right, right[i]);
+}
+
+fn main(caps: Caps) {
+    let start = caps.clock.now();
+    var checksum: i64 = 0;
+    var round: usize = 0;
+    while (round < ROUNDS) {
+        var left: List[i64] = List.with_capacity((1 << (DEPTH + 1)) - 1);
+        var right: List[i64] = List.with_capacity((1 << (DEPTH + 1)) - 1);
+        let root = make_tree(inout left, inout right, DEPTH);
+        checksum = (checksum * 31 + check_tree(left, right, root)) % 1000000007;
+        left.clear();
+        right.clear();
+        round += 1;
+    }
+    let elapsed = caps.clock.now().nanos - start.nanos;
+    print(f"RESULT {checksum} {elapsed}");
+}

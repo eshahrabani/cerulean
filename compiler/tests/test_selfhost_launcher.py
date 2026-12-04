@@ -171,6 +171,44 @@ class SelfHostLauncherTests(unittest.TestCase):
         finally:
             shutil.rmtree(td, ignore_errors=True)
 
+
+    def test_default_fmt_and_verify_cover_directories(self):
+        import json
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        td = Path(tempfile.mkdtemp(prefix="launcher-dir-", dir=str(ROOT / "build")))
+        try:
+            good = td / "good.ceru"
+            good.write_text(
+                'module good;\n\ntest "one is one" {\n    assert(1 == 1);\n}\n',
+                encoding="utf-8",
+            )
+            bad = td / "bad.ceru"
+            bad.write_text(
+                'module bad;\nfn main(_caps: Caps) {\n  print("ok");\n}\n',
+                encoding="utf-8",
+            )
+            rel = str(td.relative_to(ROOT))
+            proc = run_launcher("fmt", "--check", "--json", rel)
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertFalse(payload["ok"])
+            self.assertTrue(any(path.endswith("bad.ceru") for path in payload["files"]))
+            proc = run_launcher("fmt", "--json", rel)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertTrue(payload["ok"])
+            proc = run_launcher("verify", rel, "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            report = json.loads(proc.stdout)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["toolchain"], "cerulean-self 0.1.0")
+            self.assertEqual(report["tests"][0]["status"], "passed")
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+
     def test_non_core_command_falls_back_to_reference(self):
         proc = run_launcher("explain", "E0305", "--json")
         self.assertEqual(proc.returncode, 0, proc.stderr)

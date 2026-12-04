@@ -689,10 +689,120 @@ fn check_json(ok: bool) -> Text {
     return "{\"ok\": false, \"duration_ms\": 0.0}";
 }
 
-fn run_verify(caps: Caps, prog: ast.Program, runtime: Text, json_mode: bool) -> Result[(), ParseError] {
+fn collect_sources(caps: Caps, root: Text) -> Result[List[Text], ParseError] {
+    var files: List[Text] = List.new();
+    if (root.ends_with(".ceru")) {
+        files.push(root);
+        return Ok(files);
+    }
+    let output = match (caps.proc.run("find", [root, "-name", "*.ceru", "-type", "f"])) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(io_error(f"cannot scan `{root}`: {error.message}"));
+        },
+    };
+    if (output.status != 0) {
+        return Err(io_error(f"cannot scan `{root}`: {output.stderr}"));
+    }
+    for (line in output.stdout.split("\n")) {
+        if (line != "") {
+            files.push(line);
+        }
+    }
+    if (files.is_empty()) {
+        return Err(io_error(f"no Cerulean sources under `{root}`"));
+    }
+    return Ok(files);
+}
+
+fn file_formatted(caps: Caps, file: Text) -> bool {
+    let source = match (caps.fs.read_text(file)) {
+        Ok(value) => value,
+        Err(_) => {
+            return false;
+        },
+    };
+    return fmt.format_text(source) == source;
+}
+
+fn program_has_tests(prog: ast.Program) -> bool {
+    for (mod in prog.modules) {
+        if (!mod.tests.is_empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn merge_ctx(target: inout diag.Ctx, source: diag.Ctx) {
+    for (item in source.diags) {
+        target.diags.push(item);
+    }
+    if (source.failed) {
+        target.failed = true;
+    }
+}
+
+fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, json_mode: bool) -> Result[(), ParseError] {
     var ctx = diag.new_ctx();
-    check.program(prog, index.build(prog), inout ctx);
-    let format_ok = sources_formatted(caps, prog);
+    var format_ok = true;
+    var tests_ok = true;
+    var test_count: usize = 0;
+    var test_binaries: usize = 0;
+    var test_message = "";
+    var files_seen: usize = 0;
+    for (root in paths) {
+        let files = match (collect_sources(caps, root)) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(error);
+            },
+        };
+        for (file in files) {
+            files_seen += 1;
+            if (!file_formatted(caps, file)) {
+                format_ok = false;
+            }
+            var local = diag.new_ctx();
+            let prog = driver.load(caps, file, "stdlib", inout local);
+            if (!local.failed) {
+                check.program(prog, index.build(prog), inout local);
+            }
+            if (!local.failed && program_has_tests(prog)) {
+                test_binaries += 1;
+                let out = f"build/bootstrap/verify-tests-{test_binaries}";
+                match (build_tests(caps, prog, runtime, "cc", out, inout local)) {
+                    Ok(_) => {
+                        let run_result = match (caps.proc.run(out, [])) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                tests_ok = false;
+                                test_message = f"cannot run tests for `{file}`: {error.message}";
+                                test_count += 1;
+                                merge_ctx(inout ctx, local);
+                                continue;
+                            },
+                        };
+                        if (!json_mode) {
+                            print(run_result.stdout);
+                            eprint(run_result.stderr);
+                        }
+                        test_count += 1;
+                        if (run_result.status != 0) {
+                            tests_ok = false;
+                            test_message = f"tests failed for `{file}`";
+                        }
+                    },
+                    Err(error) => {
+                        tests_ok = false;
+                        test_message = f"cannot build tests for `{file}`: {error.message}";
+                        test_count += 1;
+                    },
+                }
+            }
+            merge_ctx(inout ctx, local);
+        }
+    }
     let parse_ok = !check_code(ctx, "E000");
     let names_ok = !check_code(ctx, "E01");
     let types_ok = !check_codes(ctx, "E02", "E07");
@@ -700,38 +810,16 @@ fn run_verify(caps: Caps, prog: ast.Program, runtime: Text, json_mode: bool) -> 
     let caps_ok = !check_code(ctx, "E05");
     let contracts_ok = !check_code(ctx, "E04") && !check_code(ctx, "W0102");
     let policy_ok = !policy_failed(ctx);
-    var tests_ok = false;
     var test_status = "skipped";
-    var test_message = "skipped: checks failed";
-    if (!ctx.failed) {
-        let out = "build/bootstrap/verify-tests";
-        match (build_tests(caps, prog, runtime, "cc", out, inout ctx)) {
-            Ok(_) => {
-                let run_result = match (caps.proc.run(out, [])) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        test_status = "failed";
-                        test_message = f"cannot run tests: {error.message}";
-                        return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, false, test_status, test_message, json_mode);
-                    },
-                };
-                if (!json_mode) {
-                    print(run_result.stdout);
-                    eprint(run_result.stderr);
-                }
-                tests_ok = run_result.status == 0;
-                test_status = if (tests_ok) {
-                    "passed"
-                } else {
-                    "failed"
-                };
-                test_message = "";
-            },
-            Err(error) => {
-                test_status = "failed";
-                test_message = error.message;
-            },
-        }
+    if (test_count > 0) {
+        test_status = if (tests_ok) {
+            "passed"
+        } else {
+            "failed"
+        };
+    }
+    if (test_message == "" && test_status == "skipped") {
+        test_message = f"{files_seen} source file(s), no tests declared";
     }
     return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, test_message, json_mode);
 }
@@ -800,11 +888,17 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     if (command == "fmt") {
         var paths: List[Text] = List.new();
         var want_check = false;
+        var fmt_json = false;
         var fi: usize = 1;
         while (fi < args.len()) {
             let flag = args.get(fi) ?? "";
             if (flag == "--check") {
                 want_check = true;
+                fi += 1;
+                continue;
+            }
+            if (flag == "--json") {
+                fmt_json = true;
                 fi += 1;
                 continue;
             }
@@ -818,9 +912,9 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         if (paths.is_empty()) {
             paths.push(".");
         }
-        return fmt.run(caps, paths, want_check);
+        return fmt.run(caps, paths, want_check, fmt_json);
     }
-    var entry = "";
+    var entries: List[Text] = List.new();
     var out = "build/bootstrap/program";
     var stdlib = "stdlib";
     var runtime = "compiler/ceru/runtime";
@@ -880,8 +974,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             print(f"ceru-self: unknown flag `{flag}`");
             return Err(io_error(f"unknown flag `{flag}`"));
         }
-        if (entry == "") {
-            entry = flag;
+        if (command == "verify") {
+            entries.push(flag);
+            i += 1;
+            continue;
+        }
+        if (entries.is_empty()) {
+            entries.push(flag);
             i += 1;
             continue;
         }
@@ -901,10 +1000,14 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             cc = "clang";
         }
     }
-    if (entry == "") {
+    if (entries.is_empty()) {
         usage();
         return Err(io_error("missing entry path"));
     }
+    if (command == "verify") {
+        return verify_paths(caps, entries, runtime, json_mode);
+    }
+    let entry = entries.get(0) ?? "";
     var ctx = diag.new_ctx();
     let prog = driver.load(caps, entry, stdlib, inout ctx);
     if (ctx.failed) {
@@ -922,9 +1025,6 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     }
     check.program(prog, symbols, inout ctx);
     check.policy(prog, symbols, deny, inout ctx);
-    if (command == "verify") {
-        return run_verify(caps, prog, runtime, json_mode);
-    }
     if (ctx.failed) {
         if (json_mode) {
             print(diag.render_json(ctx));
@@ -979,6 +1079,9 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     if (command == "build" || command == "run" || backend == "llvm") {
         cpath = f"{out}.c";
     }
+    if (command == "build" && emit == "c") {
+        cpath = out;
+    }
     match (write_file(caps, cpath, source)) {
         Ok(_) => {
         },
@@ -1014,14 +1117,6 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
     } else if (command == "build" || command == "run") {
         if (emit == "c") {
-            match (write_file(caps, out, source)) {
-                Ok(_) => {
-                },
-                Err(error) => {
-                    return Err(error);
-                },
-            }
-            print(f"wrote {out}");
             return Ok(());
         }
         match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {

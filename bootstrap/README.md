@@ -75,9 +75,10 @@ The installed compiler can be invoked directly:
 `./ceru` routes compiler core commands `check`, `build`, `run`, `test`, and
 `agent` to the installed self-hosted binary unconditionally; unsupported core
 flags are rejected by the self-hosted compiler rather than falling back to
-Python. `fmt` and `verify` use the self-hosted implementation for supported
-paths and fall back to Python for unsupported paths. The Python implementation
-is the stage-0 seed, conformance reference, and non-core tooling fallback.
+Python. `fmt` and `verify` also use the self-hosted implementation for files,
+directories, and their `--check`/`--json` forms. Flags outside the B0 command
+subset fall back to the reference. The Python implementation is the stage-0
+seed, conformance reference, and non-compiler tooling fallback.
 
 ```bash
 ./ceru check examples/hello.ceru          # self-hosted when installed
@@ -111,9 +112,10 @@ The bootstrap profile (`B0`) supports:
   `--emit llvm` writes the IR; clang must be on `PATH` or supplied with
   `--cc`;
 - a JSON-RPC `agent` subset with `check`, `verify`, `valid_next`, `capabilities`, and `context` methods and JSONL responses;
-- a whitespace `fmt` command and a `verify` report for one source file that
-  gates formatting, checks, and native tests; the reference formatter remains
-  the full-layout oracle;
+- a canonical `fmt` command over files and directories, including `--check`
+  and `--json`; a `verify` report over files and directories that gates
+  formatting, checks, and per-source native tests with a schema-valid
+  `cerulean.verify.v1` report;
 - capability-policy checks for `--deny <cap>`: direct `caps.<cap>` use is
   propagated to callers; capability-type flow and least authority remain
   unavailable;
@@ -176,6 +178,10 @@ fixpoint, compiles/runs the feature fixture with stage 2, checks C FFI, and
 asserts the negative fixtures and unsupported foreign ABIs fail with the
 expected catalog codes.
 
-`benchmark/compiler/` measures the self-hosted compiler on check, emit,
-examples, application builds, tests, runtime kernels, and the stage-1/stage-2
-fixpoint; see [`../benchmark/compiler/README.md`](../benchmark/compiler/README.md).
+`benchmark/native/` is the comprehensive Cerulean-only suite: ten standardized
+Computer Language Benchmarks Game tasks, nine systems kernels, and three
+compiler workloads, all compiled by the self-hosted compiler. The checked-in
+report is [`../benchmark/native/results/latest.md`](../benchmark/native/results/latest.md).
+`benchmark/compiler/` separately measures check, emit, examples, application
+builds, tests, runtime kernels, and the stage-1/stage-2 fixpoint; see
+[`../benchmark/compiler/README.md`](../benchmark/compiler/README.md).
