@@ -363,6 +363,27 @@ fn entry_alloca(g: inout IrGen, what: Text) -> Text {
     return name;
 }
 
+fn value_slot(g: inout IrGen) -> Text {
+    return entry_alloca(inout g, "[3 x i64]");
+}
+
+fn cell_read(g: inout IrGen, cell: Text) -> Text {
+    let slot = value_slot(inout g);
+    g.body.push(f"  call void @crh_cell_get_into(ptr {cell}, ptr {slot})");
+    return slot;
+}
+
+fn scalar_global(g: inout IrGen, tag: i64, ty: Text, body: Text) -> Text {
+    g.str_no += 1;
+    let name = f"@.scalar.{g.str_no}";
+    g.globals.push(f"{name} = private unnamed_addr constant {{ i32, i32, {ty}, i64 }} {{ i32 {tag}, i32 0, {ty} {body}, i64 0 }}");
+    return name;
+}
+
+fn box_handle(g: inout IrGen, value: Text) -> Text {
+    return call(inout g, "ptr", "crh_copy", f"ptr {value}");
+}
+
 fn label_at(g: inout IrGen, name: Text) {
     if (!g.terminated) {
         g.body.push(f"  br label %{name}");
@@ -513,7 +534,7 @@ fn var_value(g: inout IrGen, name: Text) -> Text {
         return unit(inout g);
     }
     let item = g.bindings.get(at as? usize ?? 0) ?? Binding { name: "", cell: "" };
-    return call(inout g, "ptr", "crh_cell_get", f"ptr {item.cell}");
+    return cell_read(inout g, item.cell);
 }
 
 fn bind_local(g: inout IrGen, name: Text, value: Text) {
@@ -1003,7 +1024,7 @@ fn emit_closure(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         i += 1;
     }
     if (!caps.is_empty()) {
-        let envh = call(inout g, "ptr", "crh_cell_get", "ptr %env");
+        let envh = cell_read(inout g, "%env");
         for (cap in caps) {
             let cap_sym = global_text(inout g, cap);
             let raw = call(inout g, "ptr", "crh_field", f"ptr {envh}, ptr {cap_sym}");
@@ -1032,7 +1053,8 @@ fn emit_closure(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
     }
     label_end(inout g);
     let result = load_ret(inout g);
-    g.body.push(f"  ret ptr {result}");
+    let boxed = box_handle(inout g, result);
+    g.body.push(f"  ret ptr {boxed}");
     g.terminated = true;
     var text = f"define ptr @{name}(ptr %args, i64 %argc, ptr %env) {{";
     text = f"{text}\nentry:\n{join_lines(g.entry)}\n{join_lines(g.body)}}}\n";
@@ -1287,7 +1309,9 @@ fn emit_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
 
 fn emit_binary_value(g: inout IrGen, op: Text, left: Text, right: Text) -> Text {
     let op_sym = global_text(inout g, op);
-    return call(inout g, "ptr", "crh_binary", f"ptr {op_sym}, ptr {left}, ptr {right}");
+    let slot = value_slot(inout g);
+    g.body.push(f"  call void @crh_binary_into(ptr {op_sym}, ptr {left}, ptr {right}, ptr {slot})");
+    return slot;
 }
 
 fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
@@ -1295,10 +1319,10 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         return unit(inout g);
     }
     if (e.kind == "int") {
-        return call(inout g, "ptr", "crh_int", f"i64 {e.value}");
+        return scalar_global(inout g, 2, "i64", f"{e.value}");
     }
     if (e.kind == "float") {
-        return call(inout g, "ptr", "crh_float", f"double {float_text(e.text)}");
+        return scalar_global(inout g, 3, "double", float_text(e.text));
     }
     if (e.kind == "text") {
         let data = decode_escapes(e.text);
@@ -1360,7 +1384,9 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
     if (e.kind == "index") {
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
-        return call(inout g, "ptr", "crh_index", f"ptr {base}, ptr {pos}");
+        let slot = value_slot(inout g);
+        g.body.push(f"  call void @crh_index_into(ptr {base}, ptr {pos}, ptr {slot})");
+        return slot;
     }
     if (e.kind == "call") {
         let callee0 = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
@@ -1371,7 +1397,7 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             while (i < g.old_keys.len()) {
                 if ((g.old_keys.get(i) ?? "") == key) {
                     let cell = g.old_cells.get(i) ?? "null";
-                    return call(inout g, "ptr", "crh_cell_get", f"ptr {cell}");
+                    return cell_read(inout g, cell);
                 }
                 i += 1;
             }
@@ -1412,7 +1438,7 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         }
         if (e.op == "&") {
             let cell = lvalue_cell(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-            return call(inout g, "ptr", "crh_cell_get", f"ptr {cell}");
+            return cell_read(inout g, cell);
         }
         if (e.op == "try") {
             let ok_raw = call(inout g, "i32", "crh_result_ok", f"ptr {value}");
@@ -1511,7 +1537,7 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
             call(inout g, "void", "crh_cell_set", f"ptr {cell}, ptr {value}");
         } else {
-            let old = call(inout g, "ptr", "crh_cell_get", f"ptr {cell}");
+            let old = cell_read(inout g, cell);
             let operand = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
             let op = slice_text(stmt.op, 0, stmt.op.len() - 1);
             let value = emit_binary_value(inout g, op, old, operand);
@@ -1831,7 +1857,8 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
         i += 1;
     }
     let result = load_ret(inout g);
-    g.body.push(f"  ret ptr {result}");
+    let boxed = box_handle(inout g, result);
+    g.body.push(f"  ret ptr {boxed}");
     g.terminated = true;
     let name = method_name(inout g, mod, target, decl.name);
     var text = f"define ptr @{name}(ptr %recv, ptr %args, i64 %argc) {{";
@@ -1952,7 +1979,8 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         i += 1;
     }
     let result = load_ret(inout g);
-    g.body.push(f"  ret ptr {result}");
+    let boxed = box_handle(inout g, result);
+    g.body.push(f"  ret ptr {boxed}");
     g.terminated = true;
     let name = fn_cname(key);
     var text = f"define ptr @{name}({params}) {{";
@@ -2151,7 +2179,7 @@ fn emit_foreign_wrapper(g: inout IrGen, _mod: ast.Module, key: Text, decl: ast.F
         }
         var handle = pname;
         if (param.mode == "inout") {
-            handle = call(inout g, "ptr", "crh_cell_get", f"ptr {pname}");
+            handle = cell_read(inout g, pname);
         }
         let marshalled = ffi_arg(inout g, param.ty, handle);
         if (i == 0) {
@@ -2247,6 +2275,7 @@ fn collect_foreign(g: inout IrGen, prog: ast.Program, ctx: inout diag.Ctx) {
 
 fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_unit", "");
+    declare(inout g, "ptr", "crh_copy", "ptr");
     declare(inout g, "ptr", "crh_bool", "i32");
     declare(inout g, "ptr", "crh_int", "i64");
     declare(inout g, "ptr", "crh_uint", "i64");
@@ -2264,6 +2293,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_caps", "");
     declare(inout g, "ptr", "crh_cell_new", "ptr");
     declare(inout g, "ptr", "crh_cell_get", "ptr");
+    declare(inout g, "void", "crh_cell_get_into", "ptr, ptr");
     declare(inout g, "void", "crh_cell_set", "ptr, ptr");
     declare(inout g, "void", "crh_assign", "ptr, ptr");
     declare(inout g, "ptr", "crh_seq_new", "");
@@ -2282,6 +2312,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_optional_field", "ptr, ptr");
     declare(inout g, "ptr", "crh_field_ptr", "ptr, ptr");
     declare(inout g, "ptr", "crh_index", "ptr, ptr");
+    declare(inout g, "void", "crh_index_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_index_ptr", "ptr, ptr");
     declare(inout g, "ptr", "crh_item", "ptr, i64");
     declare(inout g, "i32", "crh_tag", "ptr");
@@ -2293,6 +2324,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_iter_ptr", "ptr, i64");
     declare(inout g, "ptr", "crh_unary", "ptr, ptr");
     declare(inout g, "ptr", "crh_binary", "ptr, ptr, ptr");
+    declare(inout g, "void", "crh_binary_into", "ptr, ptr, ptr, ptr");
     declare(inout g, "i32", "crh_truth", "ptr");
     declare(inout g, "i32", "crh_equal", "ptr, ptr");
     declare(inout g, "i32", "crh_compare", "ptr, ptr");

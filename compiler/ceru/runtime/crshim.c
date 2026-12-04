@@ -63,6 +63,7 @@ CrH crh_copy(CrH value) { return crh_box(value ? *value : cr_unit()); }
 
 CrH crh_cell_new(CrH value) { return crh_box(value ? *value : cr_unit()); }
 CrH crh_cell_get(CrH cell) { return crh_box(cell ? *cell : cr_unit()); }
+void crh_cell_get_into(CrH cell, CrH out) { *out = cell ? *cell : cr_unit(); }
 void crh_cell_set(CrH cell, CrH value) {
     if (cell && value) *cell = *value;
 }
@@ -129,6 +130,9 @@ CrH crh_field_ptr(CrH base, const char *name) {
 CrH crh_index(CrH base, CrH index) {
     return crh_box(cr_index(base ? *base : cr_unit(), index ? *index : cr_unit()));
 }
+void crh_index_into(CrH base, CrH index, CrH out) {
+    *out = cr_index(base ? *base : cr_unit(), index ? *index : cr_unit());
+}
 CrH crh_index_ptr(CrH base, CrH index) {
     return (CrH)cr_index_ptr(base, index ? *index : cr_unit());
 }
@@ -158,8 +162,13 @@ CrH crh_unary(const char *op, CrH value) {
     if (strcmp(op, "-") == 0) return crh_box(cr_neg(value ? *value : cr_unit()));
     return crh_box(cr_unit());
 }
+void crh_binary_into(const char *op, CrH left, CrH right, CrH out) {
+    *out = cr_binary(op, left ? *left : cr_unit(), right ? *right : cr_unit());
+}
 CrH crh_binary(const char *op, CrH left, CrH right) {
-    return crh_box(cr_binary(op, left ? *left : cr_unit(), right ? *right : cr_unit()));
+    CrH out = crh_box(cr_unit());
+    crh_binary_into(op, left, right, out);
+    return out;
 }
 int crh_truth(CrH value) { return cr_truth(value ? *value : cr_unit()); }
 int crh_equal(CrH left, CrH right) {
