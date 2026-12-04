@@ -963,7 +963,8 @@ fn var_value(g: inout IrGen, name: Text) -> Text {
 }
 
 fn bind_local(g: inout IrGen, name: Text, value: Text) {
-    let cell = call(inout g, "ptr", "crh_cell_new", f"ptr {value}");
+    let cell = entry_alloca(inout g, "[3 x i64]");
+    copy_value(inout g, value, cell);
     bind(inout g, name, cell);
 }
 
