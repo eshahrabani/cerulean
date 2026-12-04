@@ -11,8 +11,8 @@
 > publishes per-language medians and geometric-mean slowdown.
 >
 > The comparative result is not a runtime win. The optimization pass reduced
-> the self-hosted LLVM backend from 241.65x to **29.94x slower than the
-> per-workload best of C/C++/Rust** (24.7x C, 25.1x C++, 26.6x Rust). It
+> the self-hosted LLVM backend from 241.65x to **27.74x slower than the
+> per-workload best of C/C++/Rust** (22.8x C, 24.3x C++, 25.1x Rust). It
 > remains far from the compiled baselines. The checked-in `latest` and
 > `llvm-latest` reports are the pre-optimization record; the optimized
 > 19-workload C/C++/Rust measurement is reproduced by `autoresearch.sh` and
@@ -215,8 +215,8 @@ every checksum but measures a dynamic-value C backend, not the LLVM runtime
 profile; its geometric mean is roughly 12× the best baseline and therefore
 **does not pass** the §13 runtime target. The newer 19-workload
 [`comparative`](comparative/) suite is the major-language record. The
-optimized LLVM backend is **29.94x slower than the per-workload best of
-C/C++/Rust** (24.66x C, 25.06x C++, 26.64x Rust), 8.07x better than its
+optimized LLVM backend is **27.74x slower than the per-workload best of
+C/C++/Rust** (22.78x C, 24.32x C++, 25.10x Rust), 8.71x better than its
 pre-optimization baseline; it remains far from the compiled languages. The
 C-backend 28–34x gap and the pre-optimization LLVM report are historical. See
 [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). All self-hosted results are

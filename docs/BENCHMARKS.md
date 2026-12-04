@@ -5,55 +5,56 @@
 The compiler was subsequently optimized through the repository's autoresearch
 loop. The final 19-workload harness
 ([`autoresearch.sh`](../autoresearch.sh)) compiled the current
-`bootstrap/src` source (`bcd1d002a67f`; compiler binary sha256
-`8b4be524c700…`), then built and ran every workload through the self-hosted
+`bootstrap/src` source (`88fc304345d0`; compiler binary sha256
+`4f7b2745f4d3…`), then built and ran every workload through the self-hosted
 LLVM backend against live C, C++, and Rust baselines: one warmup, three timed
 rounds, one build per source, every harness checksum validated.
 
 | Metric | Optimization baseline | Final | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **29.94×** | 8.07× |
-| Geometric mean vs C | 197.95× | 24.66× | 8.03× |
-| Geometric mean vs C++ | 211.64× | 25.06× | 8.44× |
-| Geometric mean vs Rust | 222.20× | 26.64× | 8.34× |
-| Worst workload (spectral_norm) | 2,099.32× | 352.10× | 5.96× |
-| Sum of the 19 medians | 20,357.8 ms | 2,967.7 ms | 6.86× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **27.74×** | 8.71× |
+| Geometric mean vs C | 197.95× | 22.78× | 8.69× |
+| Geometric mean vs C++ | 211.64× | 24.32× | 8.70× |
+| Geometric mean vs Rust | 222.20× | 25.10× | 8.85× |
+| Worst workload (spectral_norm) | 2,099.32× | 210.05× | 9.99× |
+| Sum of the 19 medians | 20,357.8 ms | 3,009.5 ms | 6.76× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.0375x | 26.6× | 50.0 ms |
-| C++ | 0.0399x | 25.1× | 67.8 ms |
-| C | 0.0406x | 24.7× | 52.8 ms |
-| Best of the three per workload | 0.0334x | 29.9× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **2,967.7 ms** |
+| Rust | 0.0398x | 25.1× | 51.9 ms |
+| C++ | 0.0411x | 24.3× | 69.7 ms |
+| C | 0.0439x | 22.8× | 55.5 ms |
+| Best of the three per workload | 0.0361x | 27.7× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **3,009.5 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 79.93 | Rust | 0.76 | 105× |
-| fannkuch_redux | 41.23 | Rust | 1.22 | 34× |
-| fasta | 278.62 | Rust | 4.42 | 63× |
-| k_nucleotide | 187.26 | C | 2.03 | 92× |
-| mandelbrot | 157.43 | C | 8.26 | 19× |
-| nbody | 762.31 | C++ | 5.14 | 148× |
-| pidigits | 38.78 | C++ | 0.71 | 55× |
-| regex_redux | 1,116.82 | Rust | 9.61 | 116× |
-| reverse_complement | 176.38 | Rust | 5.78 | 31× |
-| spectral_norm | 46.38 | C | 0.13 | 352× |
-| startup | 3.51 | C | 2.87 | 1× |
-| integer | 26.32 | C | 1.51 | 17× |
-| float | 13.02 | Rust | 0.99 | 13× |
-| memory | 3.21 | Rust | 0.46 | 7× |
-| sort | 12.63 | Rust | 1.28 | 10× |
-| text | 8.33 | Rust | 0.20 | 42× |
-| map | 4.27 | C++ | 0.47 | 9× |
-| concurrency | 2.97 | C | 0.26 | 11× |
-| io | 8.32 | C | 0.25 | 33× |
+| binary_trees | 87.11 | C++ | 0.87 | 100× |
+| fannkuch_redux | 42.40 | Rust | 1.26 | 34× |
+| fasta | 279.39 | Rust | 4.35 | 64× |
+| k_nucleotide | 167.82 | C++ | 2.14 | 79× |
+| mandelbrot | 159.95 | C++ | 8.38 | 19× |
+| nbody | 779.52 | C++ | 5.34 | 146× |
+| pidigits | 39.86 | C++ | 0.73 | 55× |
+| regex_redux | 1,144.72 | Rust | 9.66 | 118× |
+| reverse_complement | 175.08 | Rust | 5.92 | 30× |
+| spectral_norm | 46.95 | C++ | 0.22 | 210× |
+| startup | 3.66 | C | 4.26 | 0.9× |
+| integer | 27.40 | C | 1.45 | 19× |
+| float | 14.62 | Rust | 1.01 | 14× |
+| memory | 3.77 | C++ | 0.46 | 8× |
+| sort | 14.09 | Rust | 1.31 | 11× |
+| text | 9.30 | Rust | 0.20 | 46× |
+| map | 2.34 | C++ | 0.49 | 5× |
+| concurrency | 2.27 | C | 0.27 | 8× |
+| io | 9.27 | C | 0.26 | 36× |
 
-The optimized backend is still slower than every compiled baseline and than
-the per-workload fastest by roughly 30×. This is a performance record, not a
-runtime-dominance claim. The 11-language tables below are the pre-optimization
-canonical record (5 rounds, 11 languages, compiler `38ef6b14…`) and have not
-been rerun with the optimized compiler; the full 11-language result is pending.
+The optimized backend is still slower than every compiled baseline on the
+geometric mean and than the per-workload fastest by roughly 28×. This is a
+performance record, not a runtime-dominance claim. The 11-language tables below
+are the pre-optimization canonical record (5 rounds, 11 languages, compiler
+`38ef6b14…`) and have not been rerun with the optimized compiler; the full
+11-language result is pending.
 
 ## Canonical pre-optimization report
 

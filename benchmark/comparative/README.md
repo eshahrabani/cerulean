@@ -105,8 +105,8 @@ per-workload table are in [`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md).
 The optimized compiler was subsequently measured by
 [`autoresearch.sh`](../../autoresearch.sh) on 19 workloads against live
 C/C++/Rust baselines (three timed rounds, every checksum validated). The
-geometric mean is **29.94× slower than the per-workload best of the three**
-(24.66× C, 25.06× C++, 26.64× Rust), down from 241.65× (**8.07× better**).
+geometric mean is **27.74× slower than the per-workload best of the three**
+(22.78× C, 24.32× C++, 25.10× Rust), down from 241.65× (**8.71× better**).
 The full 11-language result has not been rerun with the optimized compiler;
 the tables below are the pre-optimization canonical record.
 
