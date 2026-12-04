@@ -384,6 +384,12 @@ fn box_handle(g: inout IrGen, value: Text) -> Text {
     return call(inout g, "ptr", "crh_copy", f"ptr {value}");
 }
 
+fn into_slot(g: inout IrGen, name: Text, args: Text) -> Text {
+    let slot = value_slot(inout g);
+    g.body.push(f"  call void @{name}({args}, ptr {slot})");
+    return slot;
+}
+
 fn label_at(g: inout IrGen, name: Text) {
     if (!g.terminated) {
         g.body.push(f"  br label %{name}");
@@ -632,7 +638,7 @@ fn emit_path(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         var i: usize = 1;
         while (i < e.names.len()) {
             let name = global_text(inout g, e.names.get(i) ?? "");
-            value = call(inout g, "ptr", "crh_field", f"ptr {value}, ptr {name}");
+            value = into_slot(inout g, "crh_field_into", f"ptr {value}, ptr {name}");
             i += 1;
         }
         return value;
@@ -775,7 +781,7 @@ fn bind_pattern(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         var i: usize = 0;
         while (i < pat.subs.len()) {
             let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
-            let item = call(inout g, "ptr", "crh_item", f"ptr {value}, i64 {i}");
+            let item = into_slot(inout g, "crh_item_into", f"ptr {value}, i64 {i}");
             bind_pattern(inout g, mod, prog, idx, inout ctx, sub, item);
             i += 1;
         }
@@ -793,7 +799,7 @@ fn bind_pattern(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         while (i < pat.fields.len()) {
             let field = pat.fields.get(i) ?? "";
             let field_sym = global_text(inout g, field);
-            let fval = call(inout g, "ptr", "crh_field", f"ptr {value}, ptr {field_sym}");
+            let fval = into_slot(inout g, "crh_field_into", f"ptr {value}, ptr {field_sym}");
             if (i < pat.subs.len()) {
                 let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
                 bind_pattern(inout g, mod, prog, idx, inout ctx, sub, fval);
@@ -809,7 +815,7 @@ fn bind_pattern(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         var j = base;
         while (j < pat.subs.len()) {
             let sub = pat.subs.get(j) ?? ast.new_pat("wild", pat.line, pat.col);
-            let item = call(inout g, "ptr", "crh_item", f"ptr {value}, i64 {j - base}");
+            let item = into_slot(inout g, "crh_item_into", f"ptr {value}, i64 {j - base}");
             bind_pattern(inout g, mod, prog, idx, inout ctx, sub, item);
             j += 1;
         }
@@ -1027,7 +1033,7 @@ fn emit_closure(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         let envh = cell_read(inout g, "%env");
         for (cap in caps) {
             let cap_sym = global_text(inout g, cap);
-            let raw = call(inout g, "ptr", "crh_field", f"ptr {envh}, ptr {cap_sym}");
+            let raw = into_slot(inout g, "crh_field_into", f"ptr {envh}, ptr {cap_sym}");
             bind_local(inout g, cap, raw);
         }
     }
@@ -1135,7 +1141,7 @@ fn emit_method_receiver(g: inout IrGen, callee: ast.Ex) -> Text {
     var i: usize = 1;
     while (i + 1 < callee.names.len()) {
         let name = global_text(inout g, callee.names.get(i) ?? "");
-        value = call(inout g, "ptr", "crh_field", f"ptr {value}, ptr {name}");
+        value = into_slot(inout g, "crh_field_into", f"ptr {value}, ptr {name}");
         i += 1;
     }
     return value;
@@ -1181,7 +1187,7 @@ fn emit_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         var ri: usize = 1;
         while (ri + 1 < callee.names.len()) {
             let name = global_text(inout g, callee.names.get(ri) ?? "");
-            recv = call(inout g, "ptr", "crh_field", f"ptr {recv}, ptr {name}");
+            recv = into_slot(inout g, "crh_field_into", f"ptr {recv}, ptr {name}");
             ri += 1;
         }
         var values: List[Text] = List.new();
@@ -1352,11 +1358,11 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 let pdata = decode_escapes(part);
                 let psym = global_bytes(inout g, pdata);
                 let pv = call(inout g, "ptr", "crh_text", f"ptr {psym}, i64 {pdata.len()}");
-                out = call(inout g, "ptr", "crh_concat", f"ptr {out}, ptr {pv}");
+                out = into_slot(inout g, "crh_concat_into", f"ptr {out}, ptr {pv}");
             }
             let hole = e.holes.get(i) ?? ast.new_ex("unit", e.line, e.col);
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, hole);
-            out = call(inout g, "ptr", "crh_concat", f"ptr {out}, ptr {value}");
+            out = into_slot(inout g, "crh_concat_into", f"ptr {out}, ptr {value}");
             i += 1;
         }
         if (e.parts.len() > e.holes.len()) {
@@ -1365,7 +1371,7 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 let tdata = decode_escapes(tail_part);
                 let tsym = global_bytes(inout g, tdata);
                 let tv = call(inout g, "ptr", "crh_text", f"ptr {tsym}, i64 {tdata.len()}");
-                out = call(inout g, "ptr", "crh_concat", f"ptr {out}, ptr {tv}");
+                out = into_slot(inout g, "crh_concat_into", f"ptr {out}, ptr {tv}");
             }
         }
         return out;
@@ -1377,9 +1383,9 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         let name = global_text(inout g, e.op);
         if (e.aux == "optional") {
-            return call(inout g, "ptr", "crh_optional_field", f"ptr {base}, ptr {name}");
+            return into_slot(inout g, "crh_optional_field_into", f"ptr {base}, ptr {name}");
         }
-        return call(inout g, "ptr", "crh_field", f"ptr {base}, ptr {name}");
+        return into_slot(inout g, "crh_field_into", f"ptr {base}, ptr {name}");
     }
     if (e.kind == "index") {
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
@@ -1430,11 +1436,11 @@ fn emit_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         if (e.op == "!") {
             let op_sym = global_text(inout g, "!");
-            return call(inout g, "ptr", "crh_unary", f"ptr {op_sym}, ptr {value}");
+            return into_slot(inout g, "crh_unary_into", f"ptr {op_sym}, ptr {value}");
         }
         if (e.op == "-") {
             let op_sym = global_text(inout g, "-");
-            return call(inout g, "ptr", "crh_unary", f"ptr {op_sym}, ptr {value}");
+            return into_slot(inout g, "crh_unary_into", f"ptr {op_sym}, ptr {value}");
         }
         if (e.op == "&") {
             let cell = lvalue_cell(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
@@ -1594,7 +1600,7 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 bind(inout g, stmt.pat.text, cell);
             }
         } else {
-            let item = call(inout g, "ptr", "crh_iter_get", f"ptr {iter}, i64 {idxv}");
+            let item = into_slot(inout g, "crh_iter_get_into", f"ptr {iter}, i64 {idxv}");
             bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, item);
         }
         g.loops.push(LoopCtx { cont: cont_l, brk: exit_l });
@@ -2309,26 +2315,32 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_obj_new", "ptr, ptr, i64, ptr, ptr");
     declare(inout g, "ptr", "crh_enum_new", "ptr, ptr, i64, ptr, ptr");
     declare(inout g, "ptr", "crh_field", "ptr, ptr");
+    declare(inout g, "void", "crh_field_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_optional_field", "ptr, ptr");
+    declare(inout g, "void", "crh_optional_field_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_field_ptr", "ptr, ptr");
     declare(inout g, "ptr", "crh_index", "ptr, ptr");
     declare(inout g, "void", "crh_index_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_index_ptr", "ptr, ptr");
     declare(inout g, "ptr", "crh_item", "ptr, i64");
+    declare(inout g, "void", "crh_item_into", "ptr, i64, ptr");
     declare(inout g, "i32", "crh_tag", "ptr");
     declare(inout g, "i32", "crh_is_tag", "ptr, i32");
     declare(inout g, "ptr", "crh_arg", "ptr, i64, i64");
     declare(inout g, "i64", "crh_len", "ptr");
     declare(inout g, "i64", "crh_iter_len", "ptr");
     declare(inout g, "ptr", "crh_iter_get", "ptr, i64");
+    declare(inout g, "void", "crh_iter_get_into", "ptr, i64, ptr");
     declare(inout g, "ptr", "crh_iter_ptr", "ptr, i64");
     declare(inout g, "ptr", "crh_unary", "ptr, ptr");
+    declare(inout g, "void", "crh_unary_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_binary", "ptr, ptr, ptr");
     declare(inout g, "void", "crh_binary_into", "ptr, ptr, ptr, ptr");
     declare(inout g, "i32", "crh_truth", "ptr");
     declare(inout g, "i32", "crh_equal", "ptr, ptr");
     declare(inout g, "i32", "crh_compare", "ptr, ptr");
     declare(inout g, "ptr", "crh_concat", "ptr, ptr");
+    declare(inout g, "void", "crh_concat_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_cast", "ptr, ptr");
     declare(inout g, "ptr", "crh_cast_checked", "ptr, ptr");
     declare(inout g, "ptr", "crh_cast_force", "ptr, ptr");

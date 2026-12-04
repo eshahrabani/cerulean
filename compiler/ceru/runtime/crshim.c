@@ -60,6 +60,31 @@ CrH crh_null(void) { return crh_box(cr_null()); }
 CrH crh_caps(void) { return crh_box(cr_caps()); }
 
 CrH crh_copy(CrH value) { return crh_box(value ? *value : cr_unit()); }
+void crh_field_into(CrH base, const char *name, CrH out) {
+    *out = cr_field(base ? *base : cr_unit(), name);
+}
+void crh_optional_field_into(CrH base, const char *name, CrH out) {
+    *out = cr_optional_field(base ? *base : cr_unit(), name);
+}
+void crh_item_into(CrH value, size_t index, CrH out) {
+    *out = cr_item(value ? *value : cr_unit(), index);
+}
+void crh_iter_get_into(CrH value, size_t index, CrH out) {
+    *out = cr_iter_get(value ? *value : cr_unit(), index);
+}
+void crh_unary_into(const char *op, CrH value, CrH out) {
+    CrValue input = value ? *value : cr_unit();
+    if (strcmp(op, "!") == 0) {
+        *out = cr_not(input);
+    } else if (strcmp(op, "-") == 0) {
+        *out = cr_neg(input);
+    } else {
+        *out = cr_unit();
+    }
+}
+void crh_concat_into(CrH left, CrH right, CrH out) {
+    *out = cr_concat(left ? *left : cr_unit(), right ? *right : cr_unit());
+}
 
 CrH crh_cell_new(CrH value) { return crh_box(value ? *value : cr_unit()); }
 CrH crh_cell_get(CrH cell) { return crh_box(cell ? *cell : cr_unit()); }
