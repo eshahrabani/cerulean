@@ -102,11 +102,23 @@ bootstrap confidence interval, peak RSS, executable hash, and environment
 field. Compiler workloads on the same host: self-check 1,470 ms, complete
 examples check 441 ms, self-emission 2,296 ms.
 
-The suite is deliberately Cerulean-only. It reports absolute performance and
-does not compute a ratio against C, C++, Rust, or any other language. The older
-cross-language microbenchmark under [`benchmark/`](benchmark/) remains the
-`spec/13-evaluation.md` runtime-dominance experiment; its baselines are not
-part of the native suite.
+The native suite is deliberately Cerulean-only. Cross-language comparison is
+the separate [`benchmark/comparative/`](benchmark/comparative/) suite: it runs
+the same 19 workloads in the ten general-purpose languages at the top of the
+November 2026 TIOBE index (Python, C, Java, C++, C#, JavaScript, R, Go, Rust,
+PHP) plus Cerulean, validates every checksum, and publishes per-language
+medians, confidence intervals, and geometric-mean slowdown. The checked-in
+report is
+[`benchmark/comparative/results/latest.md`](benchmark/comparative/results/latest.md).
+
+On the reference host, geometric-mean slowdown versus the self-hosted Cerulean
+C backend is: C 0.032x, C++ 0.031x, Rust 0.029x, Go 0.036x, C# 0.191x,
+JavaScript 0.200x, Java 0.245x, PHP 0.299x, Python 1.159x, Cerulean 1.000x,
+and R 4.064x. The current backend is slower than every compiled baseline and
+faster than Python on the geometric mean, although Python wins most individual
+algorithm kernels; the reported result is not a runtime-dominance claim. The older cross-language
+microbenchmark under [`benchmark/`](benchmark/) remains the
+`spec/13-evaluation.md` runtime-dominance experiment.
 
 ## Start here
 
@@ -166,6 +178,7 @@ part of the native suite.
 │   └── bootstrap.sh                  stage 0 → stage 1 → stage 2 fixpoint check
 ├── benchmark/                        performance benchmarks
 │   ├── native/                       Cerulean-only comprehensive suite and results
+│   ├── comparative/                  major-language comparison suite and results
 │   ├── kernels/                      legacy cross-language microbenchmark sources
 │   ├── run_benchmarks.py             legacy runtime-dominance runner
 │   ├── compiler/                     self-hosted compiler benchmarks and reports
@@ -235,7 +248,7 @@ known deviations, commands, and test instructions.
 - The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.
 - `examples/gui_studio/` is a high-complexity GTK4 desktop dashboard written in Cerulean; it builds through the same LLVM pipeline and has a headless `--self-test` mode.
 - WASM currently targets the checked core subset (primitive values, calls, locals, arithmetic, control flow, string/int/float printing); structs, closures, and foreign blocks are reported as `E0809`. The manifest/lockfile resolver supports local path dependencies and deterministic content hashes; registry/network fetching is deliberately absent. The prover handles straight-line linear arithmetic and returns `unknown` outside that subset. Native task scopes run on pthread workers; cancellation remains cooperative. Rust/assembly execution and inline asm execution remain unimplemented. Fake capabilities and some library methods remain interpreter-only.
-- The standardized native performance suite under [`benchmark/`](benchmark/) compares Cerulean with C and Rust across startup, integer, floating-point, memory, sorting, text, map, concurrency, and file-I/O domains, plus build latency and binary size; C++ is reported for context. The self-hosted compiler is measured separately under [`benchmark/compiler/`](benchmark/compiler/). It publishes paired bootstrap confidence intervals, exact Wilcoxon p-values with Holm correction, rank-biserial effect sizes, and raw samples. Current results are in [`benchmark/results/latest.md`](benchmark/results/latest.md); the reference implementation passes the spec 13 runtime geometric-mean target on the point estimate and reports per-domain results, including non-significant comparisons, honestly.
+- Two benchmark layers exist. [`benchmark/native/`](benchmark/native/) records absolute self-hosted Cerulean performance on 19 workloads; [`benchmark/comparative/`](benchmark/comparative/) runs the same 19 workloads in the TIOBE top-ten general-purpose languages plus Cerulean, validates every checksum, and publishes per-language medians and geometric-mean slowdown. Current comparative results show the self-hosted C backend slower than the compiled baselines and Python on the geometric mean; that is a performance record, not a dominance claim. The older [`benchmark/`](benchmark/) suite compares the reference LLVM pipeline with C and Rust across startup, integer, floating-point, memory, sorting, text, map, concurrency, and file-I/O domains; C++ is contextual. The self-hosted compiler is measured separately under [`benchmark/compiler/`](benchmark/compiler/). Its legacy results remain in [`benchmark/results/latest.md`](benchmark/results/latest.md).
 - Normative text is under `spec/`; external references and rationale are informative unless explicitly marked normative.
 - Diagnostic codes, the diagnostics schema, and the grammar are versioned artifacts. A change that alters their meaning requires a spec-version bump and a conformance update.
 

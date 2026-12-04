@@ -306,6 +306,30 @@ the upstream official timing size. The checked-in runner and schema are
 `benchmark/native/run_native_benchmarks.py` and
 `benchmark/native/report.schema.json`.
 
+### 13.10.5 Major-language comparative profile
+
+A comparative profile measures the same 19 workloads in Cerulean and in the
+ten general-purpose languages at the top of the November 2026 TIOBE index
+after excluding SQL and Visual Basic: Python, C, Java, C++, C#, JavaScript, R,
+Go, Rust, and PHP. The selection is fixed before measurement. A language that
+cannot be built on the host MUST be reported as skipped with a reason; it
+MUST NOT be silently omitted.
+
+Every implementation MUST use the same constants, algorithm, checksum, and
+`RESULT <checksum> <nanoseconds>` protocol as §13.10.4. The runner MUST
+validate every language/workload checksum before timing. It MUST report the
+language versions, build mode, concurrency model, build time, artifact size,
+internal and external time samples, peak RSS where available, confidence
+intervals, and geometric-mean slowdown relative to Cerulean. Interpreted
+languages, JIT warmup, regex-engine differences, and non-comparable build
+totals MUST be disclosed.
+
+The comparative profile is a performance record, not a CADS or
+runtime-dominance result. The checked-in runner, schema, and results are
+`benchmark/comparative/run_comparative_benchmarks.py`,
+`benchmark/comparative/report.schema.json`, and
+`benchmark/comparative/results/latest.{json,md}`.
+
 ## 13.11 Reporting template
 
 Every result should report:

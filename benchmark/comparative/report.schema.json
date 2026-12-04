@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/benchmark/comparative/report.schema.json",
+  "title": "Cerulean major-language comparative benchmark report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "suite", "generated_at", "environment", "methodology", "languages", "builds", "benchmarks", "summary", "skipped"],
+  "properties": {
+    "schema": {"const": "cerulean.comparative-benchmark.v1"},
+    "suite": {"const": "cerulean-major-language-comparison-v1"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "compiler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "kernel", "machine", "cpu", "cpus", "affinity", "python", "git", "toolchains", "selfhost_sha256"],
+      "properties": {
+        "os": {"type": "string"},
+        "kernel": {"type": "string"},
+        "machine": {"type": "string"},
+        "cpu": {"type": "string"},
+        "cpus": {"type": "integer", "minimum": 1},
+        "affinity": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "python": {"type": "string"},
+        "git": {"type": ["string", "null"]},
+        "toolchains": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "null"]}
+        },
+        "selfhost_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "methodology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["suite", "language_selection", "language_selection_url", "standard_sources", "implementation_policy", "build", "warmups", "repetitions", "build_repetitions", "measurement_order", "internal_timing", "external_timing", "comparison_metric", "checksum_validation", "confidence_level", "bootstrap_rounds", "affinity", "statistics", "relative_slowdown"],
+      "properties": {
+        "suite": {"type": "string"},
+        "language_selection": {"type": "string"},
+        "language_selection_url": {"type": "string"},
+        "standard_sources": {"type": "array", "items": {"type": "string"}},
+        "implementation_policy": {"type": "string"},
+        "build": {"type": "string"},
+        "warmups": {"type": "integer", "minimum": 0},
+        "repetitions": {"type": "integer", "minimum": 1},
+        "build_repetitions": {"type": "integer", "minimum": 1},
+        "measurement_order": {"type": "string"},
+        "internal_timing": {"type": "string"},
+        "external_timing": {"type": "string"},
+        "comparison_metric": {"type": "string"},
+        "checksum_validation": {"type": "string"},
+        "confidence_level": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "bootstrap_rounds": {"type": "integer", "minimum": 1},
+        "affinity": {"type": "string"},
+        "statistics": {"type": "string"},
+        "relative_slowdown": {"type": "string"}
+      }
+    },
+    "languages": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "version", "source", "source_sha256", "concurrency", "build_ms", "binary_bytes", "interpreted", "builds"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "version": {"type": ["string", "null"]},
+          "source": {"type": "string"},
+          "source_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "concurrency": {"type": "string"},
+          "build_ms": {"type": "number", "minimum": 0},
+          "binary_bytes": {"type": "integer", "minimum": 0},
+          "interpreted": {"type": "boolean"},
+          "builds": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "builds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "binary", "binary_bytes", "source_sha256", "peak_rss_kib", "samples_ms", "median_ms", "mean_ms", "min_ms", "max_ms", "stdev_ms", "cv", "iqr_ms", "mad_ms", "bootstrap_95_ci_ms"],
+          "properties": {
+            "source": {"type": "string"},
+            "binary": {"type": "string"},
+            "binary_bytes": {"type": "integer", "minimum": 0},
+            "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "peak_rss_kib": {"type": ["integer", "null"], "minimum": 0},
+            "samples_ms": {"type": "array", "items": {"type": "number"}},
+            "median_ms": {"type": "number"},
+            "mean_ms": {"type": "number"},
+            "min_ms": {"type": "number"},
+            "max_ms": {"type": "number"},
+            "stdev_ms": {"type": "number"},
+            "cv": {"type": "number"},
+            "iqr_ms": {"type": "number"},
+            "mad_ms": {"type": "number"},
+            "bootstrap_95_ci_ms": {"$ref": "#/$defs/interval"}
+          }
+        }
+      }
+    },
+    "benchmarks": {
+      "type": "array",
+      "minItems": 19,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "source", "category", "expected", "validated"],
+        "properties": {
+          "name": {"type": "string"},
+          "source": {"type": "string"},
+          "category": {"type": "string"},
+          "description": {"type": "string"},
+          "workload": {"type": "string"},
+          "expected": {"type": ["integer", "null"]},
+          "validated": {"type": "boolean"},
+          "cerulean_median_ms": {"type": "number", "minimum": 0},
+          "fastest": {"type": "string"},
+          "results": {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/$defs/result"}
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["validated", "language_count", "benchmark_count"],
+      "properties": {
+        "validated": {"type": "boolean"},
+        "language_count": {"type": "integer", "minimum": 2},
+        "benchmark_count": {"type": "integer", "minimum": 1},
+        "reference": {"type": "string"},
+        "fastest_overall": {"type": "string"},
+        "per_language": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "geometric_mean_slowdown", "wins", "total_median_ms"],
+            "properties": {
+              "name": {"type": "string"},
+              "geometric_mean_slowdown": {"type": ["number", "null"], "exclusiveMinimum": 0},
+              "wins": {"type": "integer", "minimum": 0},
+              "total_median_ms": {"type": "number", "minimum": 0}
+            }
+          }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["language", "reason"],
+        "properties": {
+          "language": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "interval": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"type": "number"}
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples_ms", "median_ms", "mean_ms", "min_ms", "max_ms", "stdev_ms", "cv", "iqr_ms", "mad_ms", "bootstrap_95_ci_ms"],
+      "properties": {
+        "samples_ms": {"type": "array", "items": {"type": "number"}},
+        "median_ms": {"type": "number"},
+        "mean_ms": {"type": "number"},
+        "min_ms": {"type": "number"},
+        "max_ms": {"type": "number"},
+        "stdev_ms": {"type": "number"},
+        "cv": {"type": "number"},
+        "iqr_ms": {"type": "number"},
+        "mad_ms": {"type": "number"},
+        "bootstrap_95_ci_ms": {"$ref": "#/$defs/interval"}
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "internal", "external", "peak_rss_kib", "comparison_median_ms", "slowdown_vs_cerulean"],
+      "properties": {
+        "language": {"type": "string"},
+        "internal": {"$ref": "#/$defs/stats"},
+        "external": {"$ref": "#/$defs/stats"},
+        "peak_rss_kib": {"type": ["integer", "null"], "minimum": 0},
+        "comparison_median_ms": {"type": "number", "minimum": 0},
+        "slowdown_vs_cerulean": {"type": ["number", "null"], "exclusiveMinimum": 0}
+      }
+    }
+  }
+}

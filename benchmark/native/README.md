@@ -132,9 +132,11 @@ do not hand-edit the results.
 ## Scope and limitations
 
 - The suite measures one implementation and one host. It does not claim a
-  cross-language speed ratio. The separate `benchmark/run_benchmarks.py`
-  cross-language microbenchmark is **not** part of this suite and its
-  baselines are not included in these reports.
+  cross-language speed ratio. Cross-language results are published separately
+  by [`../comparative/`](../comparative/), which implements the same 19
+  workloads in the top ten general-purpose TIOBE languages plus Cerulean. The
+  older `benchmark/run_benchmarks.py` microbenchmark remains the
+  `spec/13-evaluation.md` runtime-dominance experiment.
 - The self-hosted C backend uses a dynamic-value runtime. Absolute kernel times
   reflect that runtime; a future self-hosted LLVM/DOM backend may produce
   different numbers under the same methodology.
