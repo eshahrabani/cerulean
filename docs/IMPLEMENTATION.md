@@ -49,7 +49,7 @@ This is a recommendation, not a conformance requirement. An implementation in C+
 │   └── tests/                  compiler unit/integration tests
 ├── stdlib/                     Cerulean standard library source
 ├── conformance/                language conformance suite
-└── benchmark/                  Cerulean-native comprehensive suite (native/) plus the legacy cross-language runtime experiment; CADS tracks remain planned
+└── benchmark/                  Cerulean-native suite (native/), major-language comparison (comparative/), compiler suite (compiler/), and legacy LLVM runtime experiment; CADS tracks remain planned
 ```
 
 The existing `spec/` and `examples/` remain at the root. Do not duplicate normative rules into compiler comments; link to the spec.
@@ -354,6 +354,13 @@ Keep the CLI and JSON-RPC on the same query layer; do not implement two semantic
 - Parallelize independent modules and foreign units.
 - Keep diagnostics streaming but sort only at the end.
 - Profile the agent loop: check + format + test. Optimize the common path.
+- Publish two runtime records separately: the reference LLVM pipeline against
+  C/Rust (§13.10.3) and the self-hosted C backend against the major languages
+  (§13.10.5). Never substitute the bootstrap profile for the reference target.
+- Treat the current bootstrap gap as measured work: the self-hosted C backend
+  is about 28–34x slower than Rust, C++, C, and Go on the geometric mean. The
+  remediation path is typed/LLVM code generation and numeric fast paths, not a
+  weaker benchmark.
 
 ## 13a. Self-hosting bring-up
 
@@ -371,16 +378,18 @@ examples tree and builds both the GUI studio and VLC-style applications.
 Remaining work before the bootstrap compiler could replace the Python front
 end:
 
-- full ownership/borrow-conflict checking (moves, definite initialization, and
-  `inout`/`take` places are implemented), capability, contract-purity, and
-  interface conformance checking;
+- complete ownership/borrow-conflict analysis (moves, definite initialization,
+  `inout`/`take`, and view restrictions are implemented), capability-type flow,
+  contract-purity, and interface conformance checking;
 - evaluation of `ensures`/`old`/`result` (only `requires` is emitted today);
-- interface conformance checking, async, foreign Rust/assembly, and inline
-  assembly (interface method dispatch is implemented);
-- a formatter, JSON diagnostics/verify reports, and the agent protocol;
+- async, foreign Rust/assembly, and inline assembly;
+- a full canonical-layout formatter (the current self-hosted formatter is a
+  whitespace/indent normalizer) and a broader agent protocol (check/fmt/verify/
+  agent JSON are implemented);
 - typed/optimizing code generation: the self-hosted C backend is a
-  dynamic-value backend; after inline numeric fast paths its runtime geometric
-  mean is about 12× the best baseline, still far behind the LLVM profile;
+  dynamic-value backend; the checked-in comparative suite measures it about
+  28–34x slower than Rust, C++, C, and Go on the geometric mean, far behind the
+  reference LLVM pipeline;
 - lower memory use and incremental caching (C emission peaks near 1.3 GiB
   and re-parses the module graph from source);
 - a plan for the checked-in runtime ABI, which remains the trust base.
@@ -428,10 +437,16 @@ self-hosted compiler is the default implementation for compiler commands.
 Remaining for the definition above: the CADS pilot and the broader
 language/runtime features listed as deviations. LLVM, C, and WASM artifacts
 are tested on the core examples and standard library; LLVM and C backends are
-checked for differential output. The primary comprehensive report is
+checked for differential output. The primary absolute record is
 [`../benchmark/native/results/latest.md`](../benchmark/native/results/latest.md);
-it records absolute self-hosted runtime, build latency, binary size, peak RSS,
-raw samples, confidence intervals, checksums, and compiler workloads with no
-other-language implementation. The separate cross-language
+it records self-hosted runtime, build latency, binary size, peak RSS, raw
+samples, confidence intervals, checksums, and compiler workloads with no
+other-language implementation. The major-language comparison is
+[`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md);
+it currently reports the self-hosted C backend at roughly 0.029–0.036x the
+Rust/C++/C/Go geometric mean (28–34x slower) and faster than Python only on the
+geometric mean. The legacy cross-language
 [`../benchmark/results/latest.md`](../benchmark/results/latest.md) remains the
-`spec/13-evaluation.md` runtime-dominance experiment.
+`spec/13-evaluation.md` §13.10.3 reference-LLVM runtime experiment; its
+geometric-mean ratio is 0.942x with a [0.795, 1.073] interval. The self-hosted
+comparative result MUST NOT be substituted for that target.

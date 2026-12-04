@@ -145,6 +145,14 @@ kernel checksums, and the stage-1/stage-2 fixpoint. It fails on a checksum,
 build, determinism, or fixpoint mismatch; it is descriptive compiler evidence,
 not the runtime-dominance contract.
 
+The major-language comparative profile in `benchmark/comparative/` measures the
+same 19 workloads in Cerulean and the top-ten general-purpose TIOBE languages.
+At the 2026-12 snapshot it reports the self-hosted C backend about 28–34x slower
+than Rust, C++, C, and Go on the geometric mean. That gap does not invalidate
+the fixpoint claim, but it MUST be cited when describing self-hosted runtime
+performance; the profile MUST NOT be substituted for the §13.10.3 reference
+LLVM target.
+
 ## 17.6 Compatibility
 
 - The profile is additive: it does not change the meaning of existing

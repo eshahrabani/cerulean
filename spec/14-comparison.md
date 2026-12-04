@@ -13,7 +13,12 @@
 | Python | Dynamic | No | GC | No | No | Metaprogramming | ctypes/C extensions | Runtime errors |
 | Hylo | MVS, annotation-light | Yes | Yes, no GC | No | No | No | Limited | Closest prior art |
 
-The table is about design goals, not a benchmark. Cerulean’s rows are targets until the reference implementation and evaluation exist.
+The table is about design goals, not a benchmark. Cerulean’s rows are targets
+until the reference implementation and evaluation exist. Runtime performance is
+measured separately: the legacy cross-language suite measures the reference
+LLVM pipeline, while the self-hosted bootstrap profile is measured by the
+checked-in [`comparative` benchmark](../benchmark/comparative/README.md). Neither
+suite makes the design table a performance claim.
 
 ## 14.2 Closest prior art
 
@@ -67,3 +72,36 @@ The claim is narrower: on specified agent tasks and costs, the combination shoul
 | One verification gate | Less tool flexibility | Less customization | No “it runs but does not type-check” failure |
 
 The tradeoffs are the design. A feature that removes one cost but adds a larger hidden cost fails the principles.
+
+## 14.6 Why Cerulean if it is not fastest?
+
+Because raw runtime is not the claim, and because the language is designed for a
+different constraint set:
+
+- safe ownership without lifetime annotations removes a class of agent repair
+  loops and human review burden;
+- capability values make authority explicit and attenuable, which is useful for
+  audited tools, sandboxing, and policy denial;
+- contracts and property tests are part of the compiler workflow rather than an
+  external framework;
+- the compiler protocol exposes stable diagnostics, fixes, context, impact, and
+  checkpoints to agents;
+- C ABI foreign islands keep an escape hatch for measured hot paths.
+
+The current evidence does not show a native-performance win. The checked-in
+comparative profile at the 2026-12 snapshot reports a geometric-mean ratio of
+about **0.029–0.036** for the self-hosted C backend against Rust, C++, C, and Go
+— roughly **28–34x slower** — while the reference LLVM pipeline is separately
+measured near the C/Rust point estimate in the legacy suite. The self-hosted C
+backend is a bootstrap runtime over dynamic values; it does not meet the
+reference runtime target. A workload that requires native throughput should use
+the LLVM pipeline, a foreign island, or another language until the typed backend
+closes the gap.
+
+The honest selection rule is therefore:
+
+- choose Cerulean when its safety, authority, contract, C ABI, and agent
+  properties reduce total cost enough to outweigh the current runtime gap;
+- do not choose it for latency- or throughput-bound systems work today;
+- treat the benchmark as a falsification tool, not as evidence that the
+  language is fast.

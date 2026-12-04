@@ -166,3 +166,13 @@ Safety checks must be optimizable:
 - compile latency is part of the cost model, not an afterthought.
 
 A safety feature that makes the language unusable for systems programming is not acceptable. A performance feature that silently weakens safety is also not acceptable. The escape hatch is explicit and audited.
+
+Performance requirements are falsifiable. The reference LLVM pipeline is
+measured by the legacy cross-language suite; the self-hosted bootstrap C
+backend is measured by the major-language comparative profile. The latter
+currently reports roughly 28–34x slower geometric-mean runtime than Rust,
+C++, C, and Go. That is a known implementation gap, not a satisfied requirement
+or a reason to weaken the safety rules. Closing it is an implementation
+obligation (typed/LLVM code generation, fast paths, and escape hatches for
+measured hot paths), and the result MUST be republished, including negative
+results.

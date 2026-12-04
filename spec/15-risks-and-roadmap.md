@@ -15,6 +15,12 @@
 11. **Ecosystem.** A systems language needs a standard library, package registry, build tooling, and bindings. Agents can port libraries, but the core must be usable first.
 12. **Async complexity.** Borrows across `await`, cancellation, and executor choice are hard. v0.1 restricts async to avoid a second ownership model.
 13. **Self-hosting can overclaim.** A compiler written in Cerulean but backed by a dynamic runtime and a partial checker may pass a fixpoint while missing the language's static guarantees. The Level 8 profile is therefore separate from Levels 0–7, requires declared unchecked areas, and does not count as conformance evidence for them.
+14. **The bootstrap runtime is far from native performance.** The checked-in
+    comparative profile reports the self-hosted C backend about 28–34x slower
+    than Rust, C++, C, and Go on the geometric mean. A self-hosted fixpoint is
+    not evidence of runtime viability. Mitigation: keep the reference LLVM
+    target separate, publish both results, and close the gap with typed/LLVM
+    code generation and measured fast paths before claiming systems readiness.
 
 ## 15.2 Open questions
 
@@ -111,7 +117,9 @@ Exit criteria:
 - stdlib covers common systems tasks;
 - context/impact are useful on large repositories;
 - package builds are hermetic and reproducible;
-- FFI overhead is within the declared margin.
+- FFI overhead is within the declared margin;
+- the self-hosted comparative gap is narrowed and republished, or the
+  bootstrap backend remains explicitly labeled non-production.
 
 ### Phase 4 — Dominance evaluation
 

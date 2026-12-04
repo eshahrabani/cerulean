@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
 # Reproducible bootstrap check: stage 0 -> stage 1 -> stage 2 -> fixpoint.
+# Stage 0 is the only step allowed to use the Python reference; when Python is
+# unavailable the previously installed self-hosted binary is used as the seed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT=build/bootstrap
 mkdir -p "$OUT"
 
-echo "[bootstrap] stage 0 (reference implementation)"
-CERULEAN_REFERENCE=1 ./ceru build bootstrap/src/main.ceru --backend c --out "$OUT/ceru-self0"
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1; then
+    echo "[bootstrap] stage 0 (reference implementation)"
+    CERULEAN_REFERENCE=1 ./ceru build bootstrap/src/main.ceru --backend c --out "$OUT/ceru-self0"
+elif [ -x build/selfhost/ceru-self ]; then
+    echo "[bootstrap] stage 0 (installed self-hosted seed)"
+    cp build/selfhost/ceru-self "$OUT/ceru-self0"
+else
+    echo "[bootstrap] no stage-0 seed: python3 unavailable and build/selfhost/ceru-self missing" >&2
+    exit 1
+fi
 
 echo "[bootstrap] stage 0 self-check"
 "$OUT/ceru-self0" check bootstrap/src/main.ceru
 
 echo "[bootstrap] stage 1 (self-built)"
-"$OUT/ceru-self0" build bootstrap/src/main.ceru --out "$OUT/stage1"
+"$OUT/ceru-self0" build bootstrap/src/main.ceru --backend c --out "$OUT/stage1"
 
 echo "[bootstrap] stage 1 self-check"
 "$OUT/stage1" check bootstrap/src/main.ceru
 
 echo "[bootstrap] stage 2 (stage 1 builds itself)"
-"$OUT/stage1" build bootstrap/src/main.ceru --out "$OUT/stage2"
+"$OUT/stage1" build bootstrap/src/main.ceru --backend c --out "$OUT/stage2"
 
 echo "[bootstrap] fixpoint: stage1.c == stage2.c"
 cmp "$OUT/stage1.c" "$OUT/stage2.c"
@@ -47,8 +57,9 @@ for f in bootstrap/tests/err_*.ceru; do
     fi
 done
 
-mkdir -p build/selfhost
+mkdir -p bootstrap/build build/selfhost
+cp "$OUT/stage2" bootstrap/build/ceru-self
 cp "$OUT/stage2" build/selfhost/ceru-self
 
 echo "[bootstrap] ok"
-echo "[bootstrap] installed build/selfhost/ceru-self"
+echo "[bootstrap] installed bootstrap/build/ceru-self"

@@ -77,8 +77,8 @@ compiler/
 | `ceru run <file> [--native]` | interpreter by default; `--native` builds and runs the LLVM-backend executable; C/C++ foreign blocks compile with the host compiler |
 | `ceru test [paths] [--json] [--filter] [--seed]` | implemented |
 | `ceru verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
-| self-hosted `fmt` / `verify` | whitespace formatter and one-file verify report; full-layout formatting, certificates, and multi-path verification remain reference features |
-| self-hosted `--backend llvm` / `--emit llvm` | clang-backed C→LLVM IR path; requires clang and does not match the reference IR contract |
+| self-hosted `fmt` / `verify` | whitespace formatter for files/directories and multi-path `cerulean.verify.v1` JSON reports; full-layout formatting and certificates remain reference features |
+| self-hosted `--backend llvm` / `--emit llvm` | textual LLVM IR emitted by the Cerulean compiler, assembled by `llc` and linked with the runtime; default for self-hosted `build`/`run`; C/C++ foreign objects linked; inline asm and non-C/C++ ABIs rejected with catalogued codes |
 | `ceru fix [--dry-run] [--safe] [--all]` | implemented for structured fixes emitted by the checker |
 | `ceru explain CODE [--json]` | implemented from the normative catalog |
 | `ceru caps [--json]` | implemented |
@@ -148,8 +148,9 @@ Other known deviations:
 ## Self-hosting bootstrap
 
 When `build/selfhost/ceru-self` is installed, `./ceru` routes core `check`,
-`build`, `run`, and `test` commands to this compiler and falls back to Python
-for unsupported commands or flags. `bootstrap/` contains the compiler written
+`build`, `run`, `test`, `fmt`, `verify`, and `agent` commands to this compiler
+for supported paths and falls back to Python for unsupported commands or flags.
+`bootstrap/` contains the compiler written
 in Cerulean: lexer,
 recursive-descent/Pratt parser, name/arity/mutability/basic-type checker,
 module and directory loader, C emitter over the checked-in dynamic runtime,
@@ -182,6 +183,8 @@ of bootstrapping: 64-bit signed casts no longer overflow the fit check, and
 python3 -m unittest discover -s compiler/tests -v
 ./ceru build --release benchmark/kernels/cerulean/all.ceru --out build/bench/cerulean-bench
 python3 benchmark/run_benchmarks.py --quick
+python3 benchmark/native/run_native_benchmarks.py --validate-only
+python3 benchmark/comparative/run_comparative_benchmarks.py --validate-only
 ```
 
 `--release` is an explicit LLVM profile that wraps `+`, `-`, and `*`; bounds,
@@ -203,9 +206,16 @@ checkpoint/restore. The GUI and stdlib tests are skipped when their host
 libraries are unavailable.
 
 `jsonschema` and `referencing` are used by tests when available; they are not
-runtime dependencies. The standardized Cerulean/C/C++/Rust benchmark suite
-lives under [`../benchmark/`](../benchmark/); its runner validates every
-kernel checksum before timing and publishes schema-validated raw results.
+runtime dependencies. Benchmarks live under [`../benchmark/`](../benchmark/):
+`native/` is the Cerulean-only comprehensive suite, `comparative/` is the
+major-language comparison, `compiler/` measures the self-hosted compiler, and
+the legacy C/C++/Rust suite remains the reference-LLVM runtime experiment. All
+runners validate every kernel checksum before timing.
+
+The self-hosted C backend is currently about 28–34x slower than Rust, C++, C,
+and Go on the comparative geometric mean, while the reference LLVM pipeline is
+near the C/Rust point estimate. The bootstrap result is a runtime gap, not a
+native-performance claim.
 
 ## Standard library and native backends
 

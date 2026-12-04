@@ -292,7 +292,13 @@ These are targets, not pass/fail gates before v1.0:
 - `ceru impact` for a small change: under 100 ms warm;
 - reference runtime benchmark: publish the geometric-mean ratio against C
   and Rust for the domains in [`13-evaluation.md`](13-evaluation.md) §13.10,
-  naming the optimization profile (C++ may be reported alongside).
+  naming the optimization profile (C++ may be reported alongside);
+- self-hosted comparative benchmark: publish the same 19 workloads against
+  the major-language set, separately from the reference LLVM target, and state
+  the measured gap. The current self-hosted C backend is about 28–34x slower
+  than Rust/C++/C/Go on the geometric mean; that result MUST NOT be reported as
+  meeting the §13.10.3 target
+  ([`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md)).
 
 An implementation that cannot approach these targets does not meet the agent-first goal, even if it is semantically correct.
 

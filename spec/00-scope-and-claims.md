@@ -102,6 +102,14 @@ Cerulean instead separates:
 
 The phrase “optimized for agents” is therefore not a vibe. It means every design decision must either remove a specified failure mode or improve a measured metric, and the evaluation must be able to show that.
 
+“Provably better” also does not mean native runtime parity. The self-hosted C
+backend is a bootstrap runtime over dynamic values; the checked-in
+[`comparative` benchmark](../benchmark/comparative/README.md) currently reports
+it roughly 28–34x slower than Rust, C++, C, and Go on the geometric mean. The
+reference LLVM pipeline is measured separately and is not the same claim. The
+runtime target in [`13-evaluation.md`](13-evaluation.md) §13.10.3 applies to the
+reference pipeline; the bootstrap gap is published rather than hidden.
+
 ## 0.8 Success criteria for the specification
 
 This specification is successful when:

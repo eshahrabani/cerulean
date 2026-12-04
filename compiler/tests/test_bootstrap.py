@@ -111,14 +111,14 @@ class BootstrapTests(unittest.TestCase):
 
     def test_fixpoint_and_stage2_execution(self):
         stage1 = self.out / "stage1"
-        proc = run_binary(self.stage0, "build", rel(ENTRY), "--out", rel(stage1))
+        proc = run_binary(self.stage0, "build", rel(ENTRY), "--backend", "c", "--out", rel(stage1))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         proc = run_binary(stage1, "check", rel(ENTRY))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         stage2 = self.out / "stage2"
-        proc = run_binary(stage1, "build", rel(ENTRY), "--out", rel(stage2))
+        proc = run_binary(stage1, "build", rel(ENTRY), "--backend", "c", "--out", rel(stage2))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         stage1_c = Path(str(stage1) + ".c").read_bytes()
@@ -308,10 +308,10 @@ class BootstrapTests(unittest.TestCase):
 
     def test_stage0_builds_runtime_kernel(self):
         stage1 = self.out / "kernel-stage1"
-        proc = run_binary(self.stage0, "build", rel(ENTRY), "--out", rel(stage1))
+        proc = run_binary(self.stage0, "build", rel(ENTRY), "--backend", "c", "--out", rel(stage1))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         stage2 = self.out / "kernel-stage2"
-        proc = run_binary(stage1, "build", rel(ENTRY), "--out", rel(stage2))
+        proc = run_binary(stage1, "build", rel(ENTRY), "--backend", "c", "--out", rel(stage2))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         kernel = self.out / "bench-kernel"
         proc = run_binary(
@@ -346,6 +346,8 @@ class BootstrapTests(unittest.TestCase):
             self.stage0,
             "build",
             rel(ROOT / "examples/ffi-rust.ceru"),
+            "--backend",
+            "c",
             "--out",
             rel(self.out / "ffi-rust"),
         )

@@ -45,6 +45,24 @@ These files are part of the specification, not generated documentation:
 - [`fixtures/`](fixtures/) — schema and diagnostic fixtures used by conformance tests.
 - [`CONFORMANCE.md`](CONFORMANCE.md) — conformance levels and required test categories.
 
+## Performance and benchmark artifacts
+
+Benchmark reports are informative evidence, not normative language artifacts.
+They are kept outside `spec/` so results can be regenerated without changing
+the specification.
+
+- [`13-evaluation.md`](13-evaluation.md) §13.10 defines the reference runtime
+  protocol and the separate self-hosted comparative profile.
+- [`../benchmark/results/latest.md`](../benchmark/results/latest.md) is the
+  legacy reference-LLVM C/C++/Rust experiment.
+- [`../benchmark/native/`](../benchmark/native/) is the absolute Cerulean-only
+  comprehensive suite.
+- [`../benchmark/comparative/`](../benchmark/comparative/) is the major-language
+  comparison; it currently reports the self-hosted C backend about 28–34x
+  slower than Rust/C++/C/Go on the geometric mean.
+- [`../benchmark/compiler/`](../benchmark/compiler/) measures the self-hosted
+  compiler's check, emit, application-build, test, and fixpoint costs.
+
 ## Conventions
 
 - Source files are UTF-8. Identifiers are ASCII-only.

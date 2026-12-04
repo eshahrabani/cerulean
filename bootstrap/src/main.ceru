@@ -7,14 +7,15 @@ import diag;
 import driver;
 import fmt;
 import index;
+import llvmgen;
 import std.json;
 import std.text;
 
 fn usage() {
     print("ceru-self 0.1 (bootstrap stage)");
-    print("usage: ceru-self check <entry> [--stdlib DIR]");
+    print("       ceru-self check <entry> [--stdlib DIR]");
     print("       ceru-self emit <entry> --out FILE [--stdlib DIR] [--runtime DIR]");
-    print("       ceru-self build <entry> --out FILE [--stdlib DIR] [--runtime DIR] [--cc CC]");
+    print("       ceru-self build <entry> --out FILE [--backend c|llvm] [--emit c|llvm] [--stdlib DIR] [--runtime DIR] [--cc CC]");
     print("       ceru-self fmt [--check] <path>...");
     print("       ceru-self verify <entry> [--json]");
 }
@@ -260,36 +261,107 @@ fn build_command(caps: Caps, cc: Text, out: Text, cpath: Text, libs: List[Text],
     return run_shell(caps, out, cxx, argv);
 }
 
-fn emit_llvm(caps: Caps, clang: Text, out: Text, cpath: Text, libs: List[Text]) -> Result[(), ParseError] {
-    var common: List[Text] = List.new();
-    for (lib in libs) {
-        let package = pkg_name(lib);
-        if (package != "") {
-            append_all(inout common, pkg_flags(caps, package, "--cflags"));
-        }
-    }
+fn compile_c_object(caps: Caps, cc: Text, out: Text, source: Text, obj: Text) -> Result[(), ParseError] {
     var argv: List[Text] = List.new();
-    argv.push(clang);
-    argv.push("-S");
-    argv.push("-emit-llvm");
+    argv.push(cc);
+    argv.push("-std=gnu11");
     argv.push("-O2");
     argv.push("-fno-ident");
     argv.push("-pthread");
-    append_all(inout argv, common);
-    argv.push(cpath);
+    argv.push("-c");
+    argv.push(source);
     argv.push("-o");
-    argv.push(out);
-    return run_shell(caps, out, clang, argv);
+    argv.push(obj);
+    return run_shell(caps, out, cc, argv);
 }
 
-fn build_llvm(caps: Caps, clang: Text, out: Text, cpath: Text, libs: List[Text]) -> Result[(), ParseError] {
-    let ir = f"{out}.ll";
-    match (emit_llvm(caps, clang, ir, cpath, libs)) {
+fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Text, libs: List[Text], c_sources: List[Text], cxx_sources: List[Text]) -> Result[(), ParseError] {
+    let obj = f"{out}.o";
+    var llc_argv: List[Text] = List.new();
+    llc_argv.push("llc");
+    llc_argv.push("-filetype=obj");
+    llc_argv.push("-O2");
+    llc_argv.push("-relocation-model=pic");
+    llc_argv.push("-o");
+    llc_argv.push(obj);
+    llc_argv.push(ir_path);
+    match (run_shell(caps, out, "llc", llc_argv)) {
         Ok(_) => {
         },
         Err(error) => {
             return Err(error);
         },
+    }
+    var objects: List[Text] = List.new();
+    objects.push(obj);
+    let rt0 = f"{out}.runtime0.o";
+    match (compile_c_object(caps, cc, out, f"{runtime}/cruntime.c", rt0)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    objects.push(rt0);
+    let rt1 = f"{out}.runtime1.o";
+    match (compile_c_object(caps, cc, out, f"{runtime}/crshim.c", rt1)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    objects.push(rt1);
+    var i: usize = 0;
+    while (i < c_sources.len()) {
+        let path = f"{out}.ffi{i}.c";
+        let fobj = f"{out}.ffi{i}.o";
+        match (write_file(caps, path, c_sources.get(i) ?? "")) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        match (compile_c_object(caps, cc, out, path, fobj)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        objects.push(fobj);
+        i += 1;
+    }
+    i = 0;
+    while (i < cxx_sources.len()) {
+        let path = f"{out}.foreign{i}.cpp";
+        let fobj = f"{out}.foreign{i}.o";
+        match (write_file(caps, path, cxx_sources.get(i) ?? "")) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        var cargv: List[Text] = List.new();
+        cargv.push("c++");
+        cargv.push("-std=c++17");
+        cargv.push("-O2");
+        cargv.push("-fno-ident");
+        cargv.push("-c");
+        cargv.push(path);
+        cargv.push("-o");
+        cargv.push(fobj);
+        match (run_shell(caps, out, "c++", cargv)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        objects.push(fobj);
+        i += 1;
     }
     var link_flags: List[Text] = List.new();
     for (lib in libs) {
@@ -300,18 +372,22 @@ fn build_llvm(caps: Caps, clang: Text, out: Text, cpath: Text, libs: List[Text])
             link_flags.push(f"-l{lib}");
         }
     }
+    var linker = cc;
+    if (!cxx_sources.is_empty()) {
+        linker = "c++";
+    }
     var argv: List[Text] = List.new();
-    argv.push(clang);
+    argv.push(linker);
     argv.push("-O2");
     argv.push("-fno-ident");
     argv.push("-pthread");
     argv.push("-o");
     argv.push(out);
-    argv.push(ir);
+    append_all(inout argv, objects);
     append_all(inout argv, link_flags);
     argv.push("-lm");
     argv.push("-pthread");
-    return run_shell(caps, out, clang, argv);
+    return run_shell(caps, out, linker, argv);
 }
 
 fn json_id(request: json.Json) -> Text {
@@ -919,7 +995,8 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     var stdlib = "stdlib";
     var runtime = "compiler/ceru/runtime";
     var cc = "cc";
-    var backend = "c";
+    var backend = "llvm";
+    var backend_set = false;
     var emit = "";
     var json_mode = false;
     var deny = "";
@@ -948,6 +1025,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         if (flag == "--backend") {
             backend = flag_value(args, i + 1, backend);
+            backend_set = true;
             i += 2;
             continue;
         }
@@ -991,14 +1069,14 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         print(f"ceru-self: unsupported backend `{backend}`");
         return Err(io_error(f"unsupported backend `{backend}`"));
     }
-    if (backend == "llvm" && cc == "cc") {
-        cc = "clang";
-    }
-    if (emit == "llvm" && backend == "c") {
+    if (emit == "llvm") {
         backend = "llvm";
-        if (cc == "cc") {
-            cc = "clang";
-        }
+    }
+    if (emit == "c") {
+        backend = "c";
+    }
+    if (command == "emit" && emit == "" && !backend_set) {
+        backend = "c";
     }
     if (entries.is_empty()) {
         usage();
@@ -1069,33 +1147,14 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         usage();
         return Err(io_error(f"unknown command `{command}`"));
     }
-    let generated = cgen.generate(caps, prog, runtime, inout ctx);
-    let source = generated.source;
-    if (ctx.failed) {
-        eprint(diag.render(ctx));
-        return Err(io_error("code generation failed"));
-    }
-    var cpath = out;
-    if (command == "build" || command == "run" || backend == "llvm") {
-        cpath = f"{out}.c";
-    }
-    if (command == "build" && emit == "c") {
-        cpath = out;
-    }
-    match (write_file(caps, cpath, source)) {
-        Ok(_) => {
-        },
-        Err(error) => {
-            return Err(error);
-        },
-    }
-    print(f"wrote {cpath} ({source.len()} bytes)");
     if (backend == "llvm") {
-        if (!generated.cxx.is_empty()) {
-            return Err(io_error("LLVM backend does not support C++ foreign sources"));
+        let generated = llvmgen.generate(caps, prog, runtime, inout ctx);
+        if (ctx.failed) {
+            eprint(diag.render(ctx));
+            return Err(io_error("code generation failed"));
         }
         if (command == "emit" || emit == "llvm") {
-            match (emit_llvm(caps, cc, out, cpath, generated.libs)) {
+            match (write_file(caps, out, generated.ir)) {
                 Ok(_) => {
                 },
                 Err(error) => {
@@ -1105,28 +1164,57 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             print(f"wrote {out} (LLVM IR)");
             return Ok(());
         }
-        if (command == "build" || command == "run") {
-            match (build_llvm(caps, cc, out, cpath, generated.libs)) {
-                Ok(_) => {
-                },
-                Err(error) => {
-                    return Err(error);
-                },
-            }
-            print(f"built {out} (LLVM)");
-        }
-    } else if (command == "build" || command == "run") {
-        if (emit == "c") {
-            return Ok(());
-        }
-        match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
+        let ir_path = f"{out}.ll";
+        match (write_file(caps, ir_path, generated.ir)) {
             Ok(_) => {
             },
             Err(error) => {
                 return Err(error);
             },
         }
-        print(f"built {out}");
+        match (build_llvm_native(caps, cc, out, ir_path, runtime, generated.libs, generated.c_sources, generated.cxx_sources)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        print(f"built {out} (LLVM)");
+    } else {
+        let generated = cgen.generate(caps, prog, runtime, inout ctx);
+        let source = generated.source;
+        if (ctx.failed) {
+            eprint(diag.render(ctx));
+            return Err(io_error("code generation failed"));
+        }
+        var cpath = out;
+        if (command == "build" || command == "run") {
+            cpath = f"{out}.c";
+        }
+        if (command == "build" && emit == "c") {
+            cpath = out;
+        }
+        match (write_file(caps, cpath, source)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        print(f"wrote {cpath} ({source.len()} bytes)");
+        if (command == "build" || command == "run") {
+            if (emit == "c") {
+                return Ok(());
+            }
+            match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            print(f"built {out}");
+        }
     }
     if (command == "run") {
         let run_result = match (caps.proc.run(out, [])) {

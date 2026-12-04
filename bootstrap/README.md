@@ -2,10 +2,12 @@
 
 This directory contains a **compiler written in Cerulean**. It parses,
 loads modules, resolves names, performs conservative semantic checks, and
-emits portable C linked against the checked-in dynamic runtime in
-`compiler/ceru/runtime/`. It also supports native C and C++ foreign modules,
-closures, native test/property harnesses, directory applications, and
-`pkg-config` link discovery.
+emits either textual LLVM IR or portable C, both linked against the checked-in
+dynamic runtime in `compiler/ceru/runtime/`. `build`/`run` use the LLVM IR
+backend (`llc` + host linker) by default; `--backend c` selects the C emitter,
+which remains the bootstrap fixpoint reference. It also supports native C and
+C++ foreign modules, closures, native test/property harnesses, directory
+applications, and `pkg-config` link discovery.
 
 The compiler's own module graph includes `std.collections`, `std.path`, and
 `std.text`, so the fixpoint exercises standard-library source compilation as
@@ -41,25 +43,28 @@ From the repository root:
 # Check a program with the bootstrap compiler.
 ./build/bootstrap/ceru-self0 check examples/hello.ceru
 
-# Emit C, or emit C and invoke cc through the Proc capability.
+# Emit C, emit LLVM IR, or build a native executable (LLVM by default).
 ./build/bootstrap/ceru-self0 emit examples/hello.ceru --out build/bootstrap/hello.c
+./build/bootstrap/ceru-self0 build examples/hello.ceru --emit llvm --out build/bootstrap/hello.ll
 ./build/bootstrap/ceru-self0 build examples/hello.ceru --out build/bootstrap/hello
 ./build/bootstrap/ceru-self0 run examples/hello.ceru
 ./build/bootstrap/ceru-self0 test examples/contracts.ceru --out build/bootstrap/contracts
 ./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio
 ./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc
 
-# Rebuild the compiler with itself and verify the fixpoint.
-./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --out build/bootstrap/stage1
-./build/bootstrap/stage1 build bootstrap/src/main.ceru --out build/bootstrap/stage2
+# Rebuild the compiler with itself and verify the C fixpoint.
+./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage1
+./build/bootstrap/stage1 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage2
 cmp build/bootstrap/stage1.c build/bootstrap/stage2.c
 ```
 
 A third stage is optional extra evidence; the conformance requirement is the
-stage-1/stage-2 comparison.
+stage-1/stage-2 comparison. The fixpoint is defined on the C backend, so the
+stage builds pass `--backend c` explicitly.
 
 The full script builds and checks the fixpoint, then installs the stage-2
-binary as `build/selfhost/ceru-self`:
+binary as `bootstrap/build/ceru-self` and mirrors it to
+`build/selfhost/ceru-self` for `./ceru` routing:
 
 ```bash
 bootstrap/bootstrap.sh
@@ -108,9 +113,12 @@ The bootstrap profile (`B0`) supports:
 - directory entries containing several modules and application `src/` trees;
 - native `run` and `test` commands, including deterministic property sampling
   and native `FakeFs`;
-- a clang-backed LLVM path: `--backend llvm` emits LLVM IR and links it, and
-  `--emit llvm` writes the IR; clang must be on `PATH` or supplied with
-  `--cc`;
+- a self-hosted textual LLVM IR backend: `build`/`run` emit IR, assemble it
+  with `llc`, and link the runtime plus foreign C/C++ objects with the host
+  toolchain; `--emit llvm` writes the IR. The C backend remains available with
+  `--backend c`. Programs without a `main` are rejected with `E0806`; inline
+  assembly, Rust/assembly foreign modules, and other non-C/C++ foreign ABIs are
+  rejected with `E0809`, matching the reference LLVM backend;
 - a JSON-RPC `agent` subset with `check`, `verify`, `valid_next`, `capabilities`, and `context` methods and JSONL responses;
 - a canonical `fmt` command over files and directories, including `--check`
   and `--json`; a `verify` report over files and directories that gates
@@ -182,6 +190,11 @@ expected catalog codes.
 Computer Language Benchmarks Game tasks, nine systems kernels, and three
 compiler workloads, all compiled by the self-hosted compiler. The checked-in
 report is [`../benchmark/native/results/latest.md`](../benchmark/native/results/latest.md).
+`benchmark/comparative/` runs the same 19 workloads against the ten major
+general-purpose languages plus Cerulean. Its checked-in result is
+[`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md);
+the self-hosted C backend is roughly 28–34x slower than Rust/C++/C/Go on the
+geometric mean, so this bootstrap profile is not a native-performance claim.
 `benchmark/compiler/` separately measures check, emit, examples, application
 builds, tests, runtime kernels, and the stage-1/stage-2 fixpoint; see
 [`../benchmark/compiler/README.md`](../benchmark/compiler/README.md).

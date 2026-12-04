@@ -10,6 +10,12 @@
 > November 2026 TIOBE index plus Cerulean, validates every checksum, and
 > publishes per-language medians and geometric-mean slowdown.
 >
+> The comparative result is not a runtime win. The self-hosted C backend is
+> about 28–34x slower than Rust, C++, C, and Go on the geometric mean; the
+> reference LLVM pipeline is measured separately by `run_benchmarks.py` and is
+> near the C/Rust point estimate. See
+> [`comparative/results/latest.md`](comparative/results/latest.md).
+>
 > This file documents the older C/C++/Rust microbenchmark retained for the
 > `spec/13-evaluation.md` runtime-dominance experiment. Its baselines are not
 > part of the native comprehensive suite.
@@ -194,15 +200,18 @@ The generated summary reports the geometric mean of `Cerulean median / best
 C or Rust median` over runtime domains. Startup and build time are reported
 separately and do not enter that geometric mean.
 
-A separate run of the same suite with the **self-hosted C backend** is checked
-in as [`results/selfhost-latest.md`](results/selfhost-latest.md) and
+A separate legacy run of the same nine systems domains with the **self-hosted
+C backend** is checked in as
+[`results/selfhost-latest.md`](results/selfhost-latest.md) and
 [`results/selfhost-latest.json`](results/selfhost-latest.json). It validates
 every checksum but measures a dynamic-value C backend, not the LLVM runtime
 profile; its geometric mean is roughly 12× the best baseline and therefore
-**does not pass** the §13 runtime target. The checked-in `latest` report remains
-the LLVM-profile result. This gap is the main reason the self-hosted compiler
-is not yet a drop-in replacement for the reference compiler's performance
-profile.
+**does not pass** the §13 runtime target. The newer 19-workload
+[`comparative`](comparative/) suite is the current major-language record and
+reports a 28–34x gap against Rust/C++/C/Go. Both self-hosted results are
+bootstrap-runtime measurements; the checked-in `latest` report remains the
+LLVM-profile result. This gap is the main reason the self-hosted compiler is
+not yet a drop-in replacement for the reference compiler's performance profile.
 
 ## Self-hosted compiler benchmarks
 

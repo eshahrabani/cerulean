@@ -279,6 +279,10 @@ If the interval crosses the target or parity, do not describe the pass as an
 established overall win. If the target is not met, report the failure; do not
 drop slow kernels or substitute a weaker baseline.
 
+This target applies to the **reference LLVM pipeline**, not to the self-hosted
+bootstrap C backend. The self-hosted backend is measured by §13.10.5; it MUST
+NOT be substituted for the §13.10.3 result or described as meeting the target.
+
 ### 13.10.4 Cerulean-native comprehensive profile
 
 A separate profile measures the Cerulean implementation itself, without
@@ -325,7 +329,12 @@ languages, JIT warmup, regex-engine differences, and non-comparable build
 totals MUST be disclosed.
 
 The comparative profile is a performance record, not a CADS or
-runtime-dominance result. The checked-in runner, schema, and results are
+runtime-dominance result. At the 2026-12 snapshot the self-hosted C backend
+reported a geometric-mean ratio of about 0.029–0.036 against Rust, C++, C, and
+Go, i.e. roughly 28–34x slower, while Python was 1.159x (slower than Cerulean
+on the geometric mean but faster on all ten Benchmarks Game kernels). Those
+numbers are evidence of a bootstrap-runtime gap, not of runtime dominance.
+The checked-in runner, schema, and results are
 `benchmark/comparative/run_comparative_benchmarks.py`,
 `benchmark/comparative/report.schema.json`, and
 `benchmark/comparative/results/latest.{json,md}`.

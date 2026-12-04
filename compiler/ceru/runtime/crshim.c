@@ -214,13 +214,44 @@ CrH crh_call_builtin(const char *name, CrH *args, size_t argc) {
     free(values);
     return crh_box(out);
 }
+typedef void *(*CrHMethodFn)(void *recv, void **args, size_t argc);
+#define CRH_METHOD_CAP 512
+static CrHMethodFn crh_method_fns[CRH_METHOD_CAP];
+static const char *crh_method_types[CRH_METHOD_CAP];
+static const char *crh_method_names[CRH_METHOD_CAP];
+static size_t crh_method_count = 0;
+
+void crh_register_method(const char *type, const char *name, void *fn) {
+    if (crh_method_count < CRH_METHOD_CAP) {
+        crh_method_types[crh_method_count] = type;
+        crh_method_names[crh_method_count] = name;
+        crh_method_fns[crh_method_count] = (CrHMethodFn)fn;
+        crh_method_count++;
+    }
+}
+
+static CrH crh_dispatch_handle_method(CrH receiver, const char *name, CrH *args, size_t argc) {
+    if (!receiver || receiver->tag != CR_OBJ || !receiver->u.obj->type) return NULL;
+    for (size_t i = 0; i < crh_method_count; i++) {
+        if (strcmp(crh_method_types[i], receiver->u.obj->type) != 0) continue;
+        if (strcmp(crh_method_names[i], name) != 0) continue;
+        void *out = crh_method_fns[i](receiver, (void **)args, argc);
+        return out ? (CrH)out : crh_unit();
+    }
+    return NULL;
+}
+
 CrH crh_call_method(CrH receiver, const char *name, CrH *args, size_t argc) {
+    CrH handled = crh_dispatch_handle_method(receiver, name, args, argc);
+    if (handled) return handled;
     CrValue *values = crh_values(args, argc);
     CrValue out = cr_call_method(receiver ? *receiver : cr_unit(), name, values, argc);
     free(values);
     return crh_box(out);
 }
 CrH crh_optional_method(CrH receiver, const char *name, CrH *args, size_t argc) {
+    CrH handled = crh_dispatch_handle_method(receiver, name, args, argc);
+    if (handled) return handled;
     CrValue *values = crh_values(args, argc);
     CrValue out = cr_optional_method(receiver ? *receiver : cr_unit(), name, values, argc);
     free(values);
@@ -267,6 +298,16 @@ int crh_main_status(CrH result) {
     CrValue payload = result->u.obj->len ? result->u.obj->fields[0] : cr_unit();
     CrStr *rendered = cr_render(payload);
     fprintf(stderr, "\nerror: %s\n", rendered->data);
+    return 1;
+}
+
+int crh_main_status_stdout(CrH result) {
+    if (!result || result->tag != CR_OBJ || strcmp(result->u.obj->type, "Result") != 0)
+        return 0;
+    if (strcmp(result->u.obj->variant, "Ok") == 0) return 0;
+    CrValue payload = result->u.obj->len ? result->u.obj->fields[0] : cr_unit();
+    CrStr *rendered = cr_render(payload);
+    printf("\nerror: %s", rendered->data);
     return 1;
 }
 

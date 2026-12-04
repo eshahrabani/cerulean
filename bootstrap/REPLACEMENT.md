@@ -24,11 +24,11 @@ Python compiler for that operation.
 | C/C++ foreign modules | implemented | includes, code, links, pkg-config, wrappers |
 | foreign Rust/assembly, inline asm | **missing** | `E0809` |
 | C backend | implemented | dynamic `CrValue` runtime |
-| LLVM backend / release profile | partial | clang-backed C→LLVM IR pipeline for `--backend llvm`/`--emit llvm`; runtime dominance still fails with the dynamic runtime |
+| LLVM backend / release profile | implemented for the bootstrap corpus | self-hosted textual LLVM IR for `--backend llvm`/`--emit llvm`, assembled by `llc` and linked with the runtime plus foreign C/C++ objects; default for `build`/`run`; runtime-dominance measurements remain open with the dynamic runtime |
 | WASM backend | **missing** | no self-hosted WASM emitter |
 | deterministic C fixpoint | implemented | `stage1.c == stage2.c` |
 | `check --json` | implemented subset | schema-valid; spans use zero byte offsets |
-| `build`, `run`, `test` | implemented | native C backend |
+| `build`, `run`, `test` | implemented | native LLVM backend by default with `--backend c` retained; tests use the C harness |
 | `./ceru` routing | implemented for compiler commands | `check`, `build`, `run`, `test`, `agent`, `fmt`, and `verify` execute the installed self-hosted binary for their supported flags. Non-compiler tooling (`fix`, `explain`, `caps`, `context`, `impact`, `audit`, package commands, checkpoints) remains in the reference CLI. |
 | `verify` | implemented | per-file and directory verification, format gate, aggregate checks, per-source native test harnesses, schema-valid `cerulean.verify.v1`; certificate remains `null` |
 | `fmt` | implemented | canonical self-hosted formatter: trailing whitespace, leading tabs, brace-consistent two-space indentation, final newline; `--check`, `--json`, files and directories. The Python layout oracle is not invoked. |
@@ -40,7 +40,7 @@ Python compiler for that operation.
 
 - Compiler core commands are self-host-only when installed; unsupported core
   flags are rejected rather than delegated to Python.
-- The bootstrap fixpoint is 14 modules, 429 functions, and 1,401,078 generated
+- The bootstrap fixpoint is 15 modules, 520 functions, and 1,763,916 generated
   C bytes; stage 1 and stage 2 are byte-identical.
 - The self-hosted checker covers `@cfg` activity filtering, `is`-narrowing,
   private cross-module calls and missing
@@ -57,12 +57,19 @@ Python compiler for that operation.
   systems kernels, 3 compiler workloads) is Cerulean-only and is run with the
   self-hosted compiler. Results are checked in under
   `benchmark/native/results/`.
+- The major-language comparative suite runs the same 19 workloads against the
+  top-ten general-purpose TIOBE languages plus Cerulean. It currently measures
+  the self-hosted C backend about 28–34x slower than Rust, C++, C, and Go on the
+  geometric mean. This is a bootstrap-runtime gap, not the reference LLVM
+  target; results are checked in under `benchmark/comparative/results/`.
 
 Remaining before the Python reference implementation can be retired entirely:
 non-compiler tooling commands (`fix`, `explain`, `caps`, `context`, `impact`,
-`audit`, package management, checkpoints), a self-hosted LLVM/DOM backend with
-a runtime-dominance result, generic-bound checking, and general
-interprocedural view-escape analysis. These are declared, not hidden.
+`audit`, package management, checkpoints), runtime-dominance measurements for
+the self-hosted LLVM backend, generic-bound checking, and general
+interprocedural view-escape analysis. The measured 28–34x bootstrap runtime gap
+is an explicit performance obligation, not a hidden claim. These are declared,
+not hidden.
 
 ## Benchmarks
 
@@ -73,12 +80,18 @@ the self-hosted compiler. The checked-in report is
 `benchmark/native/results/latest.{json,md}` and validates against
 `benchmark/native/report.schema.json`.
 
+The major-language comparison is `benchmark/comparative/`: the same 19
+workloads in Cerulean and the top-ten general-purpose TIOBE languages. It
+currently reports a 0.029–0.036x geometric-mean ratio for the self-hosted C
+backend against Rust, C++, C, and Go (28–34x slower), and a 1.159x ratio for
+Python. The report is `benchmark/comparative/results/latest.{json,md}`.
+
 The compiler suite under `benchmark/compiler/` separately measures checking,
 emission, application builds, tests, runtime kernels, and the stage-1/stage-2
 fixpoint. The older cross-language microbenchmark under `benchmark/` remains
-the `spec/13-evaluation.md` runtime-dominance experiment; it is not part of the
-Cerulean-only comprehensive suite and its baselines are not included in the
-native reports.
+the `spec/13-evaluation.md` §13.10.3 reference-LLVM experiment; it is not part
+of the Cerulean-only comprehensive suite and its baselines are not included in
+the native reports.
 
 A replacement release must publish both reports and must not replace the
 LLVM-profile `benchmark/results/latest.*` numbers with the self-hosted C

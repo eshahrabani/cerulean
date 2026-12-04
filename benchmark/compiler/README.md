@@ -8,8 +8,13 @@ kernels, running contract tests, building the GUI and VLC applications, and
 proving the stage-1/stage-2 C fixpoint.
 
 These measurements are descriptive compiler infrastructure. They are not the
-runtime-dominance contract in [`spec/13-evaluation.md`](../../spec/13-evaluation.md);
-runtime performance is measured separately by `benchmark/run_benchmarks.py`.
+runtime-dominance contract in [`spec/13-evaluation.md`](../../spec/13-evaluation.md).
+Runtime performance has two separate records: `benchmark/run_benchmarks.py`
+measures the reference LLVM pipeline against C/C++/Rust, and
+`benchmark/comparative/` measures the self-hosted C backend against the ten
+major general-purpose languages. The comparative result currently shows the
+self-hosted C backend roughly 28–34x slower than Rust/C++/C/Go on the geometric
+mean; it is not a substitute for the reference runtime target.
 
 ## Build the measured compiler
 

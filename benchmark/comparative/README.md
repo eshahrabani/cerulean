@@ -5,7 +5,26 @@ nine systems workloads in Cerulean and in the ten general-purpose languages at
 the top of the November 2026 TIOBE index. It is the cross-language companion
 to the Cerulean-only suite in [`../native/`](../native/), not a replacement for
 the CADS evaluation in [`../../spec/13-evaluation.md`](../../spec/13-evaluation.md)
-§13.10.
+§13.10. It is also **not** the §13.10.3 reference-LLVM runtime target; the
+legacy [`../run_benchmarks.py`](../run_benchmarks.py) suite measures that target
+separately.
+
+## Why run a comparison if Cerulean is slower?
+
+Because a performance claim that is not measured is marketing. The comparison
+answers four questions:
+
+- how far the self-hosted C backend is from native C/C++/Rust/Go;
+- which workloads are dominated by runtime representation versus language
+  features;
+- whether Cerulean is usable relative to interpreted languages such as Python,
+  PHP, and R;
+- whether a claimed optimization actually moves the ratio.
+
+The current answer is that Cerulean is not a native-performance language yet.
+Its case is safety, authority, contracts, C ABI reachability, and the agent
+compiler protocol; [`../../spec/14-comparison.md`](../../spec/14-comparison.md)
+§14.6 states when that tradeoff does and does not make sense.
 
 ## Language set
 
