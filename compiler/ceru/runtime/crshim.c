@@ -181,6 +181,10 @@ CrH crh_enum_new(const char *type, const char *variant, size_t len,
 CrH crh_field(CrH base, const char *name) {
     return crh_box(cr_field(base ? *base : cr_unit(), name));
 }
+int crh_map_get_into(CrH handle, CrH key, CrH out) {
+    if (!handle || !key || !out) return 0;
+    return cr_map_get_value(*handle, *key, out);
+}
 CrH crh_optional_field(CrH base, const char *name) {
     return crh_box(cr_optional_field(base ? *base : cr_unit(), name));
 }

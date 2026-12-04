@@ -2005,6 +2005,9 @@ fn emit_get_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: in
     let done = new_label(inout g, "get_done_");
     let base_chk = new_label(inout g, "get_base_");
     let bytes_chk = new_label(inout g, "get_byteschk_");
+    let map_chk = new_label(inout g, "get_mapchk_");
+    let map_meta = new_label(inout g, "get_map_");
+    let map_none = new_label(inout g, "get_mapnone_");
     let index_chk = new_label(inout g, "get_type_");
     let idx_ok = new_label(inout g, "get_idx_");
     let kind = new_label(inout g, "get_kind_");
@@ -2029,7 +2032,7 @@ fn emit_get_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: in
     label_at(inout g, bytes_chk);
     let isbytes = fresh(inout g, "gby");
     g.body.push(f"  {isbytes} = icmp eq i32 {btag}, 6");
-    cond_br(inout g, isbytes, index_chk, slow);
+    cond_br(inout g, isbytes, index_chk, map_chk);
     label_at(inout g, index_chk);
     let itag = load_typed(inout g, "i32", index, 0);
     let isint = fresh(inout g, "git");
@@ -2081,6 +2084,19 @@ fn emit_get_coalesce(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: in
     let bwide = fresh(inout g, "gbw");
     g.body.push(f"  {bwide} = zext i8 {bval} to i64");
     bin_store_i64(inout g, slot, bwide);
+    br(inout g, done);
+    label_at(inout g, map_chk);
+    let ismap = fresh(inout g, "gmp");
+    g.body.push(f"  {ismap} = icmp eq i32 {btag}, 14");
+    cond_br(inout g, ismap, map_meta, slow);
+    label_at(inout g, map_meta);
+    let found = call(inout g, "i32", "crh_map_get_into", f"ptr {receiver}, ptr {index}, ptr {slot}");
+    let hitmap = fresh(inout g, "gmph");
+    g.body.push(f"  {hitmap} = icmp ne i32 {found}, 0");
+    cond_br(inout g, hitmap, done, map_none);
+    label_at(inout g, map_none);
+    let map_right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
+    copy_value(inout g, map_right, slot);
     br(inout g, done);
     label_at(inout g, slow);
     let opt = call(inout g, "ptr", "crh_call_method", f"ptr {receiver}, ptr {method}, ptr {args_arr}, i64 1");
@@ -3147,6 +3163,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_enum_new", "ptr, ptr, i64, ptr, ptr");
     declare(inout g, "ptr", "crh_field", "ptr, ptr");
     declare(inout g, "void", "crh_field_into", "ptr, ptr, ptr");
+    declare(inout g, "i32", "crh_map_get_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_optional_field", "ptr, ptr");
     declare(inout g, "void", "crh_optional_field_into", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_field_ptr", "ptr, ptr");

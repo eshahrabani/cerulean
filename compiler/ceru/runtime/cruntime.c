@@ -2185,6 +2185,19 @@ static int i64map_get(CrMap *m, long long key, long long *out) {
     return 1;
 }
 
+int cr_map_get_value(CrValue map, CrValue key, CrValue *out) {
+    if (map.tag != CR_MAP) return 0;
+    CrMap *m = map.u.map;
+    if (m->mode) {
+        if (key.tag != CR_INT) return 0;
+        long long value = 0;
+        if (!i64map_get(m, key.u.i, &value)) return 0;
+        *out = cr_int(value);
+        return 1;
+    }
+    return map_get(m, key, out);
+}
+
 int cr_map_i64_get(CrMap *map, long long key, long long *out) {
     if (map->mode) return i64map_get(map, key, out);
     CrValue value;
