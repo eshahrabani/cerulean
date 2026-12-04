@@ -770,7 +770,7 @@ static CrValue *obj_field_ptr(CrValue *base, const char *name) {
     }
     if (o->names != NULL) {
         for (size_t i = 0; i < o->len; i++) {
-            if (strcmp(o->names[i], name) == 0) return &o->fields[i];
+            if (o->names[i] == name || strcmp(o->names[i], name) == 0) return &o->fields[i];
         }
     }
     cr_fail("R0007", "object `%s` has no field `%s`", o->type, name);

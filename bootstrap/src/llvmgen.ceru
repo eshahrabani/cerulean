@@ -49,13 +49,15 @@ struct IrGen {
     old_keys: List[Text],
     old_cells: List[Text],
     stack_values: List[Text],
+    text_keys: List[Text],
+    text_syms: List[Text],
     loops: List[LoopCtx],
     method_regs: List[Text],
     method_no: usize,
 }
 
 fn new_gen() -> IrGen {
-    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0 };
+    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0 };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -322,7 +324,17 @@ fn global_bytes(g: inout IrGen, data: Bytes) -> Text {
 }
 
 fn global_text(g: inout IrGen, text: Text) -> Text {
-    return global_bytes(inout g, text.bytes());
+    var i: usize = 0;
+    while (i < g.text_keys.len()) {
+        if ((g.text_keys.get(i) ?? "") == text) {
+            return g.text_syms.get(i) ?? "";
+        }
+        i += 1;
+    }
+    let sym = global_bytes(inout g, text.bytes());
+    g.text_keys.push(text);
+    g.text_syms.push(sym);
+    return sym;
 }
 
 fn global_names(g: inout IrGen, names: List[Text]) -> Text {
