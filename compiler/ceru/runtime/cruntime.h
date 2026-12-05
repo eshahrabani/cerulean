@@ -47,6 +47,7 @@ typedef struct CrTask CrTask;
 struct CrStr {
     size_t len;
     char *data;
+    CrValue *bytes_cache;
 };
 
 struct CrBytes {

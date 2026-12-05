@@ -137,7 +137,6 @@ typedef struct {
     CrValue *value;
 } CrTextCacheEntry;
 static _Thread_local CrTextCacheEntry cr_hash_cache[CR_TEXT_CACHE_SIZE];
-static _Thread_local CrTextCacheEntry cr_bytes_cache[CR_TEXT_CACHE_SIZE];
 static _Thread_local CrTextCacheEntry cr_text_handle_cache[CR_TEXT_CACHE_SIZE];
 
 static size_t text_cache_slot(CrStr *str) {
@@ -187,6 +186,7 @@ static CrStr *cr_str_alloc(const char *data, size_t len) {
     s->data = (char *)cr_obj_alloc(len + 1);
     if (len) memcpy(s->data, data, len);
     s->data[len] = '\0';
+    s->bytes_cache = NULL;
     return cr_intern_insert(s);
 }
 
@@ -247,8 +247,23 @@ static int valid_utf8(const unsigned char *data, size_t len);
 
 int cr_text_from_utf8(CrValue v, CrValue *out) {
     if (v.tag != CR_BYTES) return 0;
-    if (!valid_utf8(v.u.bytes->data, v.u.bytes->len)) return 0;
-    *out = cr_text_len((const char *)v.u.bytes->data, v.u.bytes->len);
+    unsigned char *data = v.u.bytes->data;
+    size_t len = v.u.bytes->len;
+    if (len <= CR_INTERN_MAX_LEN) {
+        int ascii = 1;
+        for (size_t i = 0; i < len; i++) {
+            if (data[i] & 0x80) { ascii = 0; break; }
+        }
+        if (ascii) {
+            CrStr *hit = cr_intern_lookup((const char *)data, len);
+            if (hit) {
+                *out = cr_text_str(hit);
+                return 1;
+            }
+        }
+    }
+    if (!valid_utf8(data, len)) return 0;
+    *out = cr_text_len((const char *)data, len);
     return 1;
 }
 
@@ -256,6 +271,7 @@ CrValue cr_text_owned(char *data, size_t len) {
     CrStr *s = (CrStr *)cr_obj_alloc(sizeof(CrStr));
     s->len = len;
     s->data = data;
+    s->bytes_cache = NULL;
     return cr_text_str(s);
 }
 
@@ -307,14 +323,12 @@ CrValue *cr_text_handle_cached(CrStr *str) {
 CrValue *cr_text_bytes_cached(CrValue value) {
     if (value.tag != CR_TEXT) return NULL;
     CrStr *str = value.u.str;
-    size_t slot = text_cache_slot(str);
-    CrTextCacheEntry *entry = &cr_bytes_cache[slot];
-    if (entry->key == str) return entry->value;
-    CrValue *view = (CrValue *)cr_obj_alloc(sizeof(CrValue));
-    *view = cr_bytes_view((const unsigned char *)str->data, str->len);
-    entry->value = view;
-    entry->key = str;
-    return view;
+    if (str->bytes_cache == NULL) {
+        CrValue *view = (CrValue *)cr_obj_alloc(sizeof(CrValue));
+        *view = cr_bytes_view((const unsigned char *)str->data, str->len);
+        str->bytes_cache = view;
+    }
+    return str->bytes_cache;
 }
 
 CrValue cr_seq_new(void) {
