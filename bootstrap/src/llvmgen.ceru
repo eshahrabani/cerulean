@@ -4474,8 +4474,34 @@ fn emit_method_receiver(g: inout IrGen, prog: ast.Program, callee: ast.Ex) -> Te
     return value;
 }
 
-fn emit_push_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, receiver: Text, receiver_ty: Text, mname: Text, call_ex: ast.Ex, known_i64: bool) -> Text {
+fn emit_push_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, receiver: Text, receiver_ty: Text, mname: Text, call_ex: ast.Ex, known_i64: bool, known_stack: bool) -> Text {
     let value_ex = call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col);
+    if (known_stack && receiver_ty == "Bytes" && raw_type_of(g, mod, prog, idx, value_ex) == "int") {
+        let raw_val = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, value_ex, "int");
+        let bytes = load_typed(inout g, "ptr", receiver, 8);
+        let len = load_typed(inout g, "i64", bytes, 0);
+        let cap = load_typed(inout g, "i64", bytes, 16);
+        let full = fresh(inout g, "pbsfull");
+        g.body.push(f"  {full} = icmp ult i64 {len}, {cap}");
+        let grow_l = new_label(inout g, "pbs_grow_");
+        let store_l = new_label(inout g, "pbs_store_");
+        cond_br(inout g, full, store_l, grow_l);
+        label_at(inout g, grow_l);
+        call(inout g, "void", "crh_bytes_grow", f"ptr {receiver}");
+        br(inout g, store_l);
+        label_at(inout g, store_l);
+        let bp = load_typed(inout g, "ptr", receiver, 8);
+        let bl = load_typed(inout g, "i64", bp, 0);
+        let data = load_typed(inout g, "ptr", bp, 8);
+        let addr = addr_offset(inout g, data, bl);
+        let b8 = fresh(inout g, "pbs8");
+        g.body.push(f"  {b8} = trunc i64 {raw_val} to i8");
+        g.body.push(f"  store i8 {b8}, ptr {addr}");
+        let next = fresh(inout g, "pbsn");
+        g.body.push(f"  {next} = add i64 {bl}, 1");
+        store_typed(inout g, "i64", bp, 0, next);
+        return unit(inout g);
+    }
     if (known_i64 && receiver_ty == "List[i64]" && raw_type_of(g, mod, prog, idx, value_ex) == "int") {
         let raw_val = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, value_ex, "int");
         let seq = load_typed(inout g, "ptr", receiver, 8);
@@ -5229,7 +5255,8 @@ fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     if (mname == "push" && call_ex.args.len() == 1) {
         let first = callee.names.get(0) ?? "";
         let known_i64 = callee.names.len() == 2 && lookup_binding(g, first) >= 0 && is_i64_list_binding(g, first) && recv_ty == "List[i64]";
-        return emit_push_fast(inout g, mod, prog, idx, inout ctx, receiver, recv_ty, mname, call_ex, known_i64);
+        let known_stack = callee.names.len() == 2 && list_has_text(g.stack_bytes, first);
+        return emit_push_fast(inout g, mod, prog, idx, inout ctx, receiver, recv_ty, mname, call_ex, known_i64, known_stack);
     }
     if (mname == "set" && call_ex.args.len() == 2) {
         let first = callee.names.get(0) ?? "";
