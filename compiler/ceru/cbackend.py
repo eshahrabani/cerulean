@@ -717,16 +717,20 @@ class CGenerator:
             return f"cr_text_len({_c_string(expr.value)}, {len(expr.value.encode('utf-8'))})"
         if isinstance(expr, ast.FStringLit):
             out = self.fresh("fstr")
-            lines = ["({", f"CrValue {out} = cr_text(\"\");"]
+            pieces: list[str] = []
             for part in expr.parts:
                 if isinstance(part, str):
                     text = decode_escapes(part)
-                    piece = f"cr_text_len({_c_string(text)}, {len(text.encode('utf-8'))})"
+                    pieces.append(f"cr_text_len({_c_string(text)}, {len(text.encode('utf-8'))})")
                 else:
-                    piece = self.emit_expr(part)
-                tmp = self.fresh("fpart")
-                lines.append(f"CrValue {tmp} = {piece};")
-                lines.append(f"{out} = cr_concat({out}, {tmp});")
+                    pieces.append(self.emit_expr(part))
+            lines = ["({"]
+            if not pieces:
+                lines.append(f"CrValue {out} = cr_text_len(\"\", 0);")
+            else:
+                joined = ", ".join(pieces)
+                lines.append(f"CrValue {out}_parts[{len(pieces)}] = {{{joined}}};")
+                lines.append(f"CrValue {out} = cr_concat_parts({len(pieces)}, {out}_parts);")
             lines.append(f"{out};")
             lines.append("})")
             return "\n".join(lines)
@@ -778,6 +782,8 @@ class CGenerator:
         if isinstance(expr, ast.UnaryExpr):
             return self.emit_unary(expr)
         if isinstance(expr, ast.BinaryExpr):
+            if expr.op == "??":
+                return self.emit_coalesce(expr.left, expr.right)
             return self.emit_binary(expr.op, self.emit_expr(expr.left), self.emit_expr(expr.right))
         if isinstance(expr, ast.RangeExpr):
             return self.sequence(
@@ -888,6 +894,31 @@ class CGenerator:
             return self.emit_expr(info.value)
         finally:
             self.const_stack.discard(info.qualified)
+
+    def emit_coalesce(self, left_ex: ast.Expr, right_ex: ast.Expr) -> str:
+        if isinstance(left_ex, ast.CallExpr):
+            kind = getattr(left_ex, "resolved_kind", "")
+            method = getattr(left_ex, "method", None)
+            receiver = getattr(left_ex, "receiver", None)
+            if (
+                kind == "method"
+                and not isinstance(method, FnInfo)
+                and getattr(method, "name", "") == "get"
+                and len(left_ex.args) == 1
+                and receiver is not None
+            ):
+                recv = self.emit_expr(receiver)
+                idx = self.emit_expr(left_ex.args[0].expr)
+                fallback = self.emit_expr(right_ex)
+                rv = self.fresh("coal_r")
+                iv = self.fresh("coal_i")
+                ov = self.fresh("coal_v")
+                return (
+                    f"({{ CrValue {rv} = {recv}; CrValue {iv} = {idx}; "
+                    f"CrValue {ov} = cr_unit(); "
+                    f"cr_get_try({rv}, {iv}, &{ov}) ? {ov} : ({fallback}); }})"
+                )
+        return self.emit_binary("??", self.emit_expr(left_ex), self.emit_expr(right_ex))
 
     def emit_binary(self, op: str, left: str, right: str) -> str:
         if op == "&&":

@@ -33,10 +33,11 @@ pub struct Emitter {
     pub old_names: List[Text],
     pub impl_count: usize,
     pub method_regs: List[Text],
+    pub user_get: bool,
 }
 
 pub fn new_gen() -> Emitter {
-    return Emitter { lines: List.new(), tmp: 0, label: 0, bindings: List.new(), ret_var: "cr_ret", end_label: "cr_end", const_stack: List.new(), closure_decls: List.new(), closure_defs: List.new(), closure_count: 0, libs: List.new(), cxx: List.new(), assume_label: "", old_keys: List.new(), old_names: List.new(), impl_count: 0, method_regs: List.new() };
+    return Emitter { lines: List.new(), tmp: 0, label: 0, bindings: List.new(), ret_var: "cr_ret", end_label: "cr_end", const_stack: List.new(), closure_decls: List.new(), closure_defs: List.new(), closure_count: 0, libs: List.new(), cxx: List.new(), assume_label: "", old_keys: List.new(), old_names: List.new(), impl_count: 0, method_regs: List.new(), user_get: false };
 }
 
 pub struct Generated {
@@ -1178,8 +1179,28 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return "cr_unit()";
     }
     if (e.kind == "binary") {
-        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let left_ex = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let right_ex = e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col);
+        if (e.op == "??" && !g.user_get && left_ex.kind == "call" && left_ex.args.len() == 1) {
+            let callee = left_ex.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            if (callee.kind == "path" && callee.names.len() >= 2 && (callee.names.get(callee.names.len() - 1) ?? "") == "get") {
+                var recv_ex = ast.new_ex("path", e.line, e.col);
+                var ri: usize = 0;
+                while (ri + 1 < callee.names.len()) {
+                    recv_ex.names.push(callee.names.get(ri) ?? "");
+                    ri += 1;
+                }
+                let recv = emit_expr(inout g, mod, prog, idx, inout ctx, recv_ex);
+                let idxv = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex.args.get(0) ?? ast.new_ex("unit", e.line, e.col));
+                let fallback = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
+                let rv = fresh(inout g, "coal_r");
+                let iv = fresh(inout g, "coal_i");
+                let ov = fresh(inout g, "coal_v");
+                return f"({{ CrValue {rv} = {recv}; CrValue {iv} = {idxv}; CrValue {ov} = cr_unit(); cr_get_try({rv}, {iv}, &{ov}) ? {ov} : ({fallback}); }})";
+            }
+        }
+        let left = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex);
+        let right = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
         if (e.op == "&&") {
             let tmp = fresh(inout g, "and");
             return f"({{ int {tmp} = cr_truth({left}); cr_bool({tmp} && cr_truth({right})); }})";
@@ -2047,6 +2068,22 @@ fn emit_test_main(g: inout Emitter, prog: ast.Program) {
 fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout diag.Ctx, test_mode: bool) -> Generated {
     let idx = index.build(prog);
     var g = new_gen();
+    for (mod in prog.modules) {
+        for (impl_decl in mod.impls) {
+            for (mdecl in impl_decl.methods) {
+                if (mdecl.name == "get") {
+                    g.user_get = true;
+                }
+            }
+        }
+        for (iface in mod.interfaces) {
+            for (mdecl in iface.methods) {
+                if (mdecl.name == "get") {
+                    g.user_get = true;
+                }
+            }
+        }
+    }
     let header = read_runtime(caps, runtime_dir, "cruntime.h", inout ctx);
     let runtime_impl = read_runtime(caps, runtime_dir, "cruntime.c", inout ctx);
     if (ctx.failed) {

@@ -121,6 +121,16 @@ void crh_concat_into(CrH left, CrH right, CrH out) {
     *out = cr_concat(left ? *left : cr_unit(), right ? *right : cr_unit());
 }
 
+CrH crh_concat_parts(CrH *parts, size_t count) {
+    CrValue buf[16];
+    CrValue *values = count <= 16 ? buf : (CrValue *)malloc(sizeof(CrValue) * count);
+    if (!values) cr_fail("R0007", "out of memory");
+    for (size_t i = 0; i < count; i++) values[i] = parts[i] ? *parts[i] : cr_unit();
+    CrValue out = cr_concat_parts(count, values);
+    if (values != buf) free(values);
+    return cr_text_handle_cached(out.u.str);
+}
+
 CrH crh_cell_new(CrH value) { return crh_box(value ? *value : cr_unit()); }
 CrH crh_cell_get(CrH cell) { return crh_box(cell ? *cell : cr_unit()); }
 void crh_cell_get_into(CrH cell, CrH out) { *out = cell ? *cell : cr_unit(); }
@@ -202,7 +212,13 @@ void crh_intern_static(CrStr *s) { cr_intern_register(s); }
 CrH crh_text_from_bytes(CrH value) {
     CrValue out;
     if (!value || !cr_text_from_utf8(*value, &out)) return NULL;
-    return crh_box(out);
+    return cr_text_handle_cached(out.u.str);
+}
+
+CrH crh_text_from_bytes_raw(CrH value) {
+    CrValue out;
+    if (!value || !cr_text_from_utf8(*value, &out)) return NULL;
+    return cr_text_handle_cached(out.u.str);
 }
 
 CrH crh_text_bytes(CrH value) {

@@ -138,6 +138,7 @@ typedef struct {
 } CrTextCacheEntry;
 static _Thread_local CrTextCacheEntry cr_hash_cache[CR_TEXT_CACHE_SIZE];
 static _Thread_local CrTextCacheEntry cr_bytes_cache[CR_TEXT_CACHE_SIZE];
+static _Thread_local CrTextCacheEntry cr_text_handle_cache[CR_TEXT_CACHE_SIZE];
 
 static size_t text_cache_slot(CrStr *str) {
     uintptr_t bits = (uintptr_t)str;
@@ -292,6 +293,17 @@ CrValue cr_bytes_view(const unsigned char *data, size_t len) {
     return v;
 }
 
+CrValue *cr_text_handle_cached(CrStr *str) {
+    size_t slot = text_cache_slot(str);
+    CrTextCacheEntry *entry = &cr_text_handle_cache[slot];
+    if (entry->key == str) return entry->value;
+    CrValue *handle = (CrValue *)cr_obj_alloc(sizeof(CrValue));
+    *handle = cr_text_str(str);
+    entry->value = handle;
+    entry->key = str;
+    return handle;
+}
+
 CrValue *cr_text_bytes_cached(CrValue value) {
     if (value.tag != CR_TEXT) return NULL;
     CrStr *str = value.u.str;
@@ -407,22 +419,23 @@ static CrValue cr_obj_new_impl(const char *type, const char *variant, size_t len
                               const char **names, CrValue *fields, int copy_names) {
     CrValue v = cr_unit();
     v.tag = CR_OBJ;
-    v.u.obj = (CrObj *)cr_obj_alloc(sizeof(CrObj));
-    v.u.obj->type = type;
-    v.u.obj->variant = variant ? variant : "";
-    v.u.obj->len = len;
+    CrObj *obj = (CrObj *)cr_obj_alloc(sizeof(CrObj) + sizeof(CrValue) * len);
+    v.u.obj = obj;
+    obj->type = type;
+    obj->variant = variant ? variant : "";
+    obj->len = len;
     if (names != NULL) {
         if (copy_names) {
-            v.u.obj->names = (const char **)cr_obj_alloc(sizeof(const char *) * (len ? len : 1));
-            if (len) memcpy(v.u.obj->names, names, sizeof(const char *) * len);
+            obj->names = (const char **)cr_obj_alloc(sizeof(const char *) * (len ? len : 1));
+            if (len) memcpy(obj->names, names, sizeof(const char *) * len);
         } else {
-            v.u.obj->names = names;
+            obj->names = names;
         }
     } else {
-        v.u.obj->names = NULL;
+        obj->names = NULL;
     }
-    v.u.obj->fields = (CrValue *)cr_obj_alloc(sizeof(CrValue) * (len ? len : 1));
-    if (len) memcpy(v.u.obj->fields, fields, sizeof(CrValue) * len);
+    obj->fields = (CrValue *)(obj + 1);
+    if (len) memcpy(obj->fields, fields, sizeof(CrValue) * len);
     return v;
 }
 
@@ -864,6 +877,17 @@ CrValue cr_concat(CrValue left, CrValue right) {
     buf_init(&b);
     cr_render_buf(&b, left);
     cr_render_buf(&b, right);
+    CrValue v = cr_text_len(b.data, b.len);
+    free(b.data);
+    return v;
+}
+
+CrValue cr_concat_parts(size_t count, CrValue *parts) {
+    CrBuf b;
+    buf_init(&b);
+    for (size_t i = 0; i < count; i++) {
+        cr_render_buf(&b, parts[i]);
+    }
     CrValue v = cr_text_len(b.data, b.len);
     free(b.data);
     return v;
@@ -2311,6 +2335,36 @@ static int i64map_get(CrMap *m, long long key, long long *out) {
     if (!found) return 0;
     if (out) *out = m->ivalues[slot];
     return 1;
+}
+
+int cr_get_try(CrValue recv, CrValue index, CrValue *out) {
+    if (recv.tag == CR_MAP) {
+        return cr_map_get_value(recv, index, out);
+    }
+    if (index.tag != CR_INT || index.u.i < 0) return 0;
+    size_t at = (size_t)index.u.i;
+    if (recv.tag == CR_SEQ) {
+        CrSeq *seq = recv.u.seq;
+        if (at >= seq->len) return 0;
+        *out = seq->mode ? cr_int(seq->i64_items[at]) : seq->items[at];
+        return 1;
+    }
+    if (recv.tag == CR_SLICE) {
+        if (at >= recv.u.slice.len) return 0;
+        *out = recv.u.slice.items[at];
+        return 1;
+    }
+    if (recv.tag == CR_BYTES) {
+        if (at >= recv.u.bytes->len) return 0;
+        *out = cr_int(recv.u.bytes->data[at]);
+        return 1;
+    }
+    if (recv.tag == CR_TUPLE) {
+        if (at >= recv.u.tuple->len) return 0;
+        *out = recv.u.tuple->items[at];
+        return 1;
+    }
+    return 0;
 }
 
 int cr_map_get_value(CrValue map, CrValue key, CrValue *out) {
