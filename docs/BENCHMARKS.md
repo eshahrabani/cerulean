@@ -1,60 +1,64 @@
 # Comparative benchmarks: LLVM-backed self-hosted compiler
 
-## Optimized result (2026-12-04)
+## Optimized result (2026-12-05)
 
-The compiler was subsequently optimized through the repository's autoresearch
-loop. The final 19-workload harness
-([`autoresearch.sh`](../autoresearch.sh)) compiled the current
-`bootstrap/src` source (`88fc304345d0`; compiler binary sha256
-`4f7b2745f4d3…`), then built and ran every workload through the self-hosted
-LLVM backend against live C, C++, and Rust baselines: one warmup, three timed
-rounds, one build per source, every harness checksum validated.
+The compiler was optimized through the repository's autoresearch loop. The
+current 11-language, 19-workload run used the self-hosted LLVM backend
+(compiler sha256 `9181001376ca9cb0…`) with two warmups, 21 timed rounds, and
+three builds per source; every checksum was validated before timing. Raw
+samples, intervals, source hashes, and toolchain versions are in
+[`optimized-latest.md`](../benchmark/comparative/results/optimized-latest.md).
 
-| Metric | Optimization baseline | Final | Improvement |
+| Metric | Pre-optimization | Current | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **27.74×** | 8.71× |
-| Geometric mean vs C | 197.95× | 22.78× | 8.69× |
-| Geometric mean vs C++ | 211.64× | 24.32× | 8.70× |
-| Geometric mean vs Rust | 222.20× | 25.10× | 8.85× |
-| Worst workload (spectral_norm) | 2,099.32× | 210.05× | 9.99× |
-| Sum of the 19 medians | 20,357.8 ms | 3,009.5 ms | 6.76× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **2.31×** | 104.7× |
+| Geometric mean vs C | 197.95× | 1.99× | 99.7× |
+| Geometric mean vs C++ | 211.64× | 2.01× | 105.3× |
+| Geometric mean vs Rust | 222.20× | 2.11× | 105.5× |
+| Worst workload | 2,099.32× (spectral_norm) | 20.49× (k_nucleotide) | — |
+| Sum of the 19 medians | 20,357.8 ms | 159.1 ms | 127.9× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.0398x | 25.1× | 51.9 ms |
-| C++ | 0.0411x | 24.3× | 69.7 ms |
-| C | 0.0439x | 22.8× | 55.5 ms |
-| Best of the three per workload | 0.0361x | 27.7× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **3,009.5 ms** |
+| Rust | 0.475x | 2.11× | 50.9 ms |
+| C++ | 0.497x | 2.01× | 69.6 ms |
+| C | 0.503x | 1.99× | 53.9 ms |
+| Go | 0.563x | 1.78× | 61.8 ms |
+| Best of the three C/C++/Rust per workload | 0.433x | 2.31× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **159.1 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 87.11 | C++ | 0.87 | 100× |
-| fannkuch_redux | 42.40 | Rust | 1.26 | 34× |
-| fasta | 279.39 | Rust | 4.35 | 64× |
-| k_nucleotide | 167.82 | C++ | 2.14 | 79× |
-| mandelbrot | 159.95 | C++ | 8.38 | 19× |
-| nbody | 779.52 | C++ | 5.34 | 146× |
-| pidigits | 39.86 | C++ | 0.73 | 55× |
-| regex_redux | 1,144.72 | Rust | 9.66 | 118× |
-| reverse_complement | 175.08 | Rust | 5.92 | 30× |
-| spectral_norm | 46.95 | C++ | 0.22 | 210× |
-| startup | 3.66 | C | 4.26 | 0.9× |
-| integer | 27.40 | C | 1.45 | 19× |
-| float | 14.62 | Rust | 1.01 | 14× |
-| memory | 3.77 | C++ | 0.46 | 8× |
-| sort | 14.09 | Rust | 1.31 | 11× |
-| text | 9.30 | Rust | 0.20 | 46× |
-| map | 2.34 | C++ | 0.49 | 5× |
-| concurrency | 2.27 | C | 0.27 | 8× |
-| io | 9.27 | C | 0.26 | 36× |
+| binary_trees | 4.33 | Rust | 0.80 | 5.4× |
+| fannkuch_redux | 4.61 | Rust | 1.21 | 3.8× |
+| fasta | 10.42 | Rust | 4.36 | 2.4× |
+| k_nucleotide | 40.98 | C | 2.00 | 20.5× |
+| mandelbrot | 8.46 | C | 8.36 | 1.0× |
+| nbody | 12.94 | Rust | 5.23 | 2.5× |
+| pidigits | 1.26 | C++ | 0.72 | 1.8× |
+| regex_redux | 49.09 | Rust | 9.58 | 5.1× |
+| reverse_complement | 11.95 | Rust | 5.84 | 2.0× |
+| spectral_norm | 0.37 | C++ | 0.14 | 2.6× |
+| startup | 4.50 | C | 4.56 | 0.99× |
+| integer | 1.86 | C | 1.57 | 1.2× |
+| float | 1.08 | C++ | 1.01 | 1.1× |
+| memory | 1.47 | Rust | 0.47 | 3.1× |
+| sort | 3.20 | Rust | 1.30 | 2.5× |
+| text | 0.211 | Rust | 0.200 | 1.1× |
+| map | 1.53 | C++ | 0.50 | 3.0× |
+| concurrency | 0.57 | C++ | 0.33 | 1.7× |
+| io | 0.33 | Rust | 0.27 | 1.3× |
 
-The optimized backend is still slower than every compiled baseline on the
-geometric mean and than the per-workload fastest by roughly 28×. This is a
-performance record, not a runtime-dominance claim. The 11-language tables below
-are the pre-optimization canonical record (5 rounds, 11 languages, compiler
-`38ef6b14…`) and have not been rerun with the optimized compiler; the full
-11-language result is pending.
+The geometric mean is now 2.31× behind the per-workload best of C, C++, and
+Rust; C, C++, Rust, and Go remain faster on the geometric mean. Cerulean now
+leads Python, R, PHP, Java, C#, and JavaScript on the same measure. This is a
+performance record, not a runtime-dominance claim. The remaining gaps are
+structurally concentrated: `k_nucleotide` uses sliced `Text` map keys where C
+and Rust encode k-mers as integers, while `regex_redux`, `binary_trees`, and
+`fannkuch_redux` still pay for dynamic list and boxed-value overhead.
+
+The canonical 5-round, 11-language pre-optimization report follows. Its
+historical tables are retained unchanged.
 
 ## Canonical pre-optimization report
 
@@ -77,8 +81,10 @@ The fixed comparative suite: 19 workloads (ten Computer Language Benchmarks
 Game tasks plus startup, integer, float, memory, sort, text, map, concurrency,
 io) implemented with identical constants and checksums in Cerulean and the ten
 general-purpose languages of the November 2026 TIOBE top 12 (SQL and Visual
-Basic excluded by the suite's pre-registered rule). One warmup, five timed
-rounds, one build per source; every checksum is validated before timing.
+Basic excluded by the suite's pre-registered rule). The current run used two
+warmups, 21 timed rounds, and three builds per source; the historical
+canonical run used one warmup, five rounds, and one build per source. Every
+checksum is validated before timing.
 Single-threaded workloads are pinned to one CPU; concurrency workloads may use
 four. Startup uses external wall time; all other workloads use each
 implementation's internal monotonic timer.
@@ -198,16 +204,17 @@ For the optimized 19-workload C/C++/Rust measurement:
 bash autoresearch.sh
 ```
 
-The following commands regenerate the full 11-language report. With the
-optimized compiler this produces the pending 11-language rerun; the checked-in
-`llvm-latest.*` files remain the pre-optimization record.
+The following commands regenerate the current 11-language report. The
+checked-in `llvm-latest.*` files remain the pre-optimization record;
+`latest.*` is the historical C-backend record.
 
 ```bash
 bootstrap/bootstrap.sh
 
 python3 benchmark/comparative/run_comparative_benchmarks.py \
-  --output benchmark/comparative/results/llvm-latest.json \
-  --markdown benchmark/comparative/results/llvm-latest.md
+  --warmups 2 --repetitions 21 --build-repetitions 3 \
+  --output benchmark/comparative/results/optimized-latest.json \
+  --markdown benchmark/comparative/results/optimized-latest.md
 ```
 
 `--validate-only` builds and checksum-checks every language/workload without

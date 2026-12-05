@@ -70,7 +70,7 @@ void crh_bytes_grow(CrH handle) {
     if (b->growable && b->len < b->cap) return;
     size_t cap = b->cap ? b->cap * 2 : 64;
     if (cap <= b->len) cap = b->len + 1;
-    if (!b->growable) {
+    if (!b->growable || b->data == b->small) {
         unsigned char *data = (unsigned char *)malloc(cap);
         if (!data) cr_fail("R0007", "out of memory");
         if (b->len) memcpy(data, b->data, b->len);
@@ -131,6 +131,8 @@ void crh_assign(CrH cell, CrH value) {
     if (cell && value) *cell = *value;
 }
 
+CrH crh_bytes_new(void) { return crh_box(cr_bytes_new()); }
+CrH crh_map_new(void) { return crh_box(cr_map_new()); }
 CrH crh_seq_new(void) { return crh_box(cr_seq_new()); }
 CrH crh_i64seq_new(void) { return crh_box(cr_i64seq_new()); }
 CrH crh_i64seq_with_capacity(int64_t count) { return crh_box(cr_i64seq_with_capacity((size_t)count)); }
@@ -165,17 +167,47 @@ CrH crh_range(CrH start, CrH end, int inclusive) {
 }
 CrH crh_obj_new(const char *type, const char *variant, size_t len,
                 const char **names, CrH *fields) {
-    CrValue *values = crh_values(fields, len);
+    CrValue small[16];
+    CrValue *values = small;
+    if (len > 16) values = (CrValue *)malloc(sizeof(CrValue) * len);
+    if (!values) cr_fail("R0007", "out of memory");
+    for (size_t i = 0; i < len; i++) values[i] = fields[i] ? *fields[i] : cr_unit();
     CrValue out = cr_obj_new(type, variant, len, names, values);
-    free(values);
+    if (values != small) free(values);
     return crh_box(out);
 }
 CrH crh_enum_new(const char *type, const char *variant, size_t len,
                  const char **names, CrH *fields) {
-    CrValue *values = crh_values(fields, len);
+    CrValue small[16];
+    CrValue *values = small;
+    if (len > 16) values = (CrValue *)malloc(sizeof(CrValue) * len);
+    if (!values) cr_fail("R0007", "out of memory");
+    for (size_t i = 0; i < len; i++) values[i] = fields[i] ? *fields[i] : cr_unit();
     CrValue out = cr_enum_new(type, variant, len, names, values);
-    free(values);
+    if (values != small) free(values);
     return crh_box(out);
+}
+
+CrH crh_obj_new_values(const char *type, const char *variant, size_t len,
+                       const char **names, CrValue *values) {
+    return crh_box(cr_obj_new(type, variant, len, names, values));
+}
+CrH crh_enum_new_values(const char *type, const char *variant, size_t len,
+                        const char **names, CrValue *values) {
+    return crh_box(cr_enum_new(type, variant, len, names, values));
+}
+
+void crh_intern_static(CrStr *s) { cr_intern_register(s); }
+
+CrH crh_text_from_bytes(CrH value) {
+    CrValue out;
+    if (!value || !cr_text_from_utf8(*value, &out)) return NULL;
+    return crh_box(out);
+}
+
+CrH crh_text_bytes(CrH value) {
+    if (!value) return NULL;
+    return cr_text_bytes_cached(*value);
 }
 
 CrH crh_field(CrH base, const char *name) {
@@ -185,6 +217,20 @@ int crh_map_get_into(CrH handle, CrH key, CrH out) {
     if (!handle || !key || !out) return 0;
     return cr_map_get_value(*handle, *key, out);
 }
+int crh_map_get_text_i64(CrH handle, CrH key, int64_t *out) {
+    CrValue value;
+    if (!handle || !key || !out) return 0;
+    if (!cr_map_get_value(*handle, *key, &value) || value.tag != CR_INT) return 0;
+    *out = value.u.i;
+    return 1;
+}
+
+void crh_map_insert_text_i64(CrH handle, CrH key, int64_t value) {
+    CrValue old;
+    if (!handle || !key) return;
+    (void)cr_map_insert_value(*handle, *key, cr_int(value), &old);
+}
+
 CrH crh_map_insert(CrH handle, CrH key, CrH value) {
     CrValue old;
     if (handle && key && value && cr_map_insert_value(*handle, *key, *value, &old)) {

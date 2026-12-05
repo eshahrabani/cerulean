@@ -41,15 +41,19 @@ static _Thread_local struct {
 } cr_obj_arena;
 
 static void *cr_obj_alloc(size_t n) {
-    const size_t block = 1u << 20;
+    const size_t block = 4u << 20;
     n = (n + 7) & ~(size_t)7;
+    if (n > block) {
+        void *large = malloc(n);
+        if (!large) cr_fail("R0007", "out of memory");
+        return large;
+    }
     if (cr_obj_arena.base == NULL || cr_obj_arena.cap - cr_obj_arena.used < n) {
-        size_t cap = n > block ? n : block;
-        unsigned char *base = (unsigned char *)malloc(cap);
+        unsigned char *base = (unsigned char *)malloc(block);
         if (!base) cr_fail("R0007", "out of memory");
         cr_obj_arena.base = base;
         cr_obj_arena.used = 0;
-        cr_obj_arena.cap = cap;
+        cr_obj_arena.cap = block;
     }
     void *p = cr_obj_arena.base + cr_obj_arena.used;
     cr_obj_arena.used += n;
@@ -116,13 +120,73 @@ static void buf_printf(CrBuf *b, const char *fmt, ...) {
     va_end(ap);
 }
 
+#define CR_INTERN_MAX_LEN 8
+#define CR_INTERN_BUCKETS 2048
+
+typedef struct CrInternEntry {
+    CrStr *str;
+    struct CrInternEntry *next;
+} CrInternEntry;
+
+static _Thread_local CrInternEntry *cr_intern_table[CR_INTERN_BUCKETS];
+
+#define CR_TEXT_CACHE_SIZE 1024
+typedef struct {
+    CrStr *key;
+    uint64_t hash;
+    CrValue *value;
+} CrTextCacheEntry;
+static _Thread_local CrTextCacheEntry cr_hash_cache[CR_TEXT_CACHE_SIZE];
+static _Thread_local CrTextCacheEntry cr_bytes_cache[CR_TEXT_CACHE_SIZE];
+
+static size_t text_cache_slot(CrStr *str) {
+    uintptr_t bits = (uintptr_t)str;
+    return (size_t)((bits >> 4) ^ (bits >> 13)) & (CR_TEXT_CACHE_SIZE - 1);
+}
+
+static uint64_t cr_intern_hash(const char *data, size_t len) {
+    uint64_t h = UINT64_C(1469598103934665603);
+    for (size_t i = 0; i < len; i++) {
+        h ^= (unsigned char)data[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
+}
+
+static CrStr *cr_intern_lookup(const char *data, size_t len) {
+    if (len > CR_INTERN_MAX_LEN) return NULL;
+    size_t bucket = (size_t)cr_intern_hash(data, len) & (CR_INTERN_BUCKETS - 1);
+    for (CrInternEntry *e = cr_intern_table[bucket]; e; e = e->next) {
+        if (e->str->len == len && memcmp(e->str->data, data, len) == 0) return e->str;
+    }
+    return NULL;
+}
+
+static CrStr *cr_intern_insert(CrStr *s);
+
+void cr_intern_register(CrStr *s) {
+    if (s && s->len <= CR_INTERN_MAX_LEN) (void)cr_intern_insert(s);
+}
+
+static CrStr *cr_intern_insert(CrStr *s) {
+    if (s->len > CR_INTERN_MAX_LEN) return s;
+    size_t bucket = (size_t)cr_intern_hash(s->data, s->len) & (CR_INTERN_BUCKETS - 1);
+    CrInternEntry *e = (CrInternEntry *)cr_obj_alloc(sizeof(CrInternEntry));
+    e->str = s;
+    e->next = cr_intern_table[bucket];
+    cr_intern_table[bucket] = e;
+    return s;
+}
+
 static CrStr *cr_str_alloc(const char *data, size_t len) {
+    CrStr *existing = cr_intern_lookup(data, len);
+    if (existing) return existing;
     CrStr *s = (CrStr *)cr_obj_alloc(sizeof(CrStr));
     s->len = len;
     s->data = (char *)cr_obj_alloc(len + 1);
     if (len) memcpy(s->data, data, len);
     s->data[len] = '\0';
-    return s;
+    return cr_intern_insert(s);
 }
 
 CrValue cr_unit(void) {
@@ -178,6 +242,15 @@ CrValue cr_text_str(CrStr *text) {
     return v;
 }
 
+static int valid_utf8(const unsigned char *data, size_t len);
+
+int cr_text_from_utf8(CrValue v, CrValue *out) {
+    if (v.tag != CR_BYTES) return 0;
+    if (!valid_utf8(v.u.bytes->data, v.u.bytes->len)) return 0;
+    *out = cr_text_len((const char *)v.u.bytes->data, v.u.bytes->len);
+    return 1;
+}
+
 CrValue cr_text_owned(char *data, size_t len) {
     CrStr *s = (CrStr *)cr_obj_alloc(sizeof(CrStr));
     s->len = len;
@@ -197,7 +270,16 @@ CrValue cr_bytes(const unsigned char *data, size_t len) {
     return v;
 }
 
-CrValue cr_bytes_new(void) { return cr_bytes(NULL, 0); }
+CrValue cr_bytes_new(void) {
+    CrValue v = cr_unit();
+    v.tag = CR_BYTES;
+    v.u.bytes = (CrBytes *)cr_obj_alloc(sizeof(CrBytes));
+    v.u.bytes->len = 0;
+    v.u.bytes->cap = sizeof(v.u.bytes->small);
+    v.u.bytes->growable = 1;
+    v.u.bytes->data = v.u.bytes->small;
+    return v;
+}
 
 CrValue cr_bytes_view(const unsigned char *data, size_t len) {
     CrValue v = cr_unit();
@@ -208,6 +290,19 @@ CrValue cr_bytes_view(const unsigned char *data, size_t len) {
     v.u.bytes->growable = 0;
     v.u.bytes->data = (unsigned char *)(uintptr_t)data;
     return v;
+}
+
+CrValue *cr_text_bytes_cached(CrValue value) {
+    if (value.tag != CR_TEXT) return NULL;
+    CrStr *str = value.u.str;
+    size_t slot = text_cache_slot(str);
+    CrTextCacheEntry *entry = &cr_bytes_cache[slot];
+    if (entry->key == str) return entry->value;
+    CrValue *view = (CrValue *)cr_obj_alloc(sizeof(CrValue));
+    *view = cr_bytes_view((const unsigned char *)str->data, str->len);
+    entry->value = view;
+    entry->key = str;
+    return view;
 }
 
 CrValue cr_seq_new(void) {
@@ -308,8 +403,8 @@ CrValue cr_slice(CrValue value, size_t start, size_t end) {
     return v;
 }
 
-CrValue cr_obj_new(const char *type, const char *variant, size_t len,
-                   const char **names, CrValue *fields) {
+static CrValue cr_obj_new_impl(const char *type, const char *variant, size_t len,
+                              const char **names, CrValue *fields, int copy_names) {
     CrValue v = cr_unit();
     v.tag = CR_OBJ;
     v.u.obj = (CrObj *)cr_obj_alloc(sizeof(CrObj));
@@ -317,8 +412,12 @@ CrValue cr_obj_new(const char *type, const char *variant, size_t len,
     v.u.obj->variant = variant ? variant : "";
     v.u.obj->len = len;
     if (names != NULL) {
-        v.u.obj->names = (const char **)cr_obj_alloc(sizeof(const char *) * (len ? len : 1));
-        if (len) memcpy(v.u.obj->names, names, sizeof(const char *) * len);
+        if (copy_names) {
+            v.u.obj->names = (const char **)cr_obj_alloc(sizeof(const char *) * (len ? len : 1));
+            if (len) memcpy(v.u.obj->names, names, sizeof(const char *) * len);
+        } else {
+            v.u.obj->names = names;
+        }
     } else {
         v.u.obj->names = NULL;
     }
@@ -327,9 +426,24 @@ CrValue cr_obj_new(const char *type, const char *variant, size_t len,
     return v;
 }
 
+CrValue cr_obj_new(const char *type, const char *variant, size_t len,
+                   const char **names, CrValue *fields) {
+    return cr_obj_new_impl(type, variant, len, names, fields, 1);
+}
+
+CrValue cr_obj_new_static(const char *type, const char *variant, size_t len,
+                          const char **names, CrValue *fields) {
+    return cr_obj_new_impl(type, variant, len, names, fields, 0);
+}
+
 CrValue cr_enum_new(const char *type, const char *variant, size_t len,
                     const char **names, CrValue *fields) {
     return cr_obj_new(type, variant, len, names, fields);
+}
+
+CrValue cr_enum_new_static(const char *type, const char *variant, size_t len,
+                           const char **names, CrValue *fields) {
+    return cr_obj_new_static(type, variant, len, names, fields);
 }
 
 static CrValue cr_option_new(const char *variant, CrValue *payload) {
@@ -999,6 +1113,7 @@ static int text_cmp(CrStr *a, CrStr *b) {
 
 int cr_equal(CrValue a, CrValue b) {
     if (a.tag != b.tag) return 0;
+    if (a.tag == CR_TEXT && a.u.str == b.u.str) return 1;
     switch (a.tag) {
         case CR_UNIT: return 1;
         case CR_BOOL: return a.u.b == b.u.b;
@@ -1493,9 +1608,15 @@ static CrValue bytes_method(CrValue recv, const char *name, CrValue *args, size_
         } else if (b->len == b->cap) {
             size_t cap = b->cap ? b->cap * 2 : 64;
             if (cap <= b->len) cap = b->len + 1;
-            unsigned char *data = (unsigned char *)realloc(b->data, cap);
-            if (!data) cr_fail("R0007", "out of memory");
-            b->data = data;
+            if (b->data == b->small) {
+                unsigned char *data = (unsigned char *)cr_alloc(cap);
+                if (b->len) memcpy(data, b->data, b->len);
+                b->data = data;
+            } else {
+                unsigned char *data = (unsigned char *)realloc(b->data, cap);
+                if (!data) cr_fail("R0007", "out of memory");
+                b->data = data;
+            }
             b->cap = cap;
         }
         b->data[b->len++] = (unsigned char)(v.u.i & 0xff);
@@ -1946,12 +2067,19 @@ static uint64_t map_hash_value(CrValue v) {
             return map_mix(bits);
         }
         case CR_TEXT: {
+            CrStr *str = v.u.str;
+            size_t slot = text_cache_slot(str);
+            CrTextCacheEntry *entry = &cr_hash_cache[slot];
+            if (entry->key == str) return entry->hash;
             uint64_t h = UINT64_C(1469598103934665603);
-            for (size_t i = 0; i < v.u.str->len; i++) {
-                h ^= (unsigned char)v.u.str->data[i];
+            for (size_t i = 0; i < str->len; i++) {
+                h ^= (unsigned char)str->data[i];
                 h *= UINT64_C(1099511628211);
             }
-            return map_mix(h ^ v.u.str->len);
+            uint64_t mixed = map_mix(h ^ str->len);
+            entry->key = str;
+            entry->hash = mixed;
+            return mixed;
         }
         case CR_BYTES: {
             uint64_t h = UINT64_C(1469598103934665603);

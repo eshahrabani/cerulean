@@ -437,7 +437,7 @@ fn names_array(values: List[Text]) -> Text {
     if (values.is_empty()) {
         return "NULL";
     }
-    var out = "(const char*[]){";
+    var out = "(static const char*[]){";
     var i: usize = 0;
     while (i < values.len()) {
         let value = values.get(i) ?? "";
@@ -499,7 +499,7 @@ fn emit_path(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     if (variant_at >= 0) {
         let sym = index.get(idx.variants, variant_at);
         let type_name = sym_type_name(prog, sym, true);
-        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, 0, NULL, NULL)";
+        return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, 0, NULL, NULL)";
     }
     let joined = index.expand(mod, e.names);
     diag.error(inout ctx, "E0102", f"unknown name `{joined}`", mod.path, e.line, e.col);
@@ -729,7 +729,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
             i += 1;
         }
-        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, {values.len()}, NULL, {args_array(values)})";
+        return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, {values.len()}, NULL, {args_array(values)})";
     }
     let type_name = callee.names.get(callee.names.len() - 2) ?? "";
     let method = callee.names.get(callee.names.len() - 1) ?? "";
@@ -756,7 +756,7 @@ fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     if (variant_at >= 0) {
         let sym = index.get(idx.variants, variant_at);
         let type_name = sym_type_name(prog, sym, true);
-        return f"cr_enum_new({quote(type_name)}, {quote(sym.variant)}, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+        return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
     }
     let struct_at = resolve_key(prog, idx, mod, e.names, idx.structs);
     var type_name = raw;
@@ -765,7 +765,7 @@ fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     } else if (!raw.starts_with(mod.name)) {
         type_name = raw;
     }
-    return f"cr_obj_new({quote(type_name)}, NULL, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+    return f"cr_obj_new_static({quote(type_name)}, NULL, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
 }
 
 fn pattern_variant(pat: ast.Pat) -> Text {
@@ -1063,7 +1063,7 @@ fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     if (caps.is_empty()) {
         return f"cr_closure_new({name}, cr_unit())";
     }
-    return f"cr_closure_new({name}, cr_obj_new(\"__ClosureEnv\", \"\", {caps.len()}, {names_array(caps)}, {args_array(values)}))";
+    return f"cr_closure_new({name}, cr_obj_new_static(\"__ClosureEnv\", \"\", {caps.len()}, {names_array(caps)}, {args_array(values)}))";
 }
 
 fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {

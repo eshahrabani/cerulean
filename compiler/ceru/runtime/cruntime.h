@@ -54,6 +54,7 @@ struct CrBytes {
     unsigned char *data; /* offset 8 is part of the LLVM handle ABI */
     size_t cap;
     int growable;
+    unsigned char small[16];
 };
 
 struct CrSeq {
@@ -156,9 +157,12 @@ CrValue cr_text(const char *text);
 CrValue cr_text_len(const char *text, size_t len);
 CrValue cr_text_str(CrStr *text);
 CrValue cr_text_owned(char *data, size_t len);
+int cr_text_from_utf8(CrValue v, CrValue *out);
+void cr_intern_register(CrStr *s);
 CrValue cr_bytes(const unsigned char *data, size_t len);
 CrValue cr_bytes_new(void);
 CrValue cr_bytes_view(const unsigned char *data, size_t len);
+CrValue *cr_text_bytes_cached(CrValue value);
 CrValue cr_seq_new(void);
 CrValue cr_i64seq_new(void);
 CrValue cr_i64seq_with_capacity(size_t count);
@@ -176,8 +180,12 @@ CrValue cr_tuple_new(size_t len, CrValue *items);
 CrValue cr_slice(CrValue value, size_t start, size_t end);
 CrValue cr_obj_new(const char *type, const char *variant, size_t len,
                    const char **names, CrValue *fields);
+CrValue cr_obj_new_static(const char *type, const char *variant, size_t len,
+                          const char **names, CrValue *fields);
 CrValue cr_enum_new(const char *type, const char *variant, size_t len,
                     const char **names, CrValue *fields);
+CrValue cr_enum_new_static(const char *type, const char *variant, size_t len,
+                           const char **names, CrValue *fields);
 CrValue cr_none(void);
 CrValue cr_some(CrValue value);
 CrValue cr_ok(CrValue value);

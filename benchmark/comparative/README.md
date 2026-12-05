@@ -102,13 +102,15 @@ sha256 `38ef6b14…`), with raw data in
 than the C backend** on the geometric mean; a readable summary and the
 per-workload table are in [`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md).
 
-The optimized compiler was subsequently measured by
-[`autoresearch.sh`](../../autoresearch.sh) on 19 workloads against live
-C/C++/Rust baselines (three timed rounds, every checksum validated). The
-geometric mean is **27.74× slower than the per-workload best of the three**
-(22.78× C, 24.32× C++, 25.10× Rust), down from 241.65× (**8.71× better**).
-The full 11-language result has not been rerun with the optimized compiler;
-the tables below are the pre-optimization canonical record.
+The current optimized compiler was measured against all eleven languages
+(`results/optimized-latest.*`): two warmups, 21 timed rounds, three builds per
+source, every checksum validated. The geometric mean is **2.31× slower than
+the per-workload best of C/C++/Rust** (1.99× C, 2.01× C++, 2.11× Rust), down
+from 241.65× (**104.7× better**). C, C++, Rust, and Go remain faster on the
+geometric mean; Cerulean leads Python, R, PHP, Java, C#, and JavaScript. The
+tables below are the pre-optimization C-backend canonical record; the current
+per-workload table and language ranking are in
+[`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md).
 
 Geometric-mean slowdown relative to the pre-optimization C-backend Cerulean
 reference across the 19 workloads (lower is faster; values below 1.0 mean the
@@ -153,9 +155,10 @@ measured.
 - Internal timers measure only the kernel; external wall time includes process
   startup. `startup` is compared by external wall time because its internal
   timer measures dispatch only.
-- Each language is warmed once, then timed for five rotating rounds. Medians,
-  means, extrema, standard deviation, CV, IQR, MAD, and a 95% percentile-
-  bootstrap confidence interval are reported per workload.
+- The current report uses two warmups and 21 rotating timed rounds; the
+  historical C-backend record used one warmup and five rounds. Medians, means,
+  extrema, standard deviation, CV, IQR, MAD, and a 95% percentile-bootstrap
+  confidence interval are reported per workload.
 - Build time and artifact size are reported separately. Cerulean builds 11
   binaries (10 Benchmarks Game kernels plus systems); every other language
   builds one combined binary, so build totals are not directly comparable.

@@ -807,9 +807,9 @@ class CGenerator:
                     self.unsupported(f"closure capture `{cap}` is not available in the native backend", expr.span)
                 values.append(self.var_expr(cap))
             if caps:
-                names = f"(const char*[]){{{', '.join(_c_string(c) for c in caps)}}}"
+                names = f"(static const char*[]){{{', '.join(_c_string(c) for c in caps)}}}"
                 vals = f"(CrValue[]){{{', '.join(values)}}}"
-                env = f"cr_obj_new(\"__ClosureEnv\", \"\", {len(caps)}, {names}, {vals})"
+                env = f"cr_obj_new_static(\"__ClosureEnv\", \"\", {len(caps)}, {names}, {vals})"
             else:
                 env = "cr_unit()"
             return f"cr_closure_new({name}, {env})"
@@ -868,7 +868,7 @@ class CGenerator:
             if isinstance(obj, tuple) and len(obj) == 2:
                 td, variant = obj
                 if isinstance(td, TypeDef):
-                    return f"cr_enum_new({_c_string(td.short)}, {_c_string(variant.name)}, 0, NULL, NULL)"
+                    return f"cr_enum_new_static({_c_string(td.short)}, {_c_string(variant.name)}, 0, NULL, NULL)"
         # A bare local path is also a legal fallback for the checker's local
         # resolution on imported names.
         found = self.lookup(expr.path[0]) if expr.path else None
@@ -1063,7 +1063,7 @@ class CGenerator:
             return self.sequence(
                 [("CrValue", self.emit_expr(a.expr)) for a in call.args],
                 lambda names: (
-                    f"cr_enum_new({_c_string(td.short)}, {_c_string(variant.name)}, {len(names)}, NULL, "
+                    f"cr_enum_new_static({_c_string(td.short)}, {_c_string(variant.name)}, {len(names)}, NULL, "
                     + ("NULL" if not names else f"(CrValue[]){{{', '.join(names)}}}")
                     + ")"
                 ),
@@ -1167,13 +1167,13 @@ class CGenerator:
         names = [f.name for f in expr.fields]
         if values:
             value_array = f"(CrValue[]){{{', '.join(values)}}}"
-            name_array = f"(const char*[]){{{', '.join(_c_string(n) for n in names)}}}"
+            name_array = f"(static const char*[]){{{', '.join(_c_string(n) for n in names)}}}"
         else:
             value_array = "NULL"
-            name_array = "NULL" if variant is not None else "(const char*[]){NULL}"
+            name_array = "NULL" if variant is not None else "(static const char*[]){NULL}"
         if variant is not None:
-            return f"cr_enum_new({_c_string(td.short)}, {_c_string(variant.name)}, {len(values)}, {name_array}, {value_array})"
-        constructed = f"cr_obj_new({_c_string(td.short)}, \"\", {len(values)}, {name_array}, {value_array})"
+            return f"cr_enum_new_static({_c_string(td.short)}, {_c_string(variant.name)}, {len(values)}, {name_array}, {value_array})"
+        constructed = f"cr_obj_new_static({_c_string(td.short)}, \"\", {len(values)}, {name_array}, {value_array})"
         if td.invariant is None:
             return constructed
         tmp = self.fresh("struct")

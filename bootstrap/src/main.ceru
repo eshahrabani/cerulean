@@ -277,6 +277,21 @@ fn compile_c_object(caps: Caps, cc: Text, out: Text, source: Text, obj: Text) ->
 
 fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Text, libs: List[Text], c_sources: List[Text], cxx_sources: List[Text]) -> Result[(), ParseError] {
     let obj = f"{out}.o";
+    let opt_path = f"{out}.opt.ll";
+    var opt_argv: List[Text] = List.new();
+    opt_argv.push("opt");
+    opt_argv.push("-passes=default<O2>");
+    opt_argv.push("-S");
+    opt_argv.push(ir_path);
+    opt_argv.push("-o");
+    opt_argv.push(opt_path);
+    match (run_shell(caps, out, "opt", opt_argv)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
     var llc_argv: List[Text] = List.new();
     llc_argv.push("llc");
     llc_argv.push("-filetype=obj");
@@ -284,7 +299,7 @@ fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Te
     llc_argv.push("-relocation-model=pic");
     llc_argv.push("-o");
     llc_argv.push(obj);
-    llc_argv.push(ir_path);
+    llc_argv.push(opt_path);
     match (run_shell(caps, out, "llc", llc_argv)) {
         Ok(_) => {
         },
@@ -1000,6 +1015,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     var emit = "";
     var json_mode = false;
     var deny = "";
+    var release = false;
     var i: usize = 1;
     while (i < args.len()) {
         let flag = args.get(i) ?? "";
@@ -1035,6 +1051,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             continue;
         }
         if (flag == "--release") {
+            release = true;
             i += 1;
             continue;
         }
@@ -1148,7 +1165,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         return Err(io_error(f"unknown command `{command}`"));
     }
     if (backend == "llvm") {
-        let generated = llvmgen.generate(caps, prog, runtime, inout ctx);
+        let generated = llvmgen.generate(caps, prog, runtime, release, inout ctx);
         if (ctx.failed) {
             eprint(diag.render(ctx));
             return Err(io_error("code generation failed"));
