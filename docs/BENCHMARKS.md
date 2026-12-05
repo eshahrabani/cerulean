@@ -4,52 +4,52 @@
 
 The compiler was optimized through the repository's autoresearch loop. The
 current 11-language, 19-workload run used the self-hosted LLVM backend
-(compiler sha256 `6e9a43ea8059c28b…`) with two warmups, 21 timed rounds, and
+(compiler sha256 `2b7b1f604a33c198…`) with two warmups, 21 timed rounds, and
 three builds per source; every checksum was validated before timing. Raw
 samples, intervals, source hashes, and toolchain versions are in
 [`optimized-latest.md`](../benchmark/comparative/results/optimized-latest.md).
 
 | Metric | Pre-optimization | Current | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **2.09×** | 115.6× |
-| Geometric mean vs C | 197.95× | 1.70× | 116.5× |
-| Geometric mean vs C++ | 211.64× | 1.81× | 117.2× |
-| Geometric mean vs Rust | 222.20× | 1.90× | 116.9× |
-| Worst workload | 2,099.32× (spectral_norm) | 12.89× (k_nucleotide) | — |
-| Sum of the 19 medians | 20,357.8 ms | 119.8 ms | 169.9× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **2.03×** | 119.2× |
+| Geometric mean vs C | 197.95× | 1.64× | 121.0× |
+| Geometric mean vs C++ | 211.64× | 1.77× | 119.7× |
+| Geometric mean vs Rust | 222.20× | 1.86× | 119.3× |
+| Worst workload | 2,099.32× (spectral_norm) | 10.91× (k_nucleotide) | — |
+| Sum of the 19 medians | 20,357.8 ms | 115.1 ms | 176.9× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.526x | 1.90× | 49.7 ms |
-| C++ | 0.554x | 1.81× | 68.4 ms |
-| C | 0.589x | 1.70× | 53.5 ms |
-| Go | 0.645x | 1.55× | 60.9 ms |
-| Best of the three C/C++/Rust per workload | 0.479x | 2.09× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **119.8 ms** |
+| Rust | 0.537x | 1.86× | 49.6 ms |
+| C++ | 0.565x | 1.77× | 67.9 ms |
+| C | 0.611x | 1.64× | 53.5 ms |
+| Go | 0.657x | 1.52× | 60.6 ms |
+| Best of the three C/C++/Rust per workload | 0.493x | 2.03× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **115.1 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 4.42 | Rust | 0.76 | 5.8× |
-| fannkuch_redux | 2.84 | Rust | 1.18 | 2.4× |
-| fasta | 9.59 | Rust | 4.27 | 2.3× |
-| k_nucleotide | 26.03 | C | 2.02 | 12.9× |
-| mandelbrot | 8.42 | C++ | 8.15 | 1.0× |
-| nbody | 12.38 | Rust | 5.10 | 2.4× |
-| pidigits | 1.41 | C++ | 0.71 | 2.0× |
-| regex_redux | 29.78 | Rust | 9.39 | 3.2× |
-| reverse_complement | 10.81 | Rust | 5.76 | 1.9× |
-| spectral_norm | 0.39 | C++ | 0.13 | 3.0× |
-| startup | 4.72 | C | 4.57 | 1.0× |
-| integer | 1.63 | C | 1.45 | 1.1× |
-| float | 1.02 | Rust | 0.99 | 1.0× |
-| memory | 0.59 | Rust | 0.48 | 1.2× |
-| sort | 2.87 | Rust | 1.28 | 2.2× |
-| text | 0.213 | Rust | 0.193 | 1.1× |
-| map | 1.83 | C++ | 0.49 | 3.8× |
-| concurrency | 0.572 | C++ | 0.273 | 2.1× |
-| io | 0.284 | Rust | 0.257 | 1.1× |
+| binary_trees | 4.34 | Rust | 0.76 | 5.7× |
+| fannkuch_redux | 2.81 | Rust | 1.18 | 2.4× |
+| fasta | 9.56 | Rust | 4.25 | 2.3× |
+| k_nucleotide | 21.61 | C | 1.98 | 10.9× |
+| mandelbrot | 8.30 | C++ | 8.08 | 1.0× |
+| nbody | 12.56 | Rust | 5.06 | 2.5× |
+| pidigits | 1.39 | C++ | 0.70 | 2.0× |
+| regex_redux | 29.62 | Rust | 9.39 | 3.2× |
+| reverse_complement | 10.86 | Rust | 5.73 | 1.9× |
+| spectral_norm | 0.313 | C++ | 0.132 | 2.4× |
+| startup | 5.08 | C | 4.69 | 1.1× |
+| integer | 1.64 | C | 1.63 | 1.0× |
+| float | 1.00 | Rust | 0.98 | 1.0× |
+| memory | 0.574 | Rust | 0.464 | 1.2× |
+| sort | 2.84 | Rust | 1.26 | 2.3× |
+| text | 0.240 | Rust | 0.192 | 1.3× |
+| map | 1.50 | C++ | 0.496 | 3.0× |
+| concurrency | 0.574 | C++ | 0.275 | 2.1× |
+| io | 0.292 | Rust | 0.253 | 1.2× |
 
-The geometric mean is 2.09× behind the per-workload best of C, C++, and
+The geometric mean is 2.03× behind the per-workload best of C, C++, and
 Rust; C, C++, Rust, and Go remain faster on the geometric mean. Cerulean now
 leads Python, R, PHP, Java, C#, and JavaScript on the same measure. This is a
 performance record, not a runtime-dominance claim. The remaining largest gaps

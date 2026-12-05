@@ -2417,6 +2417,46 @@ void cr_map_i64_insert(CrMap *map, long long key, long long value) {
     map_put(map, cr_int(key), cr_int(value), NULL);
 }
 
+long long cr_i64map_add_value(CrMap *m, long long key, long long base, long long delta) {
+    if (!m->mode) return cr_map_add_text_i64(m, cr_int(key), base, delta);
+    i64map_ensure(m);
+    int found = 0;
+    size_t slot = i64map_slot(m, key, &found);
+    if (found) {
+        long long old = m->ivalues[slot];
+        m->ivalues[slot] = old + delta;
+        return old;
+    }
+    if (m->istates[slot] != 2) m->iused++;
+    m->ikeys[slot] = key;
+    m->ivalues[slot] = base + delta;
+    m->istates[slot] = 1;
+    m->len++;
+    return base;
+}
+
+long long cr_map_add_text_i64(CrMap *m, CrValue key, long long base, long long delta) {
+    if (m->mode) {
+        if (key.tag != CR_INT) return base;
+        return cr_i64map_add_value(m, key.u.i, base, delta);
+    }
+    map_ensure(m, 1);
+    int found = 0;
+    size_t slot = map_slot(m, key, &found);
+    if (found) {
+        long long old = m->values[slot].tag == CR_INT ? m->values[slot].u.i : base;
+        m->values[slot] = cr_int(old + delta);
+        return old;
+    }
+    if (m->states[slot] != 2) m->used++;
+    m->keys[slot] = key;
+    m->values[slot] = cr_int(base + delta);
+    m->states[slot] = 1;
+    m->order[m->order_len++] = slot;
+    m->len++;
+    return base;
+}
+
 typedef struct {
     const char *type;
     const char *name;

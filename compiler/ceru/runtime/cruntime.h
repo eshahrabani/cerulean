@@ -177,6 +177,8 @@ CrValue cr_i64map_with_capacity(size_t count);
 int cr_map_i64_get(CrMap *map, long long key, long long *out);
 int cr_map_get_value(CrValue map, CrValue key, CrValue *out);
 int cr_get_try(CrValue recv, CrValue index, CrValue *out);
+long long cr_i64map_add_value(CrMap *m, long long key, long long base, long long delta);
+long long cr_map_add_text_i64(CrMap *m, CrValue key, long long base, long long delta);
 int cr_map_insert_value(CrValue map, CrValue key, CrValue value, CrValue *old);
 void cr_map_i64_insert(CrMap *map, long long key, long long value);
 CrValue cr_tuple_new(size_t len, CrValue *items);

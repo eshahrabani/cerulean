@@ -2749,7 +2749,7 @@ fn emit_raw(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index
             let elem_index = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, left_ex.args.get(0) ?? ast.new_ex("unit", e.line, e.col), "int");
             let known_i64 = elem_kind == "int" && recv_ty == "List[i64]" && callee.names.len() == 2 && is_i64_list_binding(g, callee.names.get(0) ?? "");
             let known_bytes = elem_kind == "int" && recv_ty == "Bytes";
-            let known_f64 = elem_kind == "float" && recv_ty == "List[f64]";
+            let known_f64 = elem_kind == "float" && (recv_ty == "List[f64]" || recv_ty == "[f64]");
             var n = "";
             if (known_i64) {
                 let seq = load_typed(inout g, "ptr", iter, 8);
@@ -2785,8 +2785,31 @@ fn emit_raw(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index
                 g.body.push(f"  {wide} = zext i8 {byte} to i64");
                 raw = wide;
             } else if (known_f64) {
-                let seq = load_typed(inout g, "ptr", iter, 8);
-                let items = load_typed(inout g, "ptr", seq, 16);
+                var items = "";
+                if (recv_ty == "List[f64]") {
+                    let seq = load_typed(inout g, "ptr", iter, 8);
+                    items = load_typed(inout g, "ptr", seq, 16);
+                } else {
+                    let tag = load_typed(inout g, "i32", iter, 0);
+                    let is_list = fresh(inout g, "f8list");
+                    g.body.push(f"  {is_list} = icmp eq i32 {tag}, 8");
+                    let f8_slot = entry_alloca(inout g, "ptr");
+                    let list_l = new_label(inout g, "f8l_");
+                    let slice_l = new_label(inout g, "f8s_");
+                    let f8_done = new_label(inout g, "f8d_");
+                    cond_br(inout g, is_list, list_l, slice_l);
+                    label_at(inout g, list_l);
+                    let seq = load_typed(inout g, "ptr", iter, 8);
+                    let litems = load_typed(inout g, "ptr", seq, 16);
+                    g.body.push(f"  store ptr {litems}, ptr {f8_slot}");
+                    br(inout g, f8_done);
+                    label_at(inout g, slice_l);
+                    let sitems = load_typed(inout g, "ptr", iter, 16);
+                    g.body.push(f"  store ptr {sitems}, ptr {f8_slot}");
+                    br(inout g, f8_done);
+                    label_at(inout g, f8_done);
+                    items = load_typed(inout g, "ptr", f8_slot, 0);
+                }
                 let off = mul_const(inout g, elem_index, 24);
                 let addr = addr_offset(inout g, items, off);
                 raw = raw_value_load(inout g, "float", addr);
@@ -6670,6 +6693,144 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
     diag.error(inout ctx, "E0809", f"unsupported statement kind `{stmt.kind}`", mod.path, stmt.line, stmt.col);
 }
 
+fn expr_has_path(e: ast.Ex, name: Text) -> bool {
+    if (e.kind == "path" && e.names.len() > 0 && (e.names.get(0) ?? "") == name) {
+        return true;
+    }
+    for (kid in e.kids) {
+        if (expr_has_path(kid, name)) {
+            return true;
+        }
+    }
+    for (arg in e.args) {
+        if (expr_has_path(arg, name)) {
+            return true;
+        }
+    }
+    for (hole in e.holes) {
+        if (expr_has_path(hole, name)) {
+            return true;
+        }
+    }
+    for (arm in e.arms) {
+        if (expr_has_path(arm.guard, name) || expr_has_path(arm.body, name)) {
+            return true;
+        }
+    }
+    for (sub in e.stmts) {
+        for (stmt2 in sub.body) {
+            if (expr_has_path(stmt2.init, name) || expr_has_path(stmt2.value, name) || expr_has_path(stmt2.target, name)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn path_names_match(a: ast.Ex, b: ast.Ex) -> bool {
+    if (a.kind != "path" || b.kind != "path" || a.names.len() != b.names.len()) {
+        return false;
+    }
+    var i: usize = 0;
+    while (i < a.names.len()) {
+        if ((a.names.get(i) ?? "") != (b.names.get(i) ?? "")) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn try_map_add(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, first: ast.St, second: ast.St) -> bool {
+    let fl = first.line;
+    let fc = first.col;
+    let sl = second.line;
+    let sc = second.col;
+    var prev_name = "";
+    if (first.kind == "let" && first.pat.kind == "bind") {
+        prev_name = first.pat.text;
+    } else {
+        return false;
+    }
+    let init = first.init;
+    if (init.kind != "binary" || init.op != "??") {
+        return false;
+    }
+    let get_ex = init.kids.get(0) ?? ast.new_ex("unit", fl, fc);
+    let base_ex = init.kids.get(1) ?? ast.new_ex("unit", fl, fc);
+    if (base_ex.kind != "int" || get_ex.kind != "call" || get_ex.args.len() != 1) {
+        return false;
+    }
+    let get_callee = get_ex.kids.get(0) ?? ast.new_ex("unit", fl, fc);
+    if (get_callee.kind != "path" || get_callee.names.len() != 2 || (get_callee.names.get(1) ?? "") != "get") {
+        return false;
+    }
+    let recv_name = get_callee.names.get(0) ?? "";
+    let key_ex = get_ex.args.get(0) ?? ast.new_ex("unit", fl, fc);
+    if (key_ex.kind != "path" || key_ex.names.len() != 1) {
+        return false;
+    }
+    if (second.kind != "expr" || second.target.kind != "call") {
+        return false;
+    }
+    let ins = second.target;
+    let ins_callee = ins.kids.get(0) ?? ast.new_ex("unit", sl, sc);
+    if (ins_callee.kind != "path" || ins_callee.names.len() != 2 || (ins_callee.names.get(1) ?? "") != "insert") {
+        return false;
+    }
+    if ((ins_callee.names.get(0) ?? "") != recv_name || ins.args.len() != 2) {
+        return false;
+    }
+    if (!path_names_match(key_ex, ins.args.get(0) ?? ast.new_ex("unit", sl, sc))) {
+        return false;
+    }
+    let value_ex = ins.args.get(1) ?? ast.new_ex("unit", sl, sc);
+    if (value_ex.kind != "binary" || value_ex.op != "+") {
+        return false;
+    }
+    let left = value_ex.kids.get(0) ?? ast.new_ex("unit", sl, sc);
+    let right = value_ex.kids.get(1) ?? ast.new_ex("unit", sl, sc);
+    let left_is_prev = left.kind == "path" && left.names.len() == 1 && (left.names.get(0) ?? "") == prev_name;
+    let right_is_prev = right.kind == "path" && right.names.len() == 1 && (right.names.get(0) ?? "") == prev_name;
+    var delta = right;
+    if (right_is_prev) {
+        delta = left;
+    } else if (!left_is_prev) {
+        return false;
+    }
+    if (expr_has_path(delta, prev_name)) {
+        return false;
+    }
+    if (raw_type_of(g, mod, prog, idx, delta) != "int") {
+        return false;
+    }
+    var recv_ex = ast.new_ex("path", fl, fc);
+    recv_ex.names.push(recv_name);
+    let recv_ty = static_type(g, mod, prog, idx, recv_ex);
+    if (ty_native_kind(map_value_type(recv_ty)) != "int") {
+        return false;
+    }
+    let key_kind = ty_native_kind(map_key_type(recv_ty));
+    if (key_kind != "int" && map_key_type(recv_ty) != "Text") {
+        return false;
+    }
+    let receiver = emit_expr(inout g, mod, prog, idx, inout ctx, recv_ex);
+    let base = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, base_ex, "int");
+    let delta_value = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, delta, "int");
+    let slot = entry_alloca(inout g, "i64");
+    var old = "";
+    if (key_kind == "int") {
+        let key = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, key_ex, "int");
+        old = call(inout g, "i64", "crh_i64map_add", f"ptr {receiver}, i64 {key}, i64 {base}, i64 {delta_value}");
+    } else {
+        let key = emit_expr(inout g, mod, prog, idx, inout ctx, key_ex);
+        old = call(inout g, "i64", "crh_map_add_text_i64", f"ptr {receiver}, ptr {key}, i64 {base}, i64 {delta_value}");
+    }
+    native_slot_write(inout g, "int", slot, old);
+    bind_native(inout g, prev_name, slot, "i64");
+    return true;
+}
+
 fn emit_stmts(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St]) {
     var i: usize = 0;
     while (i < stmts.len()) {
@@ -6677,6 +6838,13 @@ fn emit_stmts(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Ind
             break;
         }
         let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        if (i + 1 < stmts.len()) {
+            let next = stmts.get(i + 1) ?? ast.new_st("expr", 0, 0);
+            if (try_map_add(inout g, mod, prog, idx, inout ctx, stmt, next)) {
+                i += 2;
+                continue;
+            }
+        }
         if (stmt.kind == "tail") {
             emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
         } else {
@@ -7000,6 +7168,13 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
             break;
         }
         let stmt = decl.body.get(i) ?? ast.new_st("expr", decl.line, decl.col);
+        if (i + 1 < decl.body.len()) {
+            let next = decl.body.get(i + 1) ?? ast.new_st("expr", decl.line, decl.col);
+            if (try_map_add(inout g, mod, prog, idx, inout ctx, stmt, next)) {
+                i += 2;
+                continue;
+            }
+        }
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             store_return(inout g, value);
@@ -7183,6 +7358,13 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
             break;
         }
         let stmt = decl.body.get(i) ?? ast.new_st("expr", decl.line, decl.col);
+        if (i + 1 < decl.body.len()) {
+            let next = decl.body.get(i + 1) ?? ast.new_st("expr", decl.line, decl.col);
+            if (try_map_add(inout g, mod, prog, idx, inout ctx, stmt, next)) {
+                i += 2;
+                continue;
+            }
+        }
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             store_return(inout g, value);
@@ -7566,6 +7748,8 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "i32", "crh_i64map_get", "ptr, i64, ptr");
     declare(inout g, "i32", "crh_map_get_text_i64", "ptr, ptr, ptr");
     declare(inout g, "void", "crh_map_insert_text_i64", "ptr, ptr, i64");
+    declare(inout g, "i64", "crh_i64map_add", "ptr, i64, i64, i64");
+    declare(inout g, "i64", "crh_map_add_text_i64", "ptr, ptr, i64, i64");
     declare(inout g, "ptr", "crh_seq_from", "i64, ptr");
     declare(inout g, "ptr", "crh_tuple_from", "i64, ptr");
     declare(inout g, "ptr", "crh_range", "ptr, ptr, i32");

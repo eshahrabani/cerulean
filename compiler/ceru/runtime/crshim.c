@@ -247,6 +247,16 @@ void crh_map_insert_text_i64(CrH handle, CrH key, int64_t value) {
     (void)cr_map_insert_value(*handle, *key, cr_int(value), &old);
 }
 
+int64_t crh_map_add_text_i64(CrH handle, CrH key, int64_t base, int64_t delta) {
+    if (!handle || !key || handle->tag != CR_MAP) return base;
+    return cr_map_add_text_i64(handle->u.map, *key, base, delta);
+}
+
+int64_t crh_i64map_add(CrH handle, int64_t key, int64_t base, int64_t delta) {
+    if (!handle || handle->tag != CR_MAP) return base;
+    return cr_i64map_add_value(handle->u.map, key, base, delta);
+}
+
 CrH crh_map_insert(CrH handle, CrH key, CrH value) {
     CrValue old;
     if (handle && key && value && cr_map_insert_value(*handle, *key, *value, &old)) {
