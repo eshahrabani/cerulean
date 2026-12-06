@@ -4,57 +4,57 @@
 
 The compiler was optimized through the repository's autoresearch loop. The
 current 11-language, 19-workload run used the self-hosted LLVM backend
-(compiler sha256 `01f942e82f1cd763…`) with two warmups, 21 timed rounds, and
+(compiler sha256 `a88a83e5076d3e63…`) with two warmups, 21 timed rounds, and
 three builds per source; every checksum was validated before timing. Raw
 samples, intervals, source hashes, and toolchain versions are in
 [`optimized-latest.md`](../benchmark/comparative/results/optimized-latest.md).
 
 | Metric | Pre-optimization | Current | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **1.57×** | 154.1× |
-| Geometric mean vs C | 197.95× | 1.27× | 156.4× |
-| Geometric mean vs C++ | 211.64× | 1.35× | 156.5× |
-| Geometric mean vs Rust | 222.20× | 1.43× | 155.6× |
-| Worst workload | 2,099.32× (spectral_norm) | 4.50× (k_nucleotide) | — |
-| Sum of the 19 medians | 20,357.8 ms | 84.6 ms | 240.6× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **1.55×** | 156.2× |
+| Geometric mean vs C | 197.95× | 1.29× | 153.2× |
+| Geometric mean vs C++ | 211.64× | 1.34× | 158.1× |
+| Geometric mean vs Rust | 222.20× | 1.42× | 156.9× |
+| Worst workload | 2,099.32× (spectral_norm) | 3.69× (k_nucleotide) | — |
+| Sum of the 19 medians | 20,357.8 ms | 82.9 ms | 245.6× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.700x | 1.43× | 50.0 ms |
-| C++ | 0.739x | 1.35× | 68.5 ms |
-| C | 0.790x | 1.27× | 53.5 ms |
-| Go | 0.855x | 1.17× | 60.9 ms |
-| Best of the three C/C++/Rust per workload | 0.638x | 1.57× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **84.6 ms** |
+| Rust | 0.706x | 1.42× | 49.5 ms |
+| C++ | 0.747x | 1.34× | 68.3 ms |
+| C | 0.774x | 1.29× | 53.3 ms |
+| Go | 0.868x | 1.15× | 60.5 ms |
+| Best of the three C/C++/Rust per workload | 0.646x | 1.55× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **82.9 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 2.11 | Rust | 0.764 | 2.76× |
-| fannkuch_redux | 1.99 | Rust | 1.171 | 1.70× |
-| fasta | 7.80 | Rust | 4.274 | 1.82× |
-| k_nucleotide | 9.15 | C++ | 2.033 | 4.50× |
-| mandelbrot | 8.29 | C++ | 8.146 | 1.02× |
-| nbody | 10.48 | Rust | 5.096 | 2.06× |
-| pidigits | 1.40 | C++ | 0.706 | 1.98× |
-| regex_redux | 22.36 | Rust | 9.432 | 2.37× |
-| reverse_complement | 9.16 | Rust | 5.795 | 1.58× |
-| spectral_norm | 0.354 | C++ | 0.133 | 2.67× |
-| startup | 4.77 | C | 4.561 | 1.05× |
-| integer | 1.82 | C | 1.441 | 1.26× |
-| float | 1.00 | C++ | 0.990 | 1.01× |
-| memory | 0.463 | Rust | 0.460 | 1.01× |
-| sort | 2.03 | Rust | 1.262 | 1.61× |
-| text | 0.207 | Rust | 0.194 | 1.06× |
-| map | 0.274 | Cerulean | 0.274 | 0.53× |
-| concurrency | 0.665 | C++ | 0.274 | 2.43× |
-| io | 0.279 | Rust | 0.252 | 1.10× |
+| binary_trees | 2.07 | Rust | 0.762 | 2.71× |
+| fannkuch_redux | 1.96 | Rust | 1.187 | 1.65× |
+| fasta | 7.89 | Rust | 4.247 | 1.86× |
+| k_nucleotide | 7.56 | C | 2.046 | 3.69× |
+| mandelbrot | 8.26 | C++ | 8.148 | 1.01× |
+| nbody | 10.41 | Rust | 5.109 | 2.04× |
+| pidigits | 1.42 | C++ | 0.705 | 2.01× |
+| regex_redux | 22.31 | Rust | 9.409 | 2.37× |
+| reverse_complement | 9.11 | Rust | 5.776 | 1.58× |
+| spectral_norm | 0.332 | C++ | 0.132 | 2.52× |
+| startup | 4.84 | C | 4.612 | 1.05× |
+| integer | 1.84 | C | 1.441 | 1.28× |
+| float | 1.02 | Rust | 0.990 | 1.03× |
+| memory | 0.456 | Cerulean | 0.456 | 1.00× |
+| sort | 2.01 | Rust | 1.276 | 1.57× |
+| text | 0.209 | Rust | 0.193 | 1.08× |
+| map | 0.256 | Cerulean | 0.256 | 0.52× |
+| concurrency | 0.668 | C++ | 0.275 | 2.42× |
+| io | 0.288 | Rust | 0.254 | 1.13× |
 
-The geometric mean is 1.57× behind the per-workload best of C, C++, and
+The geometric mean is 1.55× behind the per-workload best of C, C++, and
 Rust; C, C++, Rust, and Go remain faster on the geometric mean. Cerulean now
 leads Python, R, PHP, Java, C#, and JavaScript on the same measure, and wins
-`map`. This is a performance record, not a runtime-dominance claim. The
-remaining largest gaps are `k_nucleotide`, `binary_trees`, `nbody`,
-`regex_redux`, and `concurrency`.
+`map` and `memory`. This is a performance record, not a runtime-dominance
+claim. The remaining largest gaps are `k_nucleotide`, `binary_trees`,
+`nbody`, `regex_redux`, and `concurrency`.
 
 The canonical 5-round, 11-language pre-optimization report follows. Its
 historical tables are retained unchanged.
