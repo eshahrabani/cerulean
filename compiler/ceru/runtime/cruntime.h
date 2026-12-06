@@ -48,6 +48,7 @@ struct CrStr {
     size_t len;
     char *data;
     CrValue *bytes_cache;
+    uint64_t hash_cache;
 };
 
 struct CrBytes {

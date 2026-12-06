@@ -22,6 +22,9 @@ _Static_assert(offsetof(CrValue, u) == 8, "LLVM backend assumes CrValue.u at off
 _Static_assert(offsetof(CrSeq, items) == 16, "LLVM backend assumes CrSeq.items at offset 16");
 _Static_assert(offsetof(CrBytes, data) == 8, "LLVM backend assumes CrBytes.data at offset 8");
 _Static_assert(CR_INT == 2, "LLVM backend assumes CR_INT tag 2");
+_Static_assert(sizeof(CrStr) == 32, "LLVM backend assumes 32-byte CrStr globals");
+_Static_assert(offsetof(CrStr, bytes_cache) == 16, "LLVM backend assumes CrStr.bytes_cache at offset 16");
+_Static_assert(offsetof(CrStr, hash_cache) == 24, "runtime assumes CrStr.hash_cache at offset 24");
 
 static _Thread_local struct {
     unsigned char *base;

@@ -170,7 +170,6 @@ typedef struct {
     uint64_t hash;
     CrValue *value;
 } CrTextCacheEntry;
-static _Thread_local CrTextCacheEntry cr_hash_cache[CR_TEXT_CACHE_SIZE];
 static _Thread_local CrTextCacheEntry cr_text_handle_cache[CR_TEXT_CACHE_SIZE];
 
 typedef struct {
@@ -239,6 +238,7 @@ static CrStr *cr_str_alloc(const char *data, size_t len) {
     if (len) memcpy(s->data, data, len);
     s->data[len] = '\0';
     s->bytes_cache = NULL;
+    s->hash_cache = 0;
     return cr_intern_insert(s);
 }
 
@@ -345,6 +345,7 @@ CrValue cr_text_owned(char *data, size_t len) {
     s->len = len;
     s->data = data;
     s->bytes_cache = NULL;
+    s->hash_cache = 0;
     return cr_text_str(s);
 }
 
@@ -2198,17 +2199,14 @@ static uint64_t map_hash_value(CrValue v) {
         }
         case CR_TEXT: {
             CrStr *str = v.u.str;
-            size_t slot = text_cache_slot(str);
-            CrTextCacheEntry *entry = &cr_hash_cache[slot];
-            if (entry->key == str) return entry->hash;
+            if (str->hash_cache) return str->hash_cache;
             uint64_t h = UINT64_C(1469598103934665603);
             for (size_t i = 0; i < str->len; i++) {
                 h ^= (unsigned char)str->data[i];
                 h *= UINT64_C(1099511628211);
             }
             uint64_t mixed = map_mix(h ^ str->len);
-            entry->key = str;
-            entry->hash = mixed;
+            str->hash_cache = mixed ? mixed : 1;
             return mixed;
         }
         case CR_BYTES: {
