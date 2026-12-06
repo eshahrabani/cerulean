@@ -1204,8 +1204,11 @@ fn ftype_set(inout names: List[Text], inout types: List[Text], name: Text, ty: T
 }
 
 fn ftype_collect_stmt(inout names: List[Text], inout types: List[Text], stmt: ast.St) {
-    if ((stmt.kind == "let" || stmt.kind == "var") && stmt.pat.kind == "bind" && stmt.ty != "") {
+    if (stmt.kind == "let" && stmt.pat.kind == "bind" && stmt.ty != "") {
         ftype_set(inout names, inout types, stmt.pat.text, stmt.ty);
+    }
+    if (stmt.kind == "var" && stmt.name != "" && stmt.ty != "") {
+        ftype_set(inout names, inout types, stmt.name, stmt.ty);
     }
     for (item in stmt.body) {
         ftype_collect_stmt(inout names, inout types, item);
