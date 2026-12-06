@@ -11,51 +11,49 @@ samples, intervals, source hashes, and toolchain versions are in
 
 | Metric | Pre-optimization | Current | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **1.86×** | 130.1× |
-| Geometric mean vs C | 197.95× | 1.51× | 130.9× |
-| Geometric mean vs C++ | 211.64× | 1.61× | 131.8× |
-| Geometric mean vs Rust | 222.20× | 1.70× | 130.8× |
-| Worst workload | 2,099.32× (spectral_norm) | 10.30× (k_nucleotide) | — |
-| Sum of the 19 medians | 20,357.8 ms | 99.1 ms | 205.5× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **1.86×** | 130.2× |
+| Geometric mean vs C | 197.95× | 1.52× | 129.9× |
+| Geometric mean vs C++ | 211.64× | 1.60× | 132.3× |
+| Geometric mean vs Rust | 222.20× | 1.68× | 132.4× |
+| Worst workload | 2,099.32× (spectral_norm) | 8.31× (k_nucleotide) | — |
+| Sum of the 19 medians | 20,357.8 ms | 95.2 ms | 213.9× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.589x | 1.70× | 49.4 ms |
-| C++ | 0.623x | 1.61× | 68.0 ms |
-| C | 0.662x | 1.51× | 53.4 ms |
-| Go | 0.727x | 1.38× | 60.5 ms |
-| Best of the three C/C++/Rust per workload | 0.538x | 1.86× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **99.1 ms** |
+| Rust | 0.596x | 1.68× | 49.9 ms |
+| C++ | 0.625x | 1.60× | 67.8 ms |
+| C | 0.656x | 1.52× | 53.2 ms |
+| Go | 0.729x | 1.37× | 60.7 ms |
+| Best of the three C/C++/Rust per workload | 0.539x | 1.86× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **95.2 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 4.22 | Rust | 0.759 | 5.56× |
-| fannkuch_redux | 2.03 | Rust | 1.181 | 1.72× |
-| fasta | 7.73 | Rust | 4.254 | 1.82× |
-| k_nucleotide | 20.58 | C | 1.998 | 10.30× |
-| mandelbrot | 8.31 | C++ | 8.103 | 1.02× |
-| nbody | 10.44 | Rust | 5.071 | 2.06× |
-| pidigits | 1.45 | C++ | 0.700 | 2.08× |
-| regex_redux | 22.15 | Rust | 9.400 | 2.36× |
-| reverse_complement | 9.14 | Rust | 5.729 | 1.60× |
-| spectral_norm | 0.319 | C++ | 0.133 | 2.40× |
-| startup | 4.85 | C | 4.697 | 1.03× |
-| integer | 1.63 | C | 1.438 | 1.13× |
+| binary_trees | 4.13 | Rust | 0.764 | 5.41× |
+| fannkuch_redux | 1.93 | Rust | 1.188 | 1.63× |
+| fasta | 7.78 | Rust | 4.255 | 1.83× |
+| k_nucleotide | 16.63 | C | 2.001 | 8.31× |
+| mandelbrot | 8.50 | C++ | 8.116 | 1.05× |
+| nbody | 10.38 | C++ | 5.117 | 2.03× |
+| pidigits | 1.45 | C++ | 0.699 | 2.08× |
+| regex_redux | 22.14 | Rust | 9.495 | 2.33× |
+| reverse_complement | 9.15 | Rust | 5.727 | 1.60× |
+| spectral_norm | 0.320 | C++ | 0.133 | 2.41× |
+| startup | 4.87 | C | 4.270 | 1.14× |
+| integer | 1.64 | C | 1.425 | 1.15× |
 | float | 1.00 | C++ | 0.982 | 1.02× |
-| memory | 0.446 | Rust | 0.458 | 0.97× |
-| sort | 2.01 | Rust | 1.277 | 1.57× |
-| text | 0.213 | Rust | 0.192 | 1.11× |
-| map | 1.67 | C++ | 0.488 | 3.42× |
-| concurrency | 0.566 | C++ | 0.277 | 2.04× |
-| io | 0.313 | Rust | 0.245 | 1.28× |
+| memory | 0.479 | Rust | 0.459 | 1.04× |
+| sort | 2.02 | Rust | 1.266 | 1.60× |
+| text | 0.220 | Rust | 0.194 | 1.13× |
+| map | 1.60 | C++ | 0.487 | 3.28× |
+| concurrency | 0.580 | C++ | 0.279 | 2.08× |
+| io | 0.343 | Rust | 0.246 | 1.39× |
 
 The geometric mean is 1.86× behind the per-workload best of C, C++, and
 Rust; C, C++, Rust, and Go remain faster on the geometric mean. Cerulean now
-leads Python, R, PHP, Java, C#, and JavaScript on the same measure, and wins
-`memory` outright. This is a performance record, not a runtime-dominance
-claim. The remaining largest gaps are `k_nucleotide`, where Cerulean slices
-`Text` map keys while C and Rust encode k-mers as integers, and
-dynamic-container kernels such as `binary_trees`, `map`, and `regex_redux`.
+leads Python, R, PHP, Java, C#, and JavaScript on the same measure. This is a
+performance record, not a runtime-dominance claim. The remaining largest gaps
+are `k_nucleotide`, `binary_trees`, `map`, `regex_redux`, and `spectral_norm`.
 
 The canonical 5-round, 11-language pre-optimization report follows. Its
 historical tables are retained unchanged.

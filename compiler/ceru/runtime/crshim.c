@@ -94,7 +94,12 @@ CrH crh_unknown(const char *tag, CrH value) {
 CrH crh_null(void) { return crh_box(cr_null()); }
 CrH crh_caps(void) { return crh_box(cr_caps()); }
 
-CrH crh_copy(CrH value) { return crh_box(value ? *value : cr_unit()); }
+CrH crh_copy(CrH value) {
+    if (!value || value->tag == CR_UNIT) return &ceru_unit_value;
+    if (value->tag == CR_BOOL) return value->u.b ? &crh_true_storage : &crh_false_storage;
+    if (value->tag == CR_TEXT) return cr_text_handle_cached(value->u.str);
+    return crh_box(*value);
+}
 void crh_field_into(CrH base, const char *name, CrH out) {
     *out = cr_field(base ? *base : cr_unit(), name);
 }
