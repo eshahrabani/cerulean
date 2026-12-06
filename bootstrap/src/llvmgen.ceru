@@ -3704,6 +3704,12 @@ fn lvalue_cell(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.In
             return "null";
         }
         let item = g.bindings.get(at as? usize ?? 0) ?? Binding { name: "", cell: "", ty: "", native: false };
+        if (item.native && e.names.len() == 2 && is_native_struct_ty(prog, item.ty)) {
+            let ptr = native_struct_field_ptr(inout g, prog, item.cell, item.ty, e.names.get(1) ?? "");
+            if (ptr != "") {
+                return ptr;
+            }
+        }
         var base = item.cell;
         var i: usize = 1;
         while (i < e.names.len()) {
@@ -6174,8 +6180,7 @@ fn emit_handle_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
             return into_slot(inout g, "crh_unary_into", f"ptr {op_sym}, ptr {value}");
         }
         if (e.op == "&") {
-            let cell = lvalue_cell(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-            return cell_read(inout g, cell);
+            return emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
         }
         if (e.op == "try") {
             let ok_raw = call(inout g, "i32", "crh_result_ok", f"ptr {value}");
@@ -6658,7 +6663,7 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 return;
             }
         }
-        if (simple && kind == "" && stmt.init.kind != "unit" && !is_addr_taken(g, stmt.pat.text) && is_native_struct_ty(prog, ty)) {
+        if (simple && kind == "" && stmt.init.kind != "unit" && is_native_struct_ty(prog, ty)) {
             let block = emit_native_struct_value(inout g, mod, prog, idx, inout ctx, stmt.init, ty);
             if (block != "") {
                 bind_native(inout g, stmt.pat.text, block, ty);
@@ -6739,7 +6744,7 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 return;
             }
         }
-        if (kind == "" && stmt.init.kind != "unit" && !is_addr_taken(g, stmt.name) && is_native_struct_ty(prog, ty)) {
+        if (kind == "" && stmt.init.kind != "unit" && is_native_struct_ty(prog, ty)) {
             let block = emit_native_struct_value(inout g, mod, prog, idx, inout ctx, stmt.init, ty);
             if (block != "") {
                 bind_native(inout g, stmt.name, block, ty);
@@ -7703,7 +7708,11 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
             bind_ty = "List[f64]";
         }
         if (param.mode == "inout") {
-            bind_handle(inout g, param.name, pname, bind_ty);
+            if (is_native_struct_ty(prog, param.ty)) {
+                bind_native(inout g, param.name, pname, bind_ty);
+            } else {
+                bind_handle(inout g, param.name, pname, bind_ty);
+            }
         } else if (native_abi) {
             let cell = entry_alloca(inout g, llvm_native_type(kind));
             native_slot_write(inout g, kind, cell, pname);
