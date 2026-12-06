@@ -4586,6 +4586,14 @@ fn emit_user_call_impl(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: 
         } else if (native_abi) {
             let value = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, arg, kind);
             piece = f"{llvm_native_type(kind)} {value}";
+        } else if (arg.kind == "path" && arg.names.len() == 1 && param.mode == "" && (param.ty.starts_with("[") || param.ty.starts_with("List["))) {
+            let cell = binding_cell(g, arg.names.get(0) ?? "");
+            if (cell != "") {
+                piece = f"ptr {cell}";
+            } else {
+                let value = emit_arg_value(inout g, mod, prog, idx, inout ctx, arg);
+                piece = f"ptr {value}";
+            }
         } else {
             let value = emit_arg_value(inout g, mod, prog, idx, inout ctx, arg);
             piece = f"ptr {value}";
