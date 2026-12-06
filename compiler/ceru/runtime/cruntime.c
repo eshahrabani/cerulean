@@ -34,6 +34,40 @@ static void *cr_alloc(size_t n) {
     return p;
 }
 
+#define CR_I64_BUFFER_POOL 16
+typedef struct {
+    long long *items;
+    size_t cap;
+} CrI64Buffer;
+static _Thread_local CrI64Buffer cr_i64_buffer_pool[CR_I64_BUFFER_POOL];
+static _Thread_local size_t cr_i64_buffer_count = 0;
+
+static long long *cr_i64_buffer_acquire(size_t want, size_t *cap_out) {
+    for (size_t i = 0; i < cr_i64_buffer_count; i++) {
+        if (cr_i64_buffer_pool[i].cap >= want) {
+            long long *items = cr_i64_buffer_pool[i].items;
+            size_t cap = cr_i64_buffer_pool[i].cap;
+            cr_i64_buffer_count--;
+            cr_i64_buffer_pool[i] = cr_i64_buffer_pool[cr_i64_buffer_count];
+            *cap_out = cap;
+            return items;
+        }
+    }
+    *cap_out = want;
+    return (long long *)cr_alloc(sizeof(long long) * (want ? want : 1));
+}
+
+static void cr_i64_buffer_release(long long *items, size_t cap) {
+    if (!items) return;
+    if (cr_i64_buffer_count < CR_I64_BUFFER_POOL) {
+        cr_i64_buffer_pool[cr_i64_buffer_count].items = items;
+        cr_i64_buffer_pool[cr_i64_buffer_count].cap = cap;
+        cr_i64_buffer_count++;
+    } else {
+        free(items);
+    }
+}
+
 static _Thread_local struct {
     unsigned char *base;
     size_t used;
@@ -397,8 +431,9 @@ CrValue cr_i64seq_new(void) {
 CrValue cr_i64seq_with_capacity(size_t count) {
     CrValue v = cr_i64seq_new();
     if (count) {
-        v.u.seq->i64_items = (long long *)cr_alloc(sizeof(long long) * count);
-        v.u.seq->cap = count;
+        size_t cap = 0;
+        v.u.seq->i64_items = cr_i64_buffer_acquire(count, &cap);
+        v.u.seq->cap = cap;
     }
     return v;
 }
@@ -417,6 +452,13 @@ CrValue cr_i64seq_filled(size_t count, long long value) {
 void cr_i64seq_grow(CrSeq *seq) {
     size_t cap = seq->cap ? seq->cap * 2 : 8;
     if (seq->mode) {
+        if (seq->i64_items == NULL) {
+            size_t got = 0;
+            long long *items = cr_i64_buffer_acquire(cap, &got);
+            seq->i64_items = items;
+            seq->cap = got;
+            return;
+        }
         long long *items = (long long *)realloc(seq->i64_items, sizeof(long long) * cap);
         if (!items) cr_fail("R0007", "out of memory");
         seq->i64_items = items;
@@ -1805,6 +1847,11 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         return out;
     }
     if (strcmp(name, "clear") == 0) {
+        if (seq->mode && seq->i64_items) {
+            cr_i64_buffer_release(seq->i64_items, seq->cap);
+            seq->i64_items = NULL;
+            seq->cap = 0;
+        }
         seq->len = 0;
         return cr_unit();
     }
