@@ -4,6 +4,7 @@
 static int map_get(CrMap *m, CrValue key, CrValue *out);
 static CrValue seq_item(CrSeq *seq, size_t index);
 static void i64map_alloc(CrMap *m, size_t cap);
+static void cr_pool_init(void);
 
 #include <ctype.h>
 #include <math.h>
@@ -711,6 +712,7 @@ static char **cr_argv = NULL;
 void cr_set_args(int argc, char **argv) {
     cr_argc = argc;
     cr_argv = argv;
+    cr_pool_init();
 }
 
 static CrValue cr_args_value(void) {
@@ -2127,6 +2129,8 @@ static CrValue net_listener_method(CrValue receiver, const char *name, CrValue *
     return cr_err(net_error_value("listener method is not implemented"));
 }
 
+#define CR_TASK_POOL_WORKERS 4
+
 typedef struct CrTask {
     pthread_t thread;
     CrValue closure;
@@ -2135,7 +2139,29 @@ typedef struct CrTask {
     int joined;
     int cancelled;
     int failed;
+    int pooled;
+    int done;
+    struct CrTask *next;
 } CrTask;
+
+typedef struct CrTaskPool {
+    pthread_mutex_t lock;
+    pthread_cond_t work;
+    pthread_cond_t done;
+    CrTask *head;
+    CrTask *tail;
+    int workers;
+    int idle;
+    int stopping;
+    int initialized;
+} CrTaskPool;
+
+static CrTaskPool cr_task_pool = {
+    PTHREAD_MUTEX_INITIALIZER,
+    PTHREAD_COND_INITIALIZER,
+    PTHREAD_COND_INITIALIZER,
+    NULL, NULL, 0, 0, 0, 0,
+};
 
 typedef struct CrScope {
     CrTask **tasks;
@@ -2150,10 +2176,59 @@ static CrValue task_error_value(const char *message) {
     return cr_obj_new("TaskError", "Panic", 1, names, values);
 }
 
+static void cr_task_done(CrTask *task) {
+    pthread_mutex_lock(&cr_task_pool.lock);
+    task->done = 1;
+    pthread_cond_broadcast(&cr_task_pool.done);
+    pthread_mutex_unlock(&cr_task_pool.lock);
+}
+
 static void *cr_task_thread(void *opaque) {
     CrTask *task = (CrTask *)opaque;
     task->result = cr_call_value(task->closure, NULL, 0);
+    cr_task_done(task);
     return NULL;
+}
+
+static void *cr_pool_worker(void *opaque) {
+    (void)opaque;
+    CrTaskPool *pool = &cr_task_pool;
+    pthread_mutex_lock(&pool->lock);
+    for (;;) {
+        while (pool->head == NULL && !pool->stopping) {
+            pthread_cond_wait(&pool->work, &pool->lock);
+        }
+        if (pool->stopping) break;
+        CrTask *task = pool->head;
+        pool->head = task->next;
+        if (pool->head == NULL) pool->tail = NULL;
+        pool->idle--;
+        pthread_mutex_unlock(&pool->lock);
+        task->result = cr_call_value(task->closure, NULL, 0);
+        cr_task_done(task);
+        pthread_mutex_lock(&pool->lock);
+        pool->idle++;
+    }
+    pthread_mutex_unlock(&pool->lock);
+    return NULL;
+}
+
+static void cr_pool_init(void) {
+    CrTaskPool *pool = &cr_task_pool;
+    pthread_mutex_lock(&pool->lock);
+    if (pool->initialized) {
+        pthread_mutex_unlock(&pool->lock);
+        return;
+    }
+    pool->initialized = 1;
+    for (int i = 0; i < CR_TASK_POOL_WORKERS; i++) {
+        pthread_t worker;
+        if (pthread_create(&worker, NULL, cr_pool_worker, NULL) == 0) {
+            pool->workers++;
+            pool->idle++;
+        }
+    }
+    pthread_mutex_unlock(&pool->lock);
 }
 
 static CrTask *cr_task_start(CrValue closure) {
@@ -2161,9 +2236,27 @@ static CrTask *cr_task_start(CrValue closure) {
     if (!task) cr_fail("R0007", "out of memory");
     task->closure = closure;
     task->result = cr_unit();
+    CrTaskPool *pool = &cr_task_pool;
+    pthread_mutex_lock(&pool->lock);
+    if (pool->workers > 0 && pool->idle > 0) {
+        task->started = 1;
+        task->pooled = 1;
+        pool->idle--;
+        if (pool->tail == NULL) {
+            pool->head = task;
+        } else {
+            pool->tail->next = task;
+        }
+        pool->tail = task;
+        pthread_cond_signal(&pool->work);
+        pthread_mutex_unlock(&pool->lock);
+        return task;
+    }
+    pthread_mutex_unlock(&pool->lock);
     if (pthread_create(&task->thread, NULL, cr_task_thread, task) != 0) {
         task->failed = 1;
         task->result = task_error_value("cannot start task thread");
+        task->done = 1;
     } else {
         task->started = 1;
     }
@@ -2180,7 +2273,13 @@ static CrValue cr_task_value(CrTask *task) {
 static CrValue cr_task_join(CrTask *task) {
     if (!task) return cr_err(task_error_value("task is missing"));
     if (task->started && !task->joined) {
-        pthread_join(task->thread, NULL);
+        if (task->pooled) {
+            pthread_mutex_lock(&cr_task_pool.lock);
+            while (!task->done) pthread_cond_wait(&cr_task_pool.done, &cr_task_pool.lock);
+            pthread_mutex_unlock(&cr_task_pool.lock);
+        } else {
+            pthread_join(task->thread, NULL);
+        }
         task->joined = 1;
     }
     if (task->failed) return cr_err(task_error_value("task thread failed"));

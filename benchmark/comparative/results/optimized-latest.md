@@ -1,7 +1,7 @@
 # Cerulean comparative benchmark: major-language baselines
 
-- Generated: 2026-12-06T19:56:21.778624+00:00
-- Self-hosted compiler: `build/selfhost/ceru-self` (sha256 `02d48ef7c3272989`)
+- Generated: 2026-12-06T20:14:11.968138+00:00
+- Self-hosted compiler: `build/selfhost/ceru-self` (sha256 `225d74a97deb990f`)
 - Host: AMD Ryzen 9 PRO 6950H with Radeon Graphics / Linux 7.0.0-44-generic / x86_64
 - Languages measured: 11
 - Benchmarks: 19
@@ -13,17 +13,17 @@ Language selection: TIOBE Index November 2026 top 12; SQL (query language) and V
 
 | Language | Geometric-mean slowdown vs Cerulean | Wins | Total median (ms) | Concurrency model |
 |---|---:|---:|---:|---|
-| Cerulean | 1.000x | 1 | 78.961 | structured tasks (4 CPUs) |
-| Python | 29.346x | 0 | 2456.906 | process pool (4 processes) |
-| C | 0.797x | 3 | 52.365 | pthreads (4 threads) |
-| Java | 6.074x | 0 | 360.621 | java.lang.Thread (4 threads) |
-| C++ | 0.777x | 4 | 67.263 | std::thread (4 threads) |
-| C# | 4.794x | 0 | 271.503 | System.Threading.Thread (4 threads) |
-| JavaScript | 5.006x | 0 | 227.878 | worker_threads (4 workers) |
-| R | 101.256x | 0 | 5918.728 | parallel::mclapply (4 forks) |
-| Go | 0.896x | 0 | 59.811 | goroutines (4 workers) |
-| Rust | 0.739x | 11 | 49.364 | std::thread (4 threads) |
-| PHP | 7.486x | 0 | 583.999 | pcntl forks (4 processes) |
+| Cerulean | 1.000x | 1 | 78.773 | structured tasks (4 CPUs) |
+| Python | 30.044x | 0 | 2457.386 | process pool (4 processes) |
+| C | 0.794x | 3 | 51.794 | pthreads (4 threads) |
+| Java | 6.229x | 0 | 363.979 | java.lang.Thread (4 threads) |
+| C++ | 0.797x | 4 | 67.359 | std::thread (4 threads) |
+| C# | 4.911x | 0 | 272.174 | System.Threading.Thread (4 threads) |
+| JavaScript | 5.060x | 0 | 224.166 | worker_threads (4 workers) |
+| R | 103.777x | 0 | 5908.189 | parallel::mclapply (4 forks) |
+| Go | 0.917x | 0 | 59.629 | goroutines (4 workers) |
+| Rust | 0.759x | 11 | 49.432 | std::thread (4 threads) |
+| PHP | 7.673x | 0 | 584.144 | pcntl forks (4 processes) |
 
 Slowdown is the language median divided by the Cerulean median; lower is faster. The geometric mean weights all 19 workloads equally; startup uses external wall time.
 
@@ -31,25 +31,25 @@ Slowdown is the language median divided by the Cerulean median; lower is faster.
 
 | Benchmark | Cerulean | C | C++ | Rust | Go | Java | C# | JavaScript | Python | PHP | R |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| binary_trees | 1.834 | 0.866 | 0.821 | 0.743 | 1.402 | 7.732 | 4.789 | 3.773 | 54.305 | 22.524 | 314.094 |
-| fannkuch_redux | 1.938 | 1.424 | 1.435 | 1.178 | 1.572 | 8.953 | 7.130 | 9.030 | 70.289 | 25.215 | 527.321 |
-| fasta | 6.558 | 4.768 | 4.739 | 4.216 | 6.074 | 9.993 | 9.913 | 10.158 | 102.177 | 22.075 | 409.574 |
-| k_nucleotide | 6.805 | 1.959 | 2.026 | 3.061 | 4.090 | 40.955 | 10.772 | 11.954 | 74.219 | 27.170 | 101.015 |
-| mandelbrot | 8.191 | 8.116 | 7.996 | 8.141 | 8.456 | 13.883 | 25.827 | 17.034 | 500.471 | 114.229 | 389.263 |
-| nbody | 10.331 | 5.320 | 5.086 | 5.025 | 5.817 | 19.471 | 25.687 | 17.410 | 599.344 | 201.986 | 1914.649 |
-| pidigits | 1.369 | 0.784 | 0.689 | 0.705 | 0.775 | 7.796 | 4.367 | 11.294 | 24.723 | 8.811 | 166.559 |
-| regex_redux | 22.160 | 10.027 | 25.063 | 9.319 | 10.967 | 121.516 | 106.983 | 11.238 | 398.529 | 9.979 | 147.275 |
-| reverse_complement | 7.919 | 7.027 | 6.739 | 5.689 | 8.591 | 15.545 | 12.145 | 16.993 | 133.870 | 39.057 | 444.884 |
-| spectral_norm | 0.260 | 0.133 | 0.131 | 0.219 | 0.340 | 6.397 | 5.202 | 9.992 | 42.771 | 10.626 | 134.675 |
-| startup | 5.001 | 4.726 | 5.549 | 5.292 | 5.451 | 56.496 | 17.851 | 26.768 | 19.584 | 34.646 | 152.922 |
-| integer | 1.832 | 1.448 | 3.058 | 1.737 | 1.880 | 4.428 | 6.133 | 6.753 | 179.175 | 17.009 | 261.679 |
-| float | 0.987 | 1.006 | 0.987 | 0.984 | 1.060 | 4.641 | 5.953 | 2.921 | 79.379 | 14.409 | 102.891 |
-| memory | 0.422 | 0.483 | 0.459 | 0.412 | 0.443 | 3.849 | 3.733 | 6.088 | 7.227 | 2.440 | 22.344 |
-| sort | 1.972 | 1.286 | 1.287 | 1.254 | 1.388 | 4.481 | 5.024 | 10.806 | 44.946 | 17.247 | 531.307 |
-| text | 0.204 | 0.275 | 0.198 | 0.194 | 0.218 | 4.042 | 3.285 | 3.666 | 5.431 | 1.530 | 40.381 |
-| map | 0.230 | 2.147 | 0.469 | 0.608 | 0.573 | 16.932 | 5.112 | 1.802 | 2.844 | 0.829 | 96.327 |
-| concurrency | 0.668 | 0.306 | 0.273 | 0.338 | 0.427 | 8.471 | 4.581 | 46.390 | 112.149 | 12.879 | 121.362 |
-| io | 0.277 | 0.264 | 0.259 | 0.249 | 0.287 | 5.039 | 7.016 | 3.809 | 5.473 | 1.339 | 40.209 |
+| binary_trees | 1.838 | 0.848 | 0.824 | 0.755 | 1.398 | 7.664 | 4.713 | 3.776 | 54.042 | 22.509 | 312.622 |
+| fannkuch_redux | 1.922 | 1.445 | 1.425 | 1.167 | 1.579 | 9.067 | 7.132 | 9.031 | 69.850 | 25.515 | 523.541 |
+| fasta | 6.545 | 4.766 | 4.711 | 4.210 | 6.051 | 9.941 | 9.911 | 10.125 | 101.486 | 21.952 | 409.916 |
+| k_nucleotide | 6.682 | 1.963 | 2.017 | 3.056 | 4.075 | 41.809 | 10.794 | 12.177 | 74.511 | 27.119 | 100.273 |
+| mandelbrot | 8.172 | 8.147 | 8.011 | 8.087 | 8.373 | 13.862 | 25.765 | 16.349 | 502.096 | 114.235 | 387.466 |
+| nbody | 10.158 | 5.337 | 5.065 | 5.059 | 5.847 | 19.389 | 25.454 | 16.705 | 602.642 | 202.059 | 1912.308 |
+| pidigits | 1.375 | 0.710 | 0.696 | 0.703 | 0.778 | 7.754 | 4.325 | 11.355 | 24.906 | 8.809 | 167.673 |
+| regex_redux | 22.150 | 10.033 | 24.985 | 9.315 | 11.009 | 123.951 | 107.680 | 11.139 | 397.911 | 10.001 | 146.316 |
+| reverse_complement | 7.805 | 6.880 | 6.739 | 5.772 | 8.602 | 15.518 | 12.117 | 16.854 | 131.903 | 38.865 | 443.578 |
+| spectral_norm | 0.262 | 0.132 | 0.132 | 0.223 | 0.341 | 6.187 | 5.174 | 8.951 | 42.430 | 10.755 | 136.775 |
+| startup | 5.552 | 4.500 | 5.757 | 5.301 | 5.308 | 56.637 | 18.166 | 26.543 | 19.633 | 34.441 | 152.310 |
+| integer | 1.814 | 1.404 | 3.072 | 1.748 | 1.861 | 4.433 | 6.168 | 6.803 | 181.181 | 17.221 | 259.738 |
+| float | 0.980 | 1.028 | 0.984 | 0.977 | 1.065 | 4.649 | 5.955 | 2.925 | 75.339 | 14.387 | 103.004 |
+| memory | 0.417 | 0.485 | 0.453 | 0.416 | 0.447 | 3.804 | 3.700 | 6.144 | 7.280 | 2.433 | 22.457 |
+| sort | 1.967 | 1.283 | 1.287 | 1.245 | 1.379 | 4.467 | 5.042 | 10.434 | 44.363 | 17.298 | 528.985 |
+| text | 0.202 | 0.207 | 0.198 | 0.192 | 0.215 | 4.033 | 3.281 | 3.582 | 5.490 | 1.523 | 40.276 |
+| map | 0.221 | 2.066 | 0.472 | 0.620 | 0.584 | 17.116 | 5.130 | 1.796 | 2.873 | 0.829 | 100.124 |
+| concurrency | 0.437 | 0.284 | 0.273 | 0.337 | 0.428 | 8.646 | 4.558 | 45.691 | 113.909 | 12.866 | 120.966 |
+| io | 0.273 | 0.274 | 0.259 | 0.249 | 0.287 | 5.050 | 7.109 | 3.786 | 5.540 | 1.328 | 39.863 |
 
 *All values are milliseconds. Startup uses external wall time; all others use the implementation's internal timer.*
 
@@ -57,16 +57,16 @@ Slowdown is the language median divided by the Cerulean median; lower is faster.
 
 | Language | Version | Build median (ms) | Source/binary bytes |
 |---|---|---:|---:|
-| Cerulean | ceru-self 0.1.0 | 17593.534 | 1,783,216 |
+| Cerulean | ceru-self 0.1.0 | 17655.090 | 1,795,320 |
 | Python | Python 3.15.2 | 0.000 | 0 |
-| C | gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0 | 261.020 | 25,632 |
-| Java | openjdk version "21.0.13.1" 2026-11-17 | 535.671 | 18,011 |
-| C++ | g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0 | 3843.285 | 193,600 |
-| C# | Mono JIT compiler version 6.14.1 (tarball Tue Apr 29 17:43:02 UTC 2025) | 131.269 | 13,312 |
+| C | gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0 | 262.342 | 25,632 |
+| Java | openjdk version "21.0.13.1" 2026-11-17 | 534.168 | 18,011 |
+| C++ | g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0 | 3834.630 | 193,600 |
+| C# | Mono JIT compiler version 6.14.1 (tarball Tue Apr 29 17:43:02 UTC 2025) | 132.055 | 13,312 |
 | JavaScript | v24.19.0 | 0.000 | 0 |
 | R | Rscript (R) version 4.6.2 (2026-10-29) | 0.000 | 0 |
-| Go | go version go1.26.8 linux/amd64 | 39.204 | 2,605,254 |
-| Rust | rustc 1.100.1 (20ddd0171 2026-11-25) | 397.151 | 4,599,352 |
+| Go | go version go1.26.8 linux/amd64 | 38.445 | 2,605,254 |
+| Rust | rustc 1.100.1 (20ddd0171 2026-11-25) | 399.734 | 4,599,352 |
 | PHP | PHP 8.6.0 (cli) (built: Nov 17 2026 14:21:54) (NTS) | 0.000 | 0 |
 
 Skipped: sql (query language, not a general-purpose executable program), visual_basic (no maintained Linux implementation in this environment)
