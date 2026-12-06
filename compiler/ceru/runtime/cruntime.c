@@ -176,6 +176,7 @@ typedef struct {
     uint64_t key;
     size_t len;
     CrStr *str;
+    CrValue *handle;
 } CrShortTextEntry;
 #define CR_SHORT_TEXT_CACHE_SIZE 4096
 static _Thread_local CrShortTextEntry cr_short_text_cache[CR_SHORT_TEXT_CACHE_SIZE];
@@ -315,6 +316,7 @@ static int cr_text_range_utf8(const unsigned char *data, size_t len, CrValue *ou
                 cached->str = hit;
                 cached->len = len;
                 cached->key = key;
+                cached->handle = NULL;
                 *out = cr_text_str(hit);
                 return 1;
             }
@@ -395,6 +397,26 @@ CrValue *cr_text_handle_cached(CrStr *str) {
 }
 
 CrValue *cr_text_handle_from_utf8_range(CrValue value, long long start, long long count) {
+    if (value.tag == CR_BYTES && start >= 0 && count >= 0) {
+        CrBytes *bytes = value.u.bytes;
+        size_t begin = (size_t)start;
+        size_t len = (size_t)count;
+        if (begin <= bytes->len && len <= bytes->len - begin && len <= CR_INTERN_MAX_LEN) {
+            const unsigned char *data = bytes->data + begin;
+            int ascii = 1;
+            for (size_t i = 0; i < len; i++) {
+                if (data[i] & 0x80) { ascii = 0; break; }
+            }
+            if (ascii) {
+                uint64_t key = short_text_key(data, len);
+                CrShortTextEntry *cached = &cr_short_text_cache[short_text_slot(key)];
+                if (cached->str && cached->len == len && cached->key == key) {
+                    if (!cached->handle) cached->handle = cr_text_handle_cached(cached->str);
+                    return cached->handle;
+                }
+            }
+        }
+    }
     CrValue out;
     if (!cr_text_from_utf8_range(value, start, count, &out)) return NULL;
     return cr_text_handle_cached(out.u.str);
