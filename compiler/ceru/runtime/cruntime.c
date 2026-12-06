@@ -2333,6 +2333,18 @@ static uint64_t map_mix(uint64_t x) {
     return x;
 }
 
+static uint64_t map_hash_text(CrStr *str) {
+    if (str->hash_cache) return str->hash_cache;
+    uint64_t h = UINT64_C(1469598103934665603);
+    for (size_t i = 0; i < str->len; i++) {
+        h ^= (unsigned char)str->data[i];
+        h *= UINT64_C(1099511628211);
+    }
+    uint64_t mixed = map_mix(h ^ str->len);
+    str->hash_cache = mixed ? mixed : 1;
+    return mixed;
+}
+
 static uint64_t map_hash_value(CrValue v) {
     switch (v.tag) {
         case CR_UNIT: return UINT64_C(0x9e3779b97f4a7c15);
@@ -2345,18 +2357,7 @@ static uint64_t map_hash_value(CrValue v) {
             memcpy(&bits, &f, sizeof(bits));
             return map_mix(bits);
         }
-        case CR_TEXT: {
-            CrStr *str = v.u.str;
-            if (str->hash_cache) return str->hash_cache;
-            uint64_t h = UINT64_C(1469598103934665603);
-            for (size_t i = 0; i < str->len; i++) {
-                h ^= (unsigned char)str->data[i];
-                h *= UINT64_C(1099511628211);
-            }
-            uint64_t mixed = map_mix(h ^ str->len);
-            str->hash_cache = mixed ? mixed : 1;
-            return mixed;
-        }
+        case CR_TEXT: return map_hash_text(v.u.str);
         case CR_BYTES: {
             uint64_t h = UINT64_C(1469598103934665603);
             for (size_t i = 0; i < v.u.bytes->len; i++) {
@@ -2389,7 +2390,8 @@ static uint64_t map_hash_value(CrValue v) {
 
 static size_t map_slot(CrMap *m, CrValue key, int *found) {
     size_t mask = m->cap - 1;
-    size_t i = (size_t)map_hash_value(key) & mask;
+    int text_mode = m->mode == 2 && key.tag == CR_TEXT;
+    size_t i = (size_t)(text_mode ? map_hash_text(key.u.str) : map_hash_value(key)) & mask;
     size_t first_tomb = SIZE_MAX;
     for (;;) {
         unsigned char state = m->states[i];
@@ -2397,9 +2399,18 @@ static size_t map_slot(CrMap *m, CrValue key, int *found) {
             *found = 0;
             return first_tomb != SIZE_MAX ? first_tomb : i;
         }
-        if (state == 1 && cr_equal(m->keys[i], key)) {
-            *found = 1;
-            return i;
+        if (state == 1) {
+            int equal = 0;
+            if (text_mode) {
+                CrValue other = m->keys[i];
+                equal = other.tag == CR_TEXT && (other.u.str == key.u.str || text_cmp(other.u.str, key.u.str) == 0);
+            } else {
+                equal = cr_equal(m->keys[i], key);
+            }
+            if (equal) {
+                *found = 1;
+                return i;
+            }
         }
         if (state == 2 && first_tomb == SIZE_MAX) first_tomb = i;
         i = (i + 1) & mask;
