@@ -263,10 +263,7 @@ CrValue cr_text_str(CrStr *text) {
 
 static int valid_utf8(const unsigned char *data, size_t len);
 
-int cr_text_from_utf8(CrValue v, CrValue *out) {
-    if (v.tag != CR_BYTES) return 0;
-    unsigned char *data = v.u.bytes->data;
-    size_t len = v.u.bytes->len;
+static int cr_text_range_utf8(const unsigned char *data, size_t len, CrValue *out) {
     if (len <= CR_INTERN_MAX_LEN) {
         int ascii = 1;
         for (size_t i = 0; i < len; i++) {
@@ -292,6 +289,21 @@ int cr_text_from_utf8(CrValue v, CrValue *out) {
     if (!valid_utf8(data, len)) return 0;
     *out = cr_text_len((const char *)data, len);
     return 1;
+}
+
+int cr_text_from_utf8(CrValue v, CrValue *out) {
+    if (v.tag != CR_BYTES) return 0;
+    return cr_text_range_utf8(v.u.bytes->data, v.u.bytes->len, out);
+}
+
+int cr_text_from_utf8_range(CrValue v, long long start, long long count, CrValue *out) {
+    if (v.tag != CR_BYTES) return 0;
+    CrBytes *bytes = v.u.bytes;
+    if (start < 0 || count < 0) return 0;
+    size_t begin = (size_t)start;
+    size_t length = (size_t)count;
+    if (begin > bytes->len || length > bytes->len - begin) return 0;
+    return cr_text_range_utf8(bytes->data + begin, length, out);
 }
 
 CrValue cr_text_owned(char *data, size_t len) {
@@ -345,6 +357,12 @@ CrValue *cr_text_handle_cached(CrStr *str) {
     entry->value = handle;
     entry->key = str;
     return handle;
+}
+
+CrValue *cr_text_handle_from_utf8_range(CrValue value, long long start, long long count) {
+    CrValue out;
+    if (!cr_text_from_utf8_range(value, start, count, &out)) return NULL;
+    return cr_text_handle_cached(out.u.str);
 }
 
 CrValue *cr_text_bytes_cached(CrValue value) {
@@ -3017,6 +3035,19 @@ CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t
         }
         CrStr *rendered = cr_render(v);
         return cr_ok(cr_text_len(rendered->data, rendered->len));
+    }
+    if (strcmp(type, "Text") == 0 && strcmp(name, "from_bytes_range") == 0) {
+        CrValue v = arg_at(args, argc, 0);
+        CrValue start = arg_at(args, argc, 1);
+        CrValue count = arg_at(args, argc, 2);
+        if (v.tag != CR_BYTES || start.tag != CR_INT || count.tag != CR_INT) {
+            return cr_err(io_error_value("invalid range"));
+        }
+        CrValue out;
+        if (!cr_text_from_utf8_range(v, start.u.i, count.u.i, &out)) {
+            return cr_err(io_error_value("invalid UTF-8 or range"));
+        }
+        return cr_ok(out);
     }
     if (strcmp(type, "FakeFs") == 0 && strcmp(name, "new") == 0) {
         return cr_obj_new("FakeFs", "", 0, NULL, NULL);

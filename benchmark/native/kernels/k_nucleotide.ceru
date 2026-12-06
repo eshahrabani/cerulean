@@ -34,14 +34,7 @@ fn base_for(value: f64) -> u8 {
 }
 
 fn slice_text(source: Text, start: usize, count: usize) -> Text {
-    let data = source.bytes();
-    var out = Bytes.new();
-    var i: usize = 0;
-    while (i < count && start + i < data.len()) {
-        out.push(data.get(start + i) ?? 0);
-        i += 1;
-    }
-    return match (Text.from_utf8(out)) {
+    return match (Text.from_bytes_range(source.bytes(), start as i64, count as i64)) {
         Ok(value) => value,
         Err(_) => "",
     };

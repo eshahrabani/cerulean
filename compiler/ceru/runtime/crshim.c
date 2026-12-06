@@ -220,6 +220,11 @@ CrH crh_text_from_bytes(CrH value) {
     return cr_text_handle_cached(out.u.str);
 }
 
+CrH crh_text_from_bytes_range(CrH value, int64_t start, int64_t count) {
+    if (!value) return NULL;
+    return cr_text_handle_from_utf8_range(*value, (long long)start, (long long)count);
+}
+
 CrH crh_text_from_bytes_raw(CrH value) {
     CrValue out;
     if (!value || !cr_text_from_utf8(*value, &out)) return NULL;

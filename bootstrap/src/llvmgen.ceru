@@ -1471,7 +1471,7 @@ fn call_static_type(g: IrGen, mod: ast.Module, prog: ast.Program, idx: index.Ind
         if (tname == "Bytes" && mname == "new") {
             return "Bytes";
         }
-        if (tname == "Text" && mname == "from_utf8") {
+        if (tname == "Text" && (mname == "from_utf8" || mname == "from_bytes_range")) {
             return "Result[Text, IoError]";
         }
         if (tname == "List" && (mname == "new" || mname == "with_capacity")) {
@@ -4182,14 +4182,23 @@ fn is_text_from_utf8_call(e: ast.Ex) -> bool {
     }
     let last = callee.names.get(callee.names.len() - 1) ?? "";
     let before = callee.names.get(callee.names.len() - 2) ?? "";
-    return last == "from_utf8" && before == "Text";
+    return (last == "from_utf8" || last == "from_bytes_range") && before == "Text";
 }
 
 fn emit_text_from_utf8_match(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
     let call_ex = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
     let arg = call_ex.args.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col);
     let bytes = emit_expr(inout g, mod, prog, idx, inout ctx, arg);
-    let text = call(inout g, "ptr", "crh_text_from_bytes_raw", f"ptr {bytes}");
+    let callee = call_ex.kids.get(0) ?? ast.new_ex("unit", call_ex.line, call_ex.col);
+    let range_call = if (callee.kind == "path" && callee.names.len() >= 2) { (callee.names.get(callee.names.len() - 1) ?? "") == "from_bytes_range" } else { false };
+    var text = "";
+    if (range_call) {
+        let start = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, call_ex.args.get(1) ?? ast.new_ex("unit", call_ex.line, call_ex.col), "int");
+        let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, call_ex.args.get(2) ?? ast.new_ex("unit", call_ex.line, call_ex.col), "int");
+        text = call(inout g, "ptr", "crh_text_from_bytes_range", f"ptr {bytes}, i64 {start}, i64 {count}");
+    } else {
+        text = call(inout g, "ptr", "crh_text_from_bytes_raw", f"ptr {bytes}");
+    }
     let out = entry_alloca(inout g, "ptr");
     let init = unit(inout g);
     g.body.push(f"  store ptr {init}, ptr {out}");
@@ -8068,6 +8077,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_text_bytes", "ptr");
     declare(inout g, "ptr", "crh_text_from_bytes", "ptr");
     declare(inout g, "ptr", "crh_text_from_bytes_raw", "ptr");
+    declare(inout g, "ptr", "crh_text_from_bytes_range", "ptr, i64, i64");
     declare(inout g, "void", "crh_intern_static", "ptr");
     declare(inout g, "ptr", "crh_text_cstr", "ptr");
     declare(inout g, "ptr", "crh_bytes", "ptr, i64");

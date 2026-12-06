@@ -159,6 +159,8 @@ CrValue cr_text_len(const char *text, size_t len);
 CrValue cr_text_str(CrStr *text);
 CrValue cr_text_owned(char *data, size_t len);
 int cr_text_from_utf8(CrValue v, CrValue *out);
+int cr_text_from_utf8_range(CrValue v, long long start, long long count, CrValue *out);
+CrValue *cr_text_handle_from_utf8_range(CrValue value, long long start, long long count);
 void cr_intern_register(CrStr *s);
 CrValue cr_bytes(const unsigned char *data, size_t len);
 CrValue cr_bytes_new(void);

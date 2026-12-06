@@ -699,7 +699,7 @@ fn static_type(type_name: Text, method: Text) -> Text {
             return "Bytes";
         }
     }
-    if (type_name == "Text" && method == "from_utf8") {
+    if (type_name == "Text" && (method == "from_utf8" || method == "from_bytes_range")) {
         return "Result[Text, IoError]";
     }
     if (type_name == "FakeFs" && method == "new") {

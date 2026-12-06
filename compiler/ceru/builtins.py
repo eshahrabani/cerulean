@@ -382,7 +382,7 @@ STATIC_METHODS = {
     },
     "Set": {"new": _m("new", ret=set_type(type_param("T")), type_params=("T",), static=True, alloc=True)},
     "Bytes": {"new": _m("new", ret=BYTES, static=True, alloc=True), "from_utf8": _m("from_utf8", (TEXT,), BYTES, static=True, alloc=True)},
-    "Text": {"from_utf8": _m("from_utf8", (BYTES,), result_type(TEXT, IO_ERROR), static=True, alloc=True)},
+    "Text": {"from_utf8": _m("from_utf8", (BYTES,), result_type(TEXT, IO_ERROR), static=True, alloc=True), "from_bytes_range": _m("from_bytes_range", (BYTES, I64, I64), result_type(TEXT, IO_ERROR), static=True, alloc=True)},
     "FakeFs": _FAKE_FS_METHODS,
     "FakeClock": _FAKE_CLOCK_METHODS,
     "FakeRng": _FAKE_RNG_METHODS,

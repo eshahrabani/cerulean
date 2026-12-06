@@ -1377,6 +1377,19 @@ class Interpreter:
             return BytesV(bytearray())
         if ret.kind == "result" and ret.args[0].kind == "prim" and ret.args[0].name == "Text":
             raw = read_value(args[0])
+            if name == "from_bytes_range":
+                start = read_value(args[1]) if len(args) > 1 else IntV(0, "i64")
+                count = read_value(args[2]) if len(args) > 2 else IntV(0, "i64")
+                if not isinstance(raw, BytesV) or not isinstance(start, IntV) or not isinstance(count, IntV):
+                    return make_err(self.io_error("invalid range"))
+                begin = int(start.value)
+                length = int(count.value)
+                if begin < 0 or length < 0 or begin > len(raw.value) or length > len(raw.value) - begin:
+                    return make_err(self.io_error("invalid range"))
+                try:
+                    return make_ok(TextV(bytes(raw.value[begin:begin + length]).decode("utf-8")))
+                except UnicodeDecodeError:
+                    return make_err(self.io_error("invalid UTF-8"))
             if isinstance(raw, BytesV):
                 try:
                     return make_ok(TextV(bytes(raw.value).decode("utf-8")))
