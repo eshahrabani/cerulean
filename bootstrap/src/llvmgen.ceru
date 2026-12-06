@@ -68,10 +68,11 @@ struct IrGen {
     i64_lists: List[Text],
     unsafe_inout_iters: List[Text],
     stack_bytes: List[Text],
+    f64_list_slices: List[Text],
 }
 
 fn new_gen(release: bool) -> IrGen {
-    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
+    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), f64_list_slices: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -1176,6 +1177,220 @@ fn fn_symbol_ret(prog: ast.Program, _idx: index.Index, sym: index.Sym) -> Text {
     }
     let decl = target.fns.get(at as? usize ?? 0) ?? ast.new_fn("", 0, 0);
     return decl.ret;
+}
+
+fn ftype_get(names: List[Text], types: List[Text], name: Text) -> Text {
+    var i: usize = 0;
+    while (i < names.len() && i < types.len()) {
+        if ((names.get(i) ?? "") == name) {
+            return types.get(i) ?? "";
+        }
+        i += 1;
+    }
+    return "";
+}
+
+fn ftype_set(inout names: List[Text], inout types: List[Text], name: Text, ty: Text) {
+    var i: usize = 0;
+    while (i < names.len() && i < types.len()) {
+        if ((names.get(i) ?? "") == name) {
+            types.set(i, ty);
+            return;
+        }
+        i += 1;
+    }
+    names.push(name);
+    types.push(ty);
+}
+
+fn ftype_collect_stmt(inout names: List[Text], inout types: List[Text], stmt: ast.St) {
+    if ((stmt.kind == "let" || stmt.kind == "var") && stmt.pat.kind == "bind" && stmt.ty != "") {
+        ftype_set(inout names, inout types, stmt.pat.text, stmt.ty);
+    }
+    for (item in stmt.body) {
+        ftype_collect_stmt(inout names, inout types, item);
+    }
+    for (item in stmt.other) {
+        ftype_collect_stmt(inout names, inout types, item);
+    }
+}
+
+fn fstate_merge(inout keys: List[Text], inout vals: List[Text], key: Text, cls: Text) {
+    var i: usize = 0;
+    while (i < keys.len() && i < vals.len()) {
+        if ((keys.get(i) ?? "") == key) {
+            let old = vals.get(i) ?? "unknown";
+            if (old == "list" && cls == "list") {
+                return;
+            }
+            if (old == "list" || old == "other" || cls == "other") {
+                vals.set(i, "other");
+            } else {
+                vals.set(i, cls);
+            }
+            return;
+        }
+        i += 1;
+    }
+    keys.push(key);
+    vals.push(cls);
+}
+
+fn farg_type(prog: ast.Program, idx: index.Index, mod: ast.Module, names: List[Text], types: List[Text], e: ast.Ex) -> Text {
+    if (e.kind == "paren") {
+        return farg_type(prog, idx, mod, names, types, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    }
+    if (e.kind == "path" && e.names.len() == 1) {
+        return ftype_get(names, types, e.names.get(0) ?? "");
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        if (callee.kind == "path") {
+            let at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+            if (at >= 0) {
+                return fn_symbol_ret(prog, idx, index.get(idx.fns, at));
+            }
+        }
+    }
+    return "";
+}
+
+fn fassigns_stmt(stmt: ast.St, name: Text) -> bool {
+    if (stmt.kind == "assign" && stmt.target.kind == "path" && stmt.target.names.len() == 1 && (stmt.target.names.get(0) ?? "") == name) {
+        return true;
+    }
+    for (item in stmt.body) {
+        if (fassigns_stmt(item, name)) {
+            return true;
+        }
+    }
+    for (item in stmt.other) {
+        if (fassigns_stmt(item, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn fparam_assigned(decl: ast.FnDecl, name: Text) -> bool {
+    for (stmt in decl.body) {
+        if (fassigns_stmt(stmt, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn fscan_expr(prog: ast.Program, idx: index.Index, mod: ast.Module, cur: Text, names: List[Text], types: List[Text], inout keys: List[Text], inout vals: List[Text], e: ast.Ex) {
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        if (callee.kind == "path") {
+            let at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+            if (at >= 0) {
+                let sym = index.get(idx.fns, at);
+                let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                let decl = target.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+                var i: usize = 0;
+                while (i < decl.params.len() && i < e.args.len()) {
+                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.line, e.col);
+                    if (param.ty == "[f64]" && param.mode == "") {
+                        let arg_ty = farg_type(prog, idx, mod, names, types, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                        var cls = if (arg_ty == "List[f64]") { "list" } else { "other" };
+                        if (fparam_assigned(decl, param.name)) {
+                            cls = "other";
+                        }
+                        fstate_merge(inout keys, inout vals, f"{sym.key}#{i}", cls);
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    for (kid in e.kids) {
+        fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, kid);
+    }
+    for (arg in e.args) {
+        fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, arg);
+    }
+    for (hole in e.holes) {
+        fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, hole);
+    }
+    for (arm in e.arms) {
+        fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, arm.guard);
+        fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, arm.body);
+    }
+    for (item in e.stmts) {
+        fscan_stmt(prog, idx, mod, cur, names, types, inout keys, inout vals, item);
+    }
+}
+
+fn fscan_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, cur: Text, names: List[Text], types: List[Text], inout keys: List[Text], inout vals: List[Text], stmt: ast.St) {
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.expr);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.init);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.target);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.value);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.iter);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.cond);
+    fscan_expr(prog, idx, mod, cur, names, types, inout keys, inout vals, stmt.tail);
+    for (item in stmt.body) {
+        fscan_stmt(prog, idx, mod, cur, names, types, inout keys, inout vals, item);
+    }
+    for (item in stmt.other) {
+        fscan_stmt(prog, idx, mod, cur, names, types, inout keys, inout vals, item);
+    }
+}
+
+fn classify_f64_slice_params(prog: ast.Program, idx: index.Index) -> List[Text] {
+    var keys: List[Text] = List.new();
+    var vals: List[Text] = List.new();
+    var si: usize = 0;
+    while (si < idx.fns.len()) {
+        let sym = index.get(idx.fns, si as? i64 ?? 0);
+        let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        if (sym.si < mod.fns.len()) {
+            let decl = mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+            var names: List[Text] = List.new();
+            var types: List[Text] = List.new();
+            for (param in decl.params) {
+                if (param.ty != "") {
+                    ftype_set(inout names, inout types, param.name, param.ty);
+                }
+            }
+            for (stmt in decl.body) {
+                ftype_collect_stmt(inout names, inout types, stmt);
+            }
+            for (stmt in decl.body) {
+                fscan_stmt(prog, idx, mod, sym.key, names, types, inout keys, inout vals, stmt);
+            }
+            fscan_expr(prog, idx, mod, sym.key, names, types, inout keys, inout vals, decl.tail);
+            for (clause in decl.requires_exprs) {
+                fscan_expr(prog, idx, mod, sym.key, names, types, inout keys, inout vals, clause);
+            }
+            for (clause in decl.ensures_exprs) {
+                fscan_expr(prog, idx, mod, sym.key, names, types, inout keys, inout vals, clause);
+            }
+        }
+        si += 1;
+    }
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < keys.len() && i < vals.len()) {
+        if ((vals.get(i) ?? "") == "list") {
+            out.push(keys.get(i) ?? "");
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn is_f64_list_slice(g: IrGen, key: Text, index: usize) -> bool {
+    let want = f"{key}#{index}";
+    for (item in g.f64_list_slices) {
+        if (item == want) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn call_static_type(g: IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, e: ast.Ex) -> Text {
@@ -7381,20 +7596,24 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
                 params = f"ptr {pname}";
             }
         }
+        var bind_ty = param.ty;
+        if (param.ty == "[f64]" && param.mode == "" && is_f64_list_slice(g, key, i)) {
+            bind_ty = "List[f64]";
+        }
         if (param.mode == "inout") {
-            bind_handle(inout g, param.name, pname, param.ty);
+            bind_handle(inout g, param.name, pname, bind_ty);
         } else if (native_abi) {
             let cell = entry_alloca(inout g, llvm_native_type(kind));
             native_slot_write(inout g, kind, cell, pname);
-            bind_native(inout g, param.name, cell, param.ty);
+            bind_native(inout g, param.name, cell, bind_ty);
         } else if (kind != "" && !is_addr_taken(g, param.name)) {
             let value = unbox_raw(inout g, kind, pname);
             let cell = entry_alloca(inout g, llvm_native_type(kind));
             native_slot_write(inout g, kind, cell, value);
-            bind_native(inout g, param.name, cell, param.ty);
+            bind_native(inout g, param.name, cell, bind_ty);
         } else {
             let cell = stack_cell(inout g, pname);
-            bind_handle(inout g, param.name, cell, param.ty);
+            bind_handle(inout g, param.name, cell, bind_ty);
         }
         i += 1;
     }
@@ -8017,6 +8236,7 @@ pub fn generate(_caps: Caps, prog: ast.Program, _runtime_dir: Text, release: boo
     collect_foreign(inout g, prog, inout ctx);
     declare_runtime(inout g);
     let idx = index.build(prog);
+    g.f64_list_slices = classify_f64_slice_params(prog, idx);
     var mi: usize = 0;
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
