@@ -2100,6 +2100,12 @@ fn emit_raw_binary(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: inde
         operand_kind = kind;
     }
     if (operand_kind == "int") {
+        if ((e.op == "/" || e.op == "%") && right_ex.kind == "int" && right_ex.value != 0 && right_ex.value != -1) {
+            let out = fresh(inout g, "rcd");
+            let instr = if (e.op == "/") { "sdiv" } else { "srem" };
+            g.body.push(f"  {out} = {instr} i64 {left}, {right}");
+            return out;
+        }
         return emit_raw_int_bin(inout g, e.op, left, right);
     }
     if (operand_kind == "float") {
