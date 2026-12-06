@@ -7715,10 +7715,11 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
                 params = f"{llvm_native_type(kind)} {pname}";
             }
         } else {
+            let alias_attr = if (param.mode == "inout" || (param.mode == "" && param.ty.starts_with("["))) { "noalias " } else { "" };
             if (i > 0) {
-                params = f"{params}, ptr {pname}";
+                params = f"{params}, ptr {alias_attr}{pname}";
             } else {
-                params = f"ptr {pname}";
+                params = f"ptr {alias_attr}{pname}";
             }
         }
         var bind_ty = param.ty;
