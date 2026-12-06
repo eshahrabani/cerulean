@@ -2414,7 +2414,7 @@ CrValue cr_i64map_with_capacity(size_t count) {
 CrValue cr_text_i64map_new(void) {
     CrValue v = cr_map_new();
     v.u.map->mode = 2;
-    map_alloc(v.u.map, 512);
+    map_alloc(v.u.map, 1024);
     return v;
 }
 
