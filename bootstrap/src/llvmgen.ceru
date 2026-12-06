@@ -4243,13 +4243,25 @@ fn emit_text_from_utf8_match(g: inout IrGen, mod: ast.Module, prog: ast.Program,
     if (ok_arm.pat.subs.len() > 0) {
         let sub = ok_arm.pat.subs.get(0) ?? ast.new_pat("wild", ok_arm.pat.line, ok_arm.pat.col);
         if (sub.kind == "bind") {
-            bind_local(inout g, sub.text, text);
+            bind_handle(inout g, sub.text, text, "Text");
         }
     }
-    let ok_value = emit_expr(inout g, mod, prog, idx, inout ctx, ok_arm.body);
-    if (!g.terminated) {
-        store_handle(inout g, out, ok_value);
+    var direct = "";
+    if (ok_arm.body.kind == "path" && ok_arm.body.names.len() == 1 && ok_arm.pat.subs.len() > 0) {
+        let sub0 = ok_arm.pat.subs.get(0) ?? ast.new_pat("wild", ok_arm.pat.line, ok_arm.pat.col);
+        if (sub0.kind == "bind" && (ok_arm.body.names.get(0) ?? "") == sub0.text) {
+            direct = text;
+        }
+    }
+    if (direct != "") {
+        g.body.push(f"  store ptr {direct}, ptr {out}");
         br(inout g, done);
+    } else {
+        let ok_value = emit_expr(inout g, mod, prog, idx, inout ctx, ok_arm.body);
+        if (!g.terminated) {
+            store_handle(inout g, out, ok_value);
+            br(inout g, done);
+        }
     }
     pop_to(inout g, ok_mark);
     label_at(inout g, err_l);
