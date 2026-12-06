@@ -92,6 +92,7 @@ struct CrMap {
     unsigned char *istates;
     size_t *order;      /* slot indices in insertion order */
     size_t order_len;
+    long long *tvalues; /* mode 2: Text keys with i64 values */
 };
 
 struct CrSet {
@@ -176,6 +177,8 @@ void cr_i64seq_grow(CrSeq *seq);
 CrValue cr_seq_from(size_t len, CrValue *items);
 CrValue cr_map_new(void);
 CrValue cr_i64map_new(void);
+CrValue cr_text_i64map_new(void);
+CrValue cr_text_i64map_with_capacity(size_t count);
 CrValue cr_i64map_with_capacity(size_t count);
 int cr_map_i64_get(CrMap *map, long long key, long long *out);
 int cr_map_get_value(CrValue map, CrValue key, CrValue *out);

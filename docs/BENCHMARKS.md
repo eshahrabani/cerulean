@@ -4,50 +4,50 @@
 
 The compiler was optimized through the repository's autoresearch loop. The
 current 11-language, 19-workload run used the self-hosted LLVM backend
-(compiler sha256 `7c0a8fd1b759b2a8…`) with two warmups, 21 timed rounds, and
+(compiler sha256 `01f942e82f1cd763…`) with two warmups, 21 timed rounds, and
 three builds per source; every checksum was validated before timing. Raw
 samples, intervals, source hashes, and toolchain versions are in
 [`optimized-latest.md`](../benchmark/comparative/results/optimized-latest.md).
 
 | Metric | Pre-optimization | Current | Improvement |
 |---|---:|---:|---:|
-| Geometric mean vs fastest compiled per workload | 241.65× | **1.57×** | 153.5× |
-| Geometric mean vs C | 197.95× | 1.34× | 147.3× |
-| Geometric mean vs C++ | 211.64× | 1.36× | 155.7× |
-| Geometric mean vs Rust | 222.20× | 1.43× | 154.9× |
-| Worst workload | 2,099.32× (spectral_norm) | 4.99× (k_nucleotide) | — |
-| Sum of the 19 medians | 20,357.8 ms | 85.1 ms | 239.2× |
+| Geometric mean vs fastest compiled per workload | 241.65× | **1.57×** | 154.1× |
+| Geometric mean vs C | 197.95× | 1.27× | 156.4× |
+| Geometric mean vs C++ | 211.64× | 1.35× | 156.5× |
+| Geometric mean vs Rust | 222.20× | 1.43× | 155.6× |
+| Worst workload | 2,099.32× (spectral_norm) | 4.50× (k_nucleotide) | — |
+| Sum of the 19 medians | 20,357.8 ms | 84.6 ms | 240.6× |
 
 | Compiled baseline | Geometric-mean slowdown vs Cerulean | Times faster than Cerulean | Sum of medians |
 |---|---:|---:|---:|
-| Rust | 0.697x | 1.43× | 49.6 ms |
-| C++ | 0.736x | 1.36× | 68.2 ms |
-| C | 0.744x | 1.34× | 52.8 ms |
-| Go | 0.843x | 1.19× | 60.4 ms |
-| Best of the three C/C++/Rust per workload | 0.635x | 1.57× | — |
-| **Cerulean (LLVM)** | **1.000x** | **1×** | **85.1 ms** |
+| Rust | 0.700x | 1.43× | 50.0 ms |
+| C++ | 0.739x | 1.35× | 68.5 ms |
+| C | 0.790x | 1.27× | 53.5 ms |
+| Go | 0.855x | 1.17× | 60.9 ms |
+| Best of the three C/C++/Rust per workload | 0.638x | 1.57× | — |
+| **Cerulean (LLVM)** | **1.000x** | **1×** | **84.6 ms** |
 
 | Workload | Cerulean LLVM (ms) | Fastest baseline | Baseline (ms) | Cerulean × slower |
 |---|---:|---|---:|---:|
-| binary_trees | 2.02 | Rust | 0.748 | 2.69× |
-| fannkuch_redux | 1.96 | Rust | 1.183 | 1.65× |
-| fasta | 7.84 | Rust | 4.233 | 1.85× |
-| k_nucleotide | 9.89 | C | 1.981 | 4.99× |
-| mandelbrot | 8.23 | C++ | 8.128 | 1.01× |
-| nbody | 10.37 | Rust | 5.116 | 2.03× |
-| pidigits | 1.40 | C++ | 0.694 | 2.02× |
-| regex_redux | 22.26 | Rust | 9.404 | 2.37× |
-| reverse_complement | 9.16 | Rust | 5.753 | 1.59× |
-| spectral_norm | 0.327 | C++ | 0.132 | 2.48× |
-| startup | 4.88 | C | 4.739 | 1.03× |
-| integer | 1.84 | C | 1.425 | 1.29× |
-| float | 0.993 | C++ | 0.990 | 1.00× |
-| memory | 0.486 | Rust | 0.436 | 1.11× |
-| sort | 2.01 | Rust | 1.263 | 1.59× |
-| text | 0.210 | Rust | 0.194 | 1.08× |
-| map | 0.233 | Cerulean | 0.233 | 0.48× |
-| concurrency | 0.699 | C++ | 0.322 | 2.17× |
-| io | 0.326 | Rust | 0.248 | 1.31× |
+| binary_trees | 2.11 | Rust | 0.764 | 2.76× |
+| fannkuch_redux | 1.99 | Rust | 1.171 | 1.70× |
+| fasta | 7.80 | Rust | 4.274 | 1.82× |
+| k_nucleotide | 9.15 | C++ | 2.033 | 4.50× |
+| mandelbrot | 8.29 | C++ | 8.146 | 1.02× |
+| nbody | 10.48 | Rust | 5.096 | 2.06× |
+| pidigits | 1.40 | C++ | 0.706 | 1.98× |
+| regex_redux | 22.36 | Rust | 9.432 | 2.37× |
+| reverse_complement | 9.16 | Rust | 5.795 | 1.58× |
+| spectral_norm | 0.354 | C++ | 0.133 | 2.67× |
+| startup | 4.77 | C | 4.561 | 1.05× |
+| integer | 1.82 | C | 1.441 | 1.26× |
+| float | 1.00 | C++ | 0.990 | 1.01× |
+| memory | 0.463 | Rust | 0.460 | 1.01× |
+| sort | 2.03 | Rust | 1.262 | 1.61× |
+| text | 0.207 | Rust | 0.194 | 1.06× |
+| map | 0.274 | Cerulean | 0.274 | 0.53× |
+| concurrency | 0.665 | C++ | 0.274 | 2.43× |
+| io | 0.279 | Rust | 0.252 | 1.10× |
 
 The geometric mean is 1.57× behind the per-workload best of C, C++, and
 Rust; C, C++, Rust, and Go remain faster on the geometric mean. Cerulean now

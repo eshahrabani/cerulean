@@ -6579,6 +6579,10 @@ fn is_i64_i64_map_ty(ty: Text) -> bool {
     return trim_type(map_key_type(ty)) == "i64" && trim_type(map_value_type(ty)) == "i64";
 }
 
+fn is_text_i64_map_ty(ty: Text) -> bool {
+    return map_key_type(ty) == "Text" && trim_type(map_value_type(ty)) == "i64";
+}
+
 fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmt: ast.St) {
     if (g.terminated) {
         return;
@@ -6626,6 +6630,19 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             }
             if (is_map_new_call(stmt.init)) {
                 let value = call(inout g, "ptr", "crh_i64map_new", "");
+                bind_local_ty(inout g, stmt.pat.text, value, ty);
+                return;
+            }
+        }
+        if (simple && is_text_i64_map_ty(ty)) {
+            if (is_map_capacity_call(stmt.init)) {
+                let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, stmt.init.args.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col), "int");
+                let value = call(inout g, "ptr", "crh_text_i64map_with_capacity", f"i64 {count}");
+                bind_local_ty(inout g, stmt.pat.text, value, ty);
+                return;
+            }
+            if (is_map_new_call(stmt.init)) {
+                let value = call(inout g, "ptr", "crh_text_i64map_new", "");
                 bind_local_ty(inout g, stmt.pat.text, value, ty);
                 return;
             }
@@ -6694,6 +6711,19 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             }
             if (is_map_new_call(stmt.init)) {
                 let value = call(inout g, "ptr", "crh_i64map_new", "");
+                bind_local_ty(inout g, stmt.name, value, ty);
+                return;
+            }
+        }
+        if (is_text_i64_map_ty(ty)) {
+            if (is_map_capacity_call(stmt.init)) {
+                let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, stmt.init.args.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col), "int");
+                let value = call(inout g, "ptr", "crh_text_i64map_with_capacity", f"i64 {count}");
+                bind_local_ty(inout g, stmt.name, value, ty);
+                return;
+            }
+            if (is_map_new_call(stmt.init)) {
+                let value = call(inout g, "ptr", "crh_text_i64map_new", "");
                 bind_local_ty(inout g, stmt.name, value, ty);
                 return;
             }
@@ -8104,6 +8134,8 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_i64seq_with_capacity", "i64");
     declare(inout g, "ptr", "crh_i64seq_filled", "i64, i64");
     declare(inout g, "ptr", "crh_i64map_new", "");
+    declare(inout g, "ptr", "crh_text_i64map_new", "");
+    declare(inout g, "ptr", "crh_text_i64map_with_capacity", "i64");
     declare(inout g, "ptr", "crh_i64map_with_capacity", "i64");
     declare(inout g, "void", "crh_i64map_insert", "ptr, i64, i64");
     declare(inout g, "i32", "crh_i64map_get", "ptr, i64, ptr");

@@ -13,7 +13,7 @@
 > The comparative result is not a runtime win. The latest 11-language run
 > (2 warmups, 21 timed rounds, 3 builds per source) puts the self-hosted LLVM
 > backend at **1.57x slower than the per-workload best of C/C++/Rust**
-> (1.34x C, 1.36x C++, 1.43x Rust). C, C++, Rust, and Go remain faster on the
+> (1.27x C, 1.35x C++, 1.43x Rust). C, C++, Rust, and Go remain faster on the
 > geometric mean; Cerulean now leads Python, R, PHP, Java, C#, and JavaScript.
 > The current report is
 > [`comparative/results/optimized-latest.md`](comparative/results/optimized-latest.md);
@@ -216,7 +216,7 @@ profile; its geometric mean is roughly 12× the best baseline and therefore
 **does not pass** the §13 runtime target. The newer 19-workload
 [`comparative`](comparative/) suite is the major-language record. The current
 LLVM backend is **1.57x slower than the per-workload best of C/C++/Rust**
-(1.34x C, 1.36x C++, 1.43x Rust), 153.5x better than its pre-optimization
+(1.27x C, 1.35x C++, 1.43x Rust), 154.1x better than its pre-optimization
 baseline; C, C++, Rust, and Go remain faster on the geometric mean, while
 Cerulean leads the other six languages. The C-backend 28–34x gap and the
 pre-optimization LLVM report are historical. See

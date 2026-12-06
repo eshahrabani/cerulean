@@ -156,6 +156,8 @@ CrH crh_i64seq_new(void) { return crh_box(cr_i64seq_new()); }
 CrH crh_i64seq_with_capacity(int64_t count) { return crh_box(cr_i64seq_with_capacity((size_t)count)); }
 CrH crh_i64seq_filled(int64_t count, int64_t value) { return crh_box(cr_i64seq_filled((size_t)count, (long long)value)); }
 CrH crh_i64map_new(void) { return crh_box(cr_i64map_new()); }
+CrH crh_text_i64map_new(void) { return crh_box(cr_text_i64map_new()); }
+CrH crh_text_i64map_with_capacity(int64_t count) { return crh_box(cr_text_i64map_with_capacity((size_t)count)); }
 CrH crh_i64map_with_capacity(int64_t count) { return crh_box(cr_i64map_with_capacity((size_t)count)); }
 int crh_i64map_get(CrMap *map, int64_t key, int64_t *out) {
     long long value = 0;
