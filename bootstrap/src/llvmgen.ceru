@@ -7672,6 +7672,8 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
             let cell = entry_alloca(inout g, llvm_native_type(kind));
             native_slot_write(inout g, kind, cell, value);
             bind_native(inout g, param.name, cell, bind_ty);
+        } else if (kind == "" && param.ty != "" && !is_native_struct_ty(prog, param.ty) && !is_addr_taken(g, param.name) && !fparam_assigned(decl, param.name)) {
+            bind_handle(inout g, param.name, pname, bind_ty);
         } else {
             let cell = stack_cell(inout g, pname);
             bind_handle(inout g, param.name, cell, bind_ty);
