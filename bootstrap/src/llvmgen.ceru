@@ -3181,8 +3181,8 @@ fn declare(g: inout IrGen, ret: Text, name: Text, args: Text) {
     g.decls.push(f"declare {ret} @{name}({args})");
 }
 
-fn unit(g: inout IrGen) -> Text {
-    return call(inout g, "ptr", "crh_unit", "");
+fn unit(_g: inout IrGen) -> Text {
+    return "@ceru_unit_value";
 }
 
 fn load_handle(g: inout IrGen, slot: Text) -> Text {
@@ -5088,6 +5088,57 @@ fn emit_set_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         return unit(inout g);
     }
     let elem_native = element_type(receiver_ty);
+    if (receiver_ty.starts_with("List[") && is_native_struct_ty(prog, elem_native) && native_struct_value_possible(g, mod, prog, idx, value_ex, elem_native)) {
+        let raw_idx = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, index_ex, "int");
+        let block = emit_native_struct_value(inout g, mod, prog, idx, inout ctx, value_ex, elem_native);
+        let r = find_struct(prog, elem_native);
+        if (block != "" && r.ok) {
+            let smod = prog.modules.get(r.mi) ?? ast.new_module("", "");
+            let sd = smod.structs.get(r.si) ?? ast.new_struct("", 0, 0);
+            let slow = new_label(inout g, "setln_slow_");
+            let done = new_label(inout g, "setln_done_");
+            let store_l = new_label(inout g, "setln_store_");
+            let seq = load_typed(inout g, "ptr", receiver, 8);
+            let len = load_typed(inout g, "i64", seq, 0);
+            let nonneg = fresh(inout g, "setlnng");
+            g.body.push(f"  {nonneg} = icmp sge i64 {raw_idx}, 0");
+            let inb = fresh(inout g, "setlnib");
+            g.body.push(f"  {inb} = icmp slt i64 {raw_idx}, {len}");
+            let ok = fresh(inout g, "setlnok");
+            g.body.push(f"  {ok} = and i1 {nonneg}, {inb}");
+            cond_br(inout g, ok, store_l, slow);
+            label_at(inout g, store_l);
+            let items = load_typed(inout g, "ptr", seq, 16);
+            let soff = mul_const(inout g, raw_idx, 24);
+            let elem_ptr = addr_offset(inout g, items, soff);
+            let obj = load_typed(inout g, "ptr", elem_ptr, 8);
+            let fields = load_typed(inout g, "ptr", obj, 32);
+            var fi: usize = 0;
+            while (fi < sd.fields.len()) {
+                let fld = sd.fields.get(fi) ?? ast.new_field("", "", call_ex.line, call_ex.col);
+                let kind = ty_native_kind(fld.ty);
+                let src = addr_offset(inout g, block, f"{fi * 8}");
+                let raw = native_slot_read(inout g, kind, src);
+                let dst = addr_offset(inout g, fields, f"{fi * 24}");
+                raw_value_store(inout g, kind, dst, raw);
+                fi += 1;
+            }
+            br(inout g, done);
+            label_at(inout g, slow);
+            let handle = box_native_struct(inout g, prog, elem_native, block);
+            let idx_handle = box_raw(inout g, "int", raw_idx);
+            var slow_vals: List[Text] = List.new();
+            slow_vals.push(idx_handle);
+            slow_vals.push(handle);
+            let slow_args = ptr_array(inout g, slow_vals);
+            let method = global_text(inout g, mname);
+            let discarded = fresh(inout g, "setlnres");
+            g.body.push(f"  {discarded} = call ptr @crh_call_method(ptr {receiver}, ptr {method}, ptr {slow_args}, i64 2)");
+            br(inout g, done);
+            label_at(inout g, done);
+            return unit(inout g);
+        }
+    }
     if (native_struct_value_possible(g, mod, prog, idx, value_ex, elem_native)) {
         let raw_idx = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, index_ex, "int");
         let block = emit_native_struct_value(inout g, mod, prog, idx, inout ctx, value_ex, elem_native);
@@ -7932,7 +7983,7 @@ fn emit_main_wrapper(g: inout IrGen, prog: ast.Program, idx: index.Index) -> Tex
     if (needs_caps) {
         body = f"{body}  %caps = call ptr @crh_caps()\n";
     }
-    body = f"{body}  %unit = call ptr @crh_unit()\n";
+    body = f"{body}  %unit = getelementptr i8, ptr @ceru_unit_value, i64 0\n";
     let main_name = fn_cname(f"{mod.name}.main");
     let ret_kind = ty_native_kind(decl.ret);
     if (ret_kind != "") {
@@ -7985,6 +8036,7 @@ pub fn generate(_caps: Caps, prog: ast.Program, _runtime_dir: Text, release: boo
         mi += 1;
     }
     let main_text = emit_main_wrapper(inout g, prog, idx);
+    g.globals.push("@ceru_unit_value = external global [3 x i64]");
     var out = "";
     out = f"{out}{join_lines(g.globals)}\n";
     out = f"{out}{join_lines(g.decls)}\n";
