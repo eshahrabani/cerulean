@@ -105,9 +105,9 @@ per-workload table are in [`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md).
 
 The current optimized compiler was measured against all eleven languages
 (`results/optimized-latest.*`): two warmups, 21 timed rounds, three builds per
-source, every checksum validated. The geometric mean is **1.86× slower than
-the per-workload best of C/C++/Rust** (1.52× C, 1.60× C++, 1.68× Rust), down
-from 241.65× (**130.2× better**). C, C++, Rust, and Go remain faster on the
+source, every checksum validated. The geometric mean is **1.66× slower than
+the per-workload best of C/C++/Rust** (1.36× C, 1.44× C++, 1.52× Rust), down
+from 241.65× (**145.9× better**). C, C++, Rust, and Go remain faster on the
 geometric mean; Cerulean leads Python, R, PHP, Java, C#, and JavaScript. The
 tables below are the pre-optimization C-backend canonical record; the current
 per-workload table and language ranking are in
