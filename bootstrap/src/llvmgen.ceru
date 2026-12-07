@@ -66,13 +66,15 @@ struct IrGen {
     lit_strs: List[Text],
     lit_no: usize,
     i64_lists: List[Text],
+    packed_i64_params: List[Text],
     unsafe_inout_iters: List[Text],
     stack_bytes: List[Text],
     f64_list_slices: List[Text],
 }
 
-fn new_gen(release: bool) -> IrGen {
-    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), f64_list_slices: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
+fn new_gen(release: bool) -> IrGen { // MARKERI64
+
+    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), packed_i64_params: List.new(), f64_list_slices: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -1459,6 +1461,201 @@ fn fscan_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, cur: Text, n
     }
 }
 
+fn is_i64_param_ty(ty: Text) -> bool {
+    return ty == "List[i64]" || ty == "[i64]";
+}
+
+fn is_i64_constructor_call(e: ast.Ex) -> bool {
+    if (e.kind != "call") {
+        return false;
+    }
+    let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+    if (callee.kind != "path" || callee.names.len() != 2) {
+        return false;
+    }
+    if ((callee.names.get(0) ?? "") != "List") {
+        return false;
+    }
+    let m = callee.names.get(1) ?? "";
+    return m == "new" || m == "with_capacity" || m == "filled";
+}
+
+fn text_list_remove(items: List[Text], drop: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (item in items) {
+        if (item != drop) {
+            out.push(item);
+        }
+    }
+    return out;
+}
+
+fn i64_collect_local_stmt(stmt: ast.St, inout packed: List[Text], inout bad: List[Text]) {
+    if (stmt.kind == "let" && stmt.pat.kind == "bind" && stmt.pat.subs.is_empty() && stmt.pat.fields.is_empty()) {
+        let name = stmt.pat.text;
+        if (stmt.ty == "List[i64]" && is_i64_constructor_call(stmt.init)) {
+            list_add_text(inout packed, name);
+        } else {
+            list_add_text(inout bad, name);
+        }
+    }
+    if (stmt.kind == "var") {
+        if (stmt.ty == "List[i64]" && is_i64_constructor_call(stmt.init)) {
+            list_add_text(inout packed, stmt.name);
+        } else {
+            list_add_text(inout bad, stmt.name);
+        }
+    }
+    if (stmt.kind == "assign" && stmt.target.kind == "path" && stmt.target.names.len() == 1) {
+        list_add_text(inout bad, stmt.target.names.get(0) ?? "");
+    }
+    for (item in stmt.body) {
+        i64_collect_local_stmt(item, inout packed, inout bad);
+    }
+    for (item in stmt.other) {
+        i64_collect_local_stmt(item, inout packed, inout bad);
+    }
+}
+
+fn i64_packed_names(decl: ast.FnDecl, key: Text, true_keys: List[Text]) -> List[Text] {
+    var packed: List[Text] = List.new();
+    var bad: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < decl.params.len()) {
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        if (is_i64_param_ty(param.ty) && list_has_text(true_keys, f"{key}#{i}")) {
+            list_add_text(inout packed, param.name);
+        }
+        i += 1;
+    }
+    for (stmt in decl.body) {
+        i64_collect_local_stmt(stmt, inout packed, inout bad);
+    }
+    var out: List[Text] = List.new();
+    for (name in packed) {
+        if (!list_has_text(bad, name)) {
+            out.push(name);
+        }
+    }
+    return out;
+}
+
+fn i64_scan_calls_expr(prog: ast.Program, idx: index.Index, mod: ast.Module, packed: List[Text], true_keys: List[Text], inout removed: List[Text], e: ast.Ex) {
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        if (callee.kind == "path") {
+            let at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+            if (at >= 0) {
+                let sym = index.get(idx.fns, at);
+                let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                let decl = target.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+                var i: usize = 0;
+                while (i < decl.params.len() && i < e.args.len()) {
+                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.line, e.col);
+                    let pkey = f"{sym.key}#{i}";
+                    if (is_i64_param_ty(param.ty) && list_has_text(true_keys, pkey) && !fparam_assigned(decl, param.name)) {
+                        let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+                        var ok = arg.kind == "path" && arg.names.len() == 1 && list_has_text(packed, arg.names.get(0) ?? "");
+                        if (!ok) {
+                            list_add_text(inout removed, pkey);
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+    for (kid in e.kids) {
+        i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, kid);
+    }
+    for (arg in e.args) {
+        i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, arg);
+    }
+    for (hole in e.holes) {
+        i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, hole);
+    }
+    for (arm in e.arms) {
+        i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, arm.guard);
+        i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, arm.body);
+    }
+    for (stmt in e.stmts) {
+        i64_scan_calls_stmt(prog, idx, mod, packed, true_keys, inout removed, stmt);
+    }
+}
+
+fn i64_scan_calls_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, packed: List[Text], true_keys: List[Text], inout removed: List[Text], stmt: ast.St) {
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.expr);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.init);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.target);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.value);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.iter);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.cond);
+    i64_scan_calls_expr(prog, idx, mod, packed, true_keys, inout removed, stmt.tail);
+    for (item in stmt.body) {
+        i64_scan_calls_stmt(prog, idx, mod, packed, true_keys, inout removed, item);
+    }
+    for (item in stmt.other) {
+        i64_scan_calls_stmt(prog, idx, mod, packed, true_keys, inout removed, item);
+    }
+}
+
+fn classify_i64_packed_params(prog: ast.Program, idx: index.Index) -> List[Text] {
+    var keys: List[Text] = List.new();
+    var si: usize = 0;
+    while (si < idx.fns.len()) {
+        let sym = index.get(idx.fns, si as? i64 ?? 0);
+        let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        if (sym.si < mod.fns.len()) {
+            let decl = mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+            var i: usize = 0;
+            while (i < decl.params.len()) {
+                let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+                if (is_i64_param_ty(param.ty) && !fparam_assigned(decl, param.name)) {
+                    keys.push(f"{sym.key}#{i}");
+                }
+                i += 1;
+            }
+        }
+        si += 1;
+    }
+    var round: usize = 0;
+    while (round < 16) {
+        var removed: List[Text] = List.new();
+        var fi: usize = 0;
+        while (fi < idx.fns.len()) {
+            let sym = index.get(idx.fns, fi as? i64 ?? 0);
+            let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+            if (sym.si < mod.fns.len()) {
+                let decl = mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+                let packed = i64_packed_names(decl, sym.key, keys);
+                for (stmt in decl.body) {
+                    i64_scan_calls_stmt(prog, idx, mod, packed, keys, inout removed, stmt);
+                }
+                i64_scan_calls_expr(prog, idx, mod, packed, keys, inout removed, decl.tail);
+                for (clause in decl.requires_exprs) {
+                    i64_scan_calls_expr(prog, idx, mod, packed, keys, inout removed, clause);
+                }
+                for (clause in decl.ensures_exprs) {
+                    i64_scan_calls_expr(prog, idx, mod, packed, keys, inout removed, clause);
+                }
+            }
+            fi += 1;
+        }
+        if (removed.is_empty()) {
+            break;
+        }
+        var next: List[Text] = List.new();
+        for (k in keys) {
+            if (!list_has_text(removed, k)) {
+                next.push(k);
+            }
+        }
+        keys = next;
+        round += 1;
+    }
+    return keys;
+}
+
 fn classify_f64_slice_params(prog: ast.Program, idx: index.Index) -> List[Text] {
     var keys: List[Text] = List.new();
     var vals: List[Text] = List.new();
@@ -2269,18 +2466,28 @@ fn emit_raw_index(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index
         cond_br(inout g, ok, bounds, slow);
         label_at(inout g, bounds);
         if (kind == "int") {
-            let mode = load_typed(inout g, "i32", seq, 32);
-            let is_i64 = fresh(inout g, "rxlmi");
-            g.body.push(f"  {is_i64} = icmp ne i32 {mode}, 0");
-            let i64_l = new_label(inout g, "rxl_i64_");
-            cond_br(inout g, is_i64, i64_l, items_l);
-            label_at(inout g, i64_l);
-            let i64_items = load_typed(inout g, "ptr", seq, 24);
-            let ioff = mul_const(inout g, raw_index, 8);
-            let iaddr = addr_offset(inout g, i64_items, ioff);
-            let ival = load_typed(inout g, "i64", iaddr, 0);
-            native_slot_write(inout g, kind, slot, ival);
-            br(inout g, done);
+            let known = base_ex.kind == "path" && base_ex.names.len() == 1 && is_i64_list_binding(g, base_ex.names.get(0) ?? "");
+            if (known) {
+                let i64_items = load_typed(inout g, "ptr", seq, 24);
+                let ioff = mul_const(inout g, raw_index, 8);
+                let iaddr = addr_offset(inout g, i64_items, ioff);
+                let ival = load_typed(inout g, "i64", iaddr, 0);
+                native_slot_write(inout g, kind, slot, ival);
+                br(inout g, done);
+            } else {
+                let mode = load_typed(inout g, "i32", seq, 32);
+                let is_i64 = fresh(inout g, "rxlmi");
+                g.body.push(f"  {is_i64} = icmp ne i32 {mode}, 0");
+                let i64_l = new_label(inout g, "rxl_i64_");
+                cond_br(inout g, is_i64, i64_l, items_l);
+                label_at(inout g, i64_l);
+                let i64_items = load_typed(inout g, "ptr", seq, 24);
+                let ioff = mul_const(inout g, raw_index, 8);
+                let iaddr = addr_offset(inout g, i64_items, ioff);
+                let ival = load_typed(inout g, "i64", iaddr, 0);
+                native_slot_write(inout g, kind, slot, ival);
+                br(inout g, done);
+            }
         } else {
             br(inout g, items_l);
         }
@@ -8012,8 +8219,14 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
             }
         }
         var bind_ty = param.ty;
+        let packed_i64_param = is_i64_param_ty(param.ty) && list_has_text(g.packed_i64_params, f"{key}#{i}") && !fparam_assigned(decl, param.name);
         if (param.ty == "[f64]" && param.mode == "" && is_f64_list_slice(g, key, i)) {
             bind_ty = "List[f64]";
+        }
+        if (packed_i64_param) {
+            if (param.ty == "[i64]") {
+                bind_ty = "List[i64]";
+            }
         }
         if (param.mode == "inout") {
             if (is_native_struct_ty(prog, param.ty)) {
@@ -8035,6 +8248,9 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         } else {
             let cell = stack_cell(inout g, pname);
             bind_handle(inout g, param.name, cell, bind_ty);
+        }
+        if (packed_i64_param) {
+            mark_i64_list(inout g, param.name);
         }
         i += 1;
     }
@@ -8664,6 +8880,7 @@ pub fn generate(_caps: Caps, prog: ast.Program, _runtime_dir: Text, release: boo
     declare_runtime(inout g);
     let idx = index.build(prog);
     g.f64_list_slices = classify_f64_slice_params(prog, idx);
+    g.packed_i64_params = classify_i64_packed_params(prog, idx);
     var mi: usize = 0;
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
