@@ -927,6 +927,58 @@ fn is_native_struct_ty(prog: ast.Program, ty: Text) -> bool {
     return true;
 }
 
+fn is_packed_native_list_ty(prog: ast.Program, ty: Text) -> bool {
+    if (!ty.starts_with("List[")) {
+        return false;
+    }
+    let elem = element_type(ty);
+    if (!is_native_struct_ty(prog, elem)) {
+        return false;
+    }
+    let r = find_struct(prog, elem);
+    let mod = prog.modules.get(r.mi) ?? ast.new_module("", "");
+    let sd = mod.structs.get(r.si) ?? ast.new_struct("", 0, 0);
+    if (sd.fields.is_empty()) {
+        return false;
+    }
+    for (fld in sd.fields) {
+        let kind = ty_native_kind(fld.ty);
+        if (kind != "int" && kind != "float") {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn native_kind_byte(kind: Text) -> u8 {
+    if (kind == "float") {
+        return 3u8;
+    }
+    return 2u8;
+}
+
+fn native_list_metadata(g: inout IrGen, prog: ast.Program, ty: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let elem = element_type(ty);
+    let r = find_struct(prog, elem);
+    let mod = prog.modules.get(r.mi) ?? ast.new_module("", "");
+    let sd = mod.structs.get(r.si) ?? ast.new_struct("", 0, 0);
+    var kind_bytes = Bytes.new();
+    var names: List[Text] = List.new();
+    for (fld in sd.fields) {
+        kind_bytes.push(native_kind_byte(ty_native_kind(fld.ty)));
+        names.push(fld.name);
+    }
+    let kinds = global_bytes(inout g, kind_bytes);
+    let names_sym = global_names(inout g, names);
+    let type_name = global_text(inout g, f"{mod.name}.{sd.name}");
+    out.push(kinds);
+    out.push(type_name);
+    out.push(names_sym);
+    out.push(f"{sd.fields.len()}");
+    return out;
+}
+
 fn native_struct_field_ptr(g: inout IrGen, prog: ast.Program, block: Text, owner_ty: Text, field: Text) -> Text {
     let at = struct_field_index(prog, owner_ty, field);
     if (at < 0) {
@@ -970,12 +1022,76 @@ fn emit_native_struct_value(g: inout IrGen, mod: ast.Module, prog: ast.Program, 
         if (!r.ok) {
             return "";
         }
-        let elem_ptr = emit_element_ref(inout g, mod, prog, idx, inout ctx, base_ex, init.kids.get(1) ?? ast.new_ex("unit", init.line, init.col));
-        let obj = load_typed(inout g, "ptr", elem_ptr, 8);
-        let fields = load_typed(inout g, "ptr", obj, 32);
         let smod = prog.modules.get(r.mi) ?? ast.new_module("", "");
         let sd = smod.structs.get(r.si) ?? ast.new_struct("", 0, 0);
         let block = entry_alloca(inout g, f"[{sd.fields.len()} x i64]");
+        let base_ty = static_type(g, mod, prog, idx, base_ex);
+        if (base_ty.starts_with("List[")) {
+            let out_slot = entry_alloca(inout g, "ptr");
+            let packed_l = new_label(inout g, "nsv_pack_");
+            let generic_l = new_label(inout g, "nsv_gen_");
+            let ok_l = new_label(inout g, "nsv_ok_");
+            let done_l = new_label(inout g, "nsv_done_");
+            let base = emit_container(inout g, mod, prog, idx, inout ctx, base_ex);
+            let raw_idx = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, init.kids.get(1) ?? ast.new_ex("unit", init.line, init.col), "int");
+            let seq = load_typed(inout g, "ptr", base, 8);
+            let mode = load_typed(inout g, "i32", seq, 32);
+            let is_native = fresh(inout g, "nsvn");
+            g.body.push(f"  {is_native} = icmp eq i32 {mode}, 3");
+            cond_br(inout g, is_native, packed_l, generic_l);
+            label_at(inout g, packed_l);
+            let len = load_typed(inout g, "i64", seq, 0);
+            let nonneg = fresh(inout g, "nsvng");
+            g.body.push(f"  {nonneg} = icmp sge i64 {raw_idx}, 0");
+            let inb = fresh(inout g, "nsvib");
+            g.body.push(f"  {inb} = icmp slt i64 {raw_idx}, {len}");
+            let ok = fresh(inout g, "nsvok");
+            g.body.push(f"  {ok} = and i1 {nonneg}, {inb}");
+            cond_br(inout g, ok, ok_l, generic_l);
+            label_at(inout g, ok_l);
+            let items = load_typed(inout g, "ptr", seq, 24);
+            let stride = (sd.fields.len() as? i64 ?? 0) * 8;
+            let elem_off = mul_const(inout g, raw_idx, stride);
+            let elem_base = addr_offset(inout g, items, elem_off);
+            var pi: usize = 0;
+            while (pi < sd.fields.len()) {
+                let fld = sd.fields.get(pi) ?? ast.new_field("", "", init.line, init.col);
+                let kind = ty_native_kind(fld.ty);
+                let src = addr_offset(inout g, elem_base, f"{pi * 8}");
+                let dest = addr_offset(inout g, block, f"{pi * 8}");
+                if (kind == "float") {
+                    let raw = load_typed(inout g, "double", src, 0);
+                    store_typed(inout g, "double", dest, 0, raw);
+                } else {
+                    let raw = load_typed(inout g, "i64", src, 0);
+                    store_typed(inout g, "i64", dest, 0, raw);
+                }
+                pi += 1;
+            }
+            g.body.push(f"  store ptr {block}, ptr {out_slot}");
+            br(inout g, done_l);
+            label_at(inout g, generic_l);
+            let elem_ptr = emit_element_ref(inout g, mod, prog, idx, inout ctx, base_ex, init.kids.get(1) ?? ast.new_ex("unit", init.line, init.col));
+            let obj = load_typed(inout g, "ptr", elem_ptr, 8);
+            let fields = load_typed(inout g, "ptr", obj, 32);
+            var fi: usize = 0;
+            while (fi < sd.fields.len()) {
+                let fld = sd.fields.get(fi) ?? ast.new_field("", "", init.line, init.col);
+                let kind = ty_native_kind(fld.ty);
+                let fptr = addr_offset(inout g, fields, f"{fi * 24}");
+                let raw = raw_value_load(inout g, kind, fptr);
+                let dest = addr_offset(inout g, block, f"{fi * 8}");
+                native_slot_write(inout g, kind, dest, raw);
+                fi += 1;
+            }
+            g.body.push(f"  store ptr {block}, ptr {out_slot}");
+            br(inout g, done_l);
+            label_at(inout g, done_l);
+            return load_typed(inout g, "ptr", out_slot, 0);
+        }
+        let elem_ptr = emit_element_ref(inout g, mod, prog, idx, inout ctx, base_ex, init.kids.get(1) ?? ast.new_ex("unit", init.line, init.col));
+        let obj = load_typed(inout g, "ptr", elem_ptr, 8);
+        let fields = load_typed(inout g, "ptr", obj, 32);
         var fi: usize = 0;
         while (fi < sd.fields.len()) {
             let fld = sd.fields.get(fi) ?? ast.new_field("", "", init.line, init.col);
@@ -2623,6 +2739,12 @@ fn emit_iter_ref_fast(g: inout IrGen, iter: Text, index: Text) -> Text {
 }
 
 fn emit_element_ref(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, base_ex: ast.Ex, index_ex: ast.Ex) -> Text {
+    let probe_ty = static_type(g, mod, prog, idx, base_ex);
+    if ((probe_ty.starts_with("List[") || probe_ty.starts_with("[")) && is_native_struct_ty(prog, element_type(probe_ty))) {
+        let probe_base = emit_container(inout g, mod, prog, idx, inout ctx, base_ex);
+        let probe_idx = emit_expr(inout g, mod, prog, idx, inout ctx, index_ex);
+        return call(inout g, "ptr", "crh_index_ptr", f"ptr {probe_base}, ptr {probe_idx}");
+    }
     let base = emit_container(inout g, mod, prog, idx, inout ctx, base_ex);
     let raw_index = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, index_ex, "int");
     let base_ty = static_type(g, mod, prog, idx, base_ex);
@@ -5367,6 +5489,34 @@ fn emit_set_fast(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
             g.body.push(f"  {ok} = and i1 {nonneg}, {inb}");
             cond_br(inout g, ok, store_l, slow);
             label_at(inout g, store_l);
+            let mode = load_typed(inout g, "i32", seq, 32);
+            let is_native = fresh(inout g, "setlnmode");
+            g.body.push(f"  {is_native} = icmp eq i32 {mode}, 3");
+            let packed_l = new_label(inout g, "setln_packed_");
+            let generic_l = new_label(inout g, "setln_generic_");
+            cond_br(inout g, is_native, packed_l, generic_l);
+            label_at(inout g, packed_l);
+            let raw_items = load_typed(inout g, "ptr", seq, 24);
+            let stride = (sd.fields.len() as? i64 ?? 0) * 8;
+            let raw_off = mul_const(inout g, raw_idx, stride);
+            let raw_base = addr_offset(inout g, raw_items, raw_off);
+            var pi: usize = 0;
+            while (pi < sd.fields.len()) {
+                let fld = sd.fields.get(pi) ?? ast.new_field("", "", call_ex.line, call_ex.col);
+                let kind = ty_native_kind(fld.ty);
+                let src = addr_offset(inout g, block, f"{pi * 8}");
+                let dst = addr_offset(inout g, raw_base, f"{pi * 8}");
+                if (kind == "float") {
+                    let raw = load_typed(inout g, "double", src, 0);
+                    store_typed(inout g, "double", dst, 0, raw);
+                } else {
+                    let raw = load_typed(inout g, "i64", src, 0);
+                    store_typed(inout g, "i64", dst, 0, raw);
+                }
+                pi += 1;
+            }
+            br(inout g, done);
+            label_at(inout g, generic_l);
             let items = load_typed(inout g, "ptr", seq, 16);
             let soff = mul_const(inout g, raw_idx, 24);
             let elem_ptr = addr_offset(inout g, items, soff);
@@ -6655,6 +6805,21 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 return;
             }
         }
+        if (simple && is_packed_native_list_ty(prog, ty) && !is_unsafe_inout_iterated(g, stmt.pat.text)) {
+            if (is_i64_list_capacity_call(stmt.init)) {
+                let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, stmt.init.args.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col), "int");
+                let meta = native_list_metadata(inout g, prog, ty);
+                let value = call(inout g, "ptr", "crh_native_seq_with_capacity", f"i64 {meta.get(3) ?? "0"}, ptr {meta.get(0) ?? "null"}, ptr {meta.get(1) ?? "null"}, ptr {meta.get(2) ?? "null"}, i64 {count}");
+                bind_local_ty(inout g, stmt.pat.text, value, ty);
+                return;
+            }
+            if (is_i64_list_new_call(stmt.init)) {
+                let meta = native_list_metadata(inout g, prog, ty);
+                let value = call(inout g, "ptr", "crh_native_seq_new", f"i64 {meta.get(3) ?? "0"}, ptr {meta.get(0) ?? "null"}, ptr {meta.get(1) ?? "null"}, ptr {meta.get(2) ?? "null"}");
+                bind_local_ty(inout g, stmt.pat.text, value, ty);
+                return;
+            }
+        }
         if (simple && is_i64_i64_map_ty(ty)) {
             if (is_map_capacity_call(stmt.init)) {
                 let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, stmt.init.args.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col), "int");
@@ -6733,6 +6898,21 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 let value = call(inout g, "ptr", "crh_i64seq_new", "");
                 bind_local_ty(inout g, stmt.name, value, ty);
                 mark_i64_list(inout g, stmt.name);
+                return;
+            }
+        }
+        if (is_packed_native_list_ty(prog, ty) && !is_unsafe_inout_iterated(g, stmt.name)) {
+            if (is_i64_list_capacity_call(stmt.init)) {
+                let count = emit_raw_or_unbox(inout g, mod, prog, idx, inout ctx, stmt.init.args.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col), "int");
+                let meta = native_list_metadata(inout g, prog, ty);
+                let value = call(inout g, "ptr", "crh_native_seq_with_capacity", f"i64 {meta.get(3) ?? "0"}, ptr {meta.get(0) ?? "null"}, ptr {meta.get(1) ?? "null"}, ptr {meta.get(2) ?? "null"}, i64 {count}");
+                bind_local_ty(inout g, stmt.name, value, ty);
+                return;
+            }
+            if (is_i64_list_new_call(stmt.init)) {
+                let meta = native_list_metadata(inout g, prog, ty);
+                let value = call(inout g, "ptr", "crh_native_seq_new", f"i64 {meta.get(3) ?? "0"}, ptr {meta.get(0) ?? "null"}, ptr {meta.get(1) ?? "null"}, ptr {meta.get(2) ?? "null"}");
+                bind_local_ty(inout g, stmt.name, value, ty);
                 return;
             }
         }
@@ -6986,7 +7166,29 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
             } else {
                 if (stmt.pat.kind == "bind" && elem_ty != "") {
                     var ptr = "";
-                    if (iter_ty.starts_with("List[")) {
+                    if (iter_ty.starts_with("List[") && is_packed_native_list_ty(prog, iter_ty)) {
+                        let seq = load_typed(inout g, "ptr", iter, 8);
+                        let mode = load_typed(inout g, "i32", seq, 32);
+                        let is_native = fresh(inout g, "frnp");
+                        g.body.push(f"  {is_native} = icmp eq i32 {mode}, 3");
+                        let packed_l = new_label(inout g, "fr_npack_");
+                        let generic_l = new_label(inout g, "fr_ngen_");
+                        let done_l = new_label(inout g, "fr_ndone_");
+                        let ptr_slot = entry_alloca(inout g, "ptr");
+                        cond_br(inout g, is_native, packed_l, generic_l);
+                        label_at(inout g, packed_l);
+                        let boxed = call(inout g, "ptr", "crh_iter_ptr", f"ptr {iter}, i64 {idxv}");
+                        g.body.push(f"  store ptr {boxed}, ptr {ptr_slot}");
+                        br(inout g, done_l);
+                        label_at(inout g, generic_l);
+                        let items = load_typed(inout g, "ptr", seq, 16);
+                        let off = mul_const(inout g, idxv, 24);
+                        let gptr = addr_offset(inout g, items, off);
+                        g.body.push(f"  store ptr {gptr}, ptr {ptr_slot}");
+                        br(inout g, done_l);
+                        label_at(inout g, done_l);
+                        ptr = load_typed(inout g, "ptr", ptr_slot, 0);
+                    } else if (iter_ty.starts_with("List[")) {
                         let seq = load_typed(inout g, "ptr", iter, 8);
                         let items = load_typed(inout g, "ptr", seq, 16);
                         let off = mul_const(inout g, idxv, 24);
@@ -8168,6 +8370,9 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_bytes_new", "");
     declare(inout g, "ptr", "crh_map_new", "");
     declare(inout g, "void", "crh_i64seq_grow", "ptr");
+    declare(inout g, "ptr", "crh_native_seq_new", "i64, ptr, ptr, ptr");
+    declare(inout g, "ptr", "crh_native_seq_with_capacity", "i64, ptr, ptr, ptr, i64");
+    declare(inout g, "void", "crh_native_seq_grow", "ptr");
     declare(inout g, "void", "crh_bytes_grow", "ptr");
     declare(inout g, "ptr", "crh_i64seq_new", "");
     declare(inout g, "ptr", "crh_i64seq_with_capacity", "i64");

@@ -170,6 +170,9 @@ void crh_i64map_insert(CrMap *map, int64_t key, int64_t value) {
     cr_map_i64_insert(map, (long long)key, (long long)value);
 }
 void crh_i64seq_grow(CrSeq *seq) { cr_i64seq_grow(seq); }
+CrH crh_native_seq_new(int64_t fields, const unsigned char *kinds, const char *type, const char **names) { return crh_box(cr_native_seq_new((size_t)fields, kinds, type, names)); }
+CrH crh_native_seq_with_capacity(int64_t fields, const unsigned char *kinds, const char *type, const char **names, int64_t count) { return crh_box(cr_native_seq_with_capacity((size_t)fields, kinds, type, names, (size_t)count)); }
+void crh_native_seq_grow(CrSeq *seq) { cr_native_seq_grow(seq); }
 CrH crh_seq_from(size_t len, CrH *items) {
     CrValue *values = crh_values(items, len);
     CrValue out = cr_seq_from(len, values);

@@ -63,8 +63,12 @@ struct CrSeq {
     size_t len;
     size_t cap;
     CrValue *items;
-    long long *i64_items; /* active when mode == 1 */
+    long long *i64_items; /* active when mode == 1 or 2 */
     int mode;
+    size_t native_fields;
+    const unsigned char *native_kinds;
+    const char *native_type;
+    const char **native_names;
 };
 
 struct CrSlice {
@@ -174,6 +178,9 @@ CrValue cr_i64seq_new(void);
 CrValue cr_i64seq_with_capacity(size_t count);
 CrValue cr_i64seq_filled(size_t count, long long value);
 void cr_i64seq_grow(CrSeq *seq);
+CrValue cr_native_seq_new(size_t fields, const unsigned char *kinds, const char *type, const char **names);
+CrValue cr_native_seq_with_capacity(size_t fields, const unsigned char *kinds, const char *type, const char **names, size_t count);
+void cr_native_seq_grow(CrSeq *seq);
 CrValue cr_seq_from(size_t len, CrValue *items);
 CrValue cr_map_new(void);
 CrValue cr_i64map_new(void);

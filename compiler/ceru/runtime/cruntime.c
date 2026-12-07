@@ -443,6 +443,10 @@ CrValue cr_seq_new(void) {
     v.u.seq->items = NULL;
     v.u.seq->i64_items = NULL;
     v.u.seq->mode = 0;
+    v.u.seq->native_fields = 0;
+    v.u.seq->native_kinds = NULL;
+    v.u.seq->native_type = NULL;
+    v.u.seq->native_names = NULL;
     return v;
 }
 
@@ -475,7 +479,7 @@ CrValue cr_i64seq_filled(size_t count, long long value) {
 
 void cr_i64seq_grow(CrSeq *seq) {
     size_t cap = seq->cap ? seq->cap * 2 : 8;
-    if (seq->mode) {
+    if (seq->mode == 1) {
         if (seq->i64_items == NULL) {
             size_t got = 0;
             long long *items = cr_i64_buffer_acquire(cap, &got);
@@ -492,6 +496,79 @@ void cr_i64seq_grow(CrSeq *seq) {
         seq->items = items;
     }
     seq->cap = cap;
+}
+
+CrValue cr_native_seq_new(size_t fields, const unsigned char *kinds, const char *type, const char **names) {
+    CrValue v = cr_seq_new();
+    v.u.seq->mode = 3;
+    v.u.seq->native_fields = fields;
+    v.u.seq->native_kinds = kinds;
+    v.u.seq->native_type = type;
+    v.u.seq->native_names = names;
+    return v;
+}
+
+CrValue cr_native_seq_with_capacity(size_t fields, const unsigned char *kinds, const char *type, const char **names, size_t count) {
+    CrValue v = cr_native_seq_new(fields, kinds, type, names);
+    if (count) {
+        size_t cap = 0;
+        v.u.seq->i64_items = cr_i64_buffer_acquire(count * (fields ? fields : 1), &cap);
+        v.u.seq->cap = cap / (fields ? fields : 1);
+    }
+    return v;
+}
+
+void cr_native_seq_grow(CrSeq *seq) {
+    size_t fields = seq->native_fields ? seq->native_fields : 1;
+    size_t cap = seq->cap ? seq->cap * 2 : 8;
+    long long *items = (long long *)realloc(seq->i64_items, sizeof(long long) * cap * fields);
+    if (!items) cr_fail("R0007", "out of memory");
+    seq->i64_items = items;
+    seq->cap = cap;
+}
+
+static CrValue native_seq_item(CrSeq *seq, size_t index) {
+    size_t n = seq->native_fields;
+    CrValue *vals = (CrValue *)cr_alloc(sizeof(CrValue) * (n ? n : 1));
+    long long *base = seq->i64_items + index * n;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char k = seq->native_kinds ? seq->native_kinds[i] : 2;
+        long long raw = base[i];
+        if (k == 3) {
+            double d;
+            memcpy(&d, &raw, sizeof(d));
+            vals[i] = cr_float(d);
+        } else if (k == 1) {
+            vals[i] = cr_bool(raw != 0);
+        } else if (k == 4) {
+            vals[i] = cr_char((unsigned int)raw);
+        } else {
+            vals[i] = cr_int(raw);
+        }
+    }
+    CrValue out = cr_obj_new(seq->native_type ? seq->native_type : "Native", "", n, seq->native_names, vals);
+    free(vals);
+    return out;
+}
+
+static void native_seq_store(CrSeq *seq, size_t index, CrValue value) {
+    size_t n = seq->native_fields;
+    if (value.tag != CR_OBJ || value.u.obj->len < n) cr_fail("R0003", "native list requires a matching struct value");
+    long long *base = seq->i64_items + index * n;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char k = seq->native_kinds ? seq->native_kinds[i] : 2;
+        CrValue f = value.u.obj->fields[i];
+        if (k == 3) {
+            double d = f.tag == CR_FLOAT ? f.u.f : (f.tag == CR_INT ? (double)f.u.i : 0.0);
+            long long raw;
+            memcpy(&raw, &d, sizeof(raw));
+            base[i] = raw;
+        } else if (k == 1) {
+            base[i] = cr_truth(f) ? 1 : 0;
+        } else {
+            base[i] = cr_to_i64(f);
+        }
+    }
 }
 
 CrValue cr_seq_from(size_t len, CrValue *items) {
@@ -918,8 +995,11 @@ static void cr_render_buf(CrBuf *b, CrValue v) {
             buf_putc(b, '[');
             for (size_t i = 0; i < v.u.seq->len; i++) {
                 if (i) buf_puts(b, ", ");
-                if (v.u.seq->mode) {
+                if (v.u.seq->mode == 1) {
                     buf_printf(b, "%lld", v.u.seq->i64_items[i]);
+                } else if (v.u.seq->mode == 3) {
+                    CrValue boxed = native_seq_item(v.u.seq, i);
+                    cr_render_buf(b, boxed);
                 } else {
                     cr_render_buf(b, v.u.seq->items[i]);
                 }
@@ -1099,14 +1179,24 @@ static int cr_index_value(CrValue index, size_t *out) {
     return 1;
 }
 
+static _Thread_local CrValue cr_index_box_value;
+
 CrValue *cr_index_ptr(CrValue *base, CrValue index) {
     size_t i = 0;
     if (!base || !cr_index_value(index, &i)) cr_fail("R0004", "index is not a non-negative integer");
     CrValue *items = NULL;
     size_t len = 0;
     if (base->tag == CR_SEQ) {
-        items = base->u.seq->items;
-        len = base->u.seq->len;
+        if (i >= base->u.seq->len) cr_fail("R0004", "index out of bounds");
+        if (base->u.seq->mode == 3) {
+            cr_index_box_value = native_seq_item(base->u.seq, i);
+            return &cr_index_box_value;
+        }
+        if (base->u.seq->mode == 1) {
+            cr_index_box_value = cr_int(base->u.seq->i64_items[i]);
+            return &cr_index_box_value;
+        }
+        return &base->u.seq->items[i];
     } else if (base->tag == CR_SLICE) {
         items = base->u.slice.items;
         len = base->u.slice.len;
@@ -1146,8 +1236,12 @@ void cr_index_assign(CrValue *base, CrValue index, CrValue value) {
         size_t i = 0;
         if (!cr_index_value(index, &i) || i >= base->u.seq->len)
             cr_fail("R0004", "index out of bounds");
-        if (value.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
-        base->u.seq->i64_items[i] = value.u.i;
+        if (base->u.seq->mode == 1) {
+            if (value.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+            base->u.seq->i64_items[i] = value.u.i;
+        } else {
+            native_seq_store(base->u.seq, i, value);
+        }
         return;
     }
     *cr_index_ptr(base, index) = value;
@@ -1169,7 +1263,8 @@ size_t cr_len(CrValue value) {
 
 static CrValue seq_item(CrSeq *seq, size_t index) {
     if (index >= seq->len) cr_fail("R0004", "index out of bounds");
-    if (seq->mode) return cr_int(seq->i64_items[index]);
+    if (seq->mode == 1) return cr_int(seq->i64_items[index]);
+    if (seq->mode == 3) return native_seq_item(seq, index);
     return seq->items[index];
 }
 
@@ -1231,10 +1326,21 @@ CrValue cr_iter_get(CrValue value, size_t index) {
     return cr_item(value, index);
 }
 
+static _Thread_local CrValue cr_iter_box_value;
+
 CrValue *cr_iter_ptr(CrValue value, size_t index) {
     if (value.tag == CR_SEQ) {
-        if (index >= value.u.seq->len) cr_fail("R0004", "index out of bounds");
-        return &value.u.seq->items[index];
+        CrSeq *seq = value.u.seq;
+        if (index >= seq->len) cr_fail("R0004", "index out of bounds");
+        if (seq->mode == 3) {
+            cr_iter_box_value = native_seq_item(seq, index);
+            return &cr_iter_box_value;
+        }
+        if (seq->mode == 1) {
+            cr_iter_box_value = cr_int(seq->i64_items[index]);
+            return &cr_iter_box_value;
+        }
+        return &seq->items[index];
     }
     if (value.tag == CR_SLICE) {
         if (index >= value.u.slice.len) cr_fail("R0004", "index out of bounds");
@@ -1291,8 +1397,8 @@ int cr_equal(CrValue a, CrValue b) {
         case CR_SEQ:
             if (a.u.seq->len != b.u.seq->len) return 0;
             for (size_t i = 0; i < a.u.seq->len; i++) {
-                CrValue av = a.u.seq->mode ? cr_int(a.u.seq->i64_items[i]) : a.u.seq->items[i];
-                CrValue bv = b.u.seq->mode ? cr_int(b.u.seq->i64_items[i]) : b.u.seq->items[i];
+                CrValue av = seq_item(a.u.seq, i);
+                CrValue bv = seq_item(b.u.seq, i);
                 if (!cr_equal(av, bv)) return 0;
             }
             return 1;
@@ -1842,10 +1948,15 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
     CrSeq *seq = recv.u.seq;
     if (strcmp(name, "push") == 0) {
         CrValue item = arg_at(args, argc, 0);
-        if (seq->len == seq->cap) cr_i64seq_grow(seq);
-        if (seq->mode) {
+        if (seq->len == seq->cap) {
+            if (seq->mode == 3) cr_native_seq_grow(seq);
+            else cr_i64seq_grow(seq);
+        }
+        if (seq->mode == 1) {
             if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
             seq->i64_items[seq->len++] = item.u.i;
+        } else if (seq->mode == 3) {
+            native_seq_store(seq, seq->len++, item);
         } else {
             seq->items[seq->len++] = item;
         }
@@ -1853,17 +1964,21 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
     }
     if (strcmp(name, "pop") == 0) {
         if (!seq->len) return cr_none();
-        if (seq->mode) return cr_some(cr_int(seq->i64_items[--seq->len]));
-        return cr_some(seq->items[--seq->len]);
+        size_t last = seq->len - 1;
+        CrValue out = seq->mode ? seq_item(seq, last) : seq->items[last];
+        seq->len = last;
+        return cr_some(out);
     }
     if (strcmp(name, "set") == 0) {
         CrValue idx = arg_at(args, argc, 0);
         if (idx.tag != CR_INT || idx.u.i < 0 || (size_t)idx.u.i >= seq->len)
             cr_fail("R0004", "index out of bounds");
         CrValue item = arg_at(args, argc, 1);
-        if (seq->mode) {
+        if (seq->mode == 1) {
             if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
             seq->i64_items[idx.u.i] = item.u.i;
+        } else if (seq->mode == 3) {
+            native_seq_store(seq, (size_t)idx.u.i, item);
         } else {
             seq->items[idx.u.i] = item;
         }
@@ -1874,12 +1989,19 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         if (idx.tag != CR_INT || idx.u.i < 0) cr_fail("R0004", "index out of bounds");
         size_t pos = (size_t)idx.u.i;
         if (pos > seq->len) pos = seq->len;
-        if (seq->len == seq->cap) cr_i64seq_grow(seq);
+        if (seq->len == seq->cap) {
+            if (seq->mode == 3) cr_native_seq_grow(seq);
+            else cr_i64seq_grow(seq);
+        }
         CrValue item = arg_at(args, argc, 1);
-        if (seq->mode) {
+        if (seq->mode == 1) {
             if (item.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
             memmove(&seq->i64_items[pos + 1], &seq->i64_items[pos], sizeof(long long) * (seq->len - pos));
             seq->i64_items[pos] = item.u.i;
+        } else if (seq->mode == 3) {
+            size_t stride = seq->native_fields;
+            memmove(seq->i64_items + (pos + 1) * stride, seq->i64_items + pos * stride, sizeof(long long) * stride * (seq->len - pos));
+            native_seq_store(seq, pos, item);
         } else {
             memmove(&seq->items[pos + 1], &seq->items[pos], sizeof(CrValue) * (seq->len - pos));
             seq->items[pos] = item;
@@ -1892,8 +2014,11 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         if (idx.tag != CR_INT || idx.u.i < 0 || (size_t)idx.u.i >= seq->len)
             cr_fail("R0004", "index out of bounds");
         size_t at = (size_t)idx.u.i;
-        CrValue out = seq->mode ? cr_int(seq->i64_items[at]) : seq->items[at];
-        if (seq->mode) memmove(&seq->i64_items[at], &seq->i64_items[at + 1], sizeof(long long) * (seq->len - at - 1));
+        CrValue out = seq->mode ? seq_item(seq, at) : seq->items[at];
+        if (seq->mode == 3) {
+            size_t stride = seq->native_fields;
+            memmove(seq->i64_items + at * stride, seq->i64_items + (at + 1) * stride, sizeof(long long) * stride * (seq->len - at - 1));
+        } else if (seq->mode == 1) memmove(&seq->i64_items[at], &seq->i64_items[at + 1], sizeof(long long) * (seq->len - at - 1));
         else memmove(&seq->items[at], &seq->items[at + 1], sizeof(CrValue) * (seq->len - at - 1));
         seq->len--;
         return out;
@@ -1908,9 +2033,15 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         return cr_unit();
     }
     if (strcmp(name, "clone") == 0) {
-        if (seq->mode) {
+        if (seq->mode == 1) {
             CrValue out = cr_i64seq_with_capacity(seq->len);
             memcpy(out.u.seq->i64_items, seq->i64_items, sizeof(long long) * seq->len);
+            out.u.seq->len = seq->len;
+            return out;
+        }
+        if (seq->mode == 3) {
+            CrValue out = cr_native_seq_with_capacity(seq->native_fields, seq->native_kinds, seq->native_type, seq->native_names, seq->len);
+            memcpy(out.u.seq->i64_items, seq->i64_items, sizeof(long long) * seq->native_fields * seq->len);
             out.u.seq->len = seq->len;
             return out;
         }
@@ -1919,7 +2050,7 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
     if (strcmp(name, "contains") == 0) {
         CrValue needle = arg_at(args, argc, 0);
         for (size_t i = 0; i < seq->len; i++) {
-            CrValue item = seq->mode ? cr_int(seq->i64_items[i]) : seq->items[i];
+            CrValue item = seq->mode ? seq_item(seq, i) : seq->items[i];
             if (cr_equal(item, needle)) return cr_bool(1);
         }
         return cr_bool(0);
@@ -2627,7 +2758,7 @@ int cr_get_try(CrValue recv, CrValue index, CrValue *out) {
     if (recv.tag == CR_SEQ) {
         CrSeq *seq = recv.u.seq;
         if (at >= seq->len) return 0;
-        *out = seq->mode ? cr_int(seq->i64_items[at]) : seq->items[at];
+        *out = seq->mode ? seq_item(seq, at) : seq->items[at];
         return 1;
     }
     if (recv.tag == CR_SLICE) {
