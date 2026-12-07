@@ -7361,6 +7361,93 @@ fn path_names_match(a: ast.Ex, b: ast.Ex) -> bool {
     return true;
 }
 
+// Fast existing-key probe for Map[Text, i64]. CrMap layout: cap@8, keys@16,
+// states@32, mode@48, tvalues@112; Text keys are 24-byte CrValues, CrStr hash@24.
+fn emit_text_map_add_fast(g: inout IrGen, receiver: Text, key: Text, base: Text, delta: Text) -> Text {
+    let out = entry_alloca(inout g, "i64");
+    let done = new_label(inout g, "tma_done_");
+    let fallback = new_label(inout g, "tma_fallback_");
+    let map = load_typed(inout g, "ptr", receiver, 8);
+    let cap = load_typed(inout g, "i64", map, 8);
+    let mode = load_typed(inout g, "i32", map, 48);
+    let keystr = load_typed(inout g, "ptr", key, 8);
+    let hash = load_typed(inout g, "i64", keystr, 24);
+    let cap_zero = fresh(inout g, "tmacap0");
+    g.body.push(f"  {cap_zero} = icmp eq i64 {cap}, 0");
+    let mode_ok = fresh(inout g, "tmamode");
+    g.body.push(f"  {mode_ok} = icmp eq i32 {mode}, 2");
+    let hash_ok = fresh(inout g, "tmahash");
+    g.body.push(f"  {hash_ok} = icmp ne i64 {hash}, 0");
+    let cap_ok = fresh(inout g, "tmacapok");
+    g.body.push(f"  {cap_ok} = xor i1 {cap_zero}, true");
+    let good1 = fresh(inout g, "tmagood1");
+    g.body.push(f"  {good1} = and i1 {cap_ok}, {mode_ok}");
+    let good = fresh(inout g, "tmagood");
+    g.body.push(f"  {good} = and i1 {good1}, {hash_ok}");
+    let fast_l = new_label(inout g, "tma_fast_");
+    cond_br(inout g, good, fast_l, fallback);
+    label_at(inout g, fast_l);
+    let mask = fresh(inout g, "tmamask");
+    g.body.push(f"  {mask} = sub i64 {cap}, 1");
+    let slot0 = fresh(inout g, "tmaslot");
+    g.body.push(f"  {slot0} = and i64 {hash}, {mask}");
+    let slots = entry_alloca(inout g, "i64");
+    g.body.push(f"  store i64 {slot0}, ptr {slots}");
+    let states = load_typed(inout g, "ptr", map, 32);
+    let keys = load_typed(inout g, "ptr", map, 16);
+    let tvalues = load_typed(inout g, "ptr", map, 112);
+    var probe: usize = 0;
+    while (probe < 8) {
+        let slot = load_typed(inout g, "i64", slots, 0);
+        let state_ptr = addr_offset(inout g, states, slot);
+        let state = load_typed(inout g, "i8", state_ptr, 0);
+        let used = fresh(inout g, "tma_used");
+        g.body.push(f"  {used} = icmp eq i8 {state}, 1");
+        let empty = fresh(inout g, "tma_empty");
+        g.body.push(f"  {empty} = icmp eq i8 {state}, 0");
+        let check_l = new_label(inout g, "tma_check_");
+        let next_l = new_label(inout g, "tma_next_");
+        cond_br(inout g, used, check_l, next_l);
+        label_at(inout g, check_l);
+        let keyoff = mul_const(inout g, slot, 24);
+        let keyaddr = addr_offset(inout g, keys, keyoff);
+        let other = load_typed(inout g, "ptr", keyaddr, 8);
+        let same = fresh(inout g, "tma_same");
+        g.body.push(f"  {same} = icmp eq ptr {other}, {keystr}");
+        let found_l = new_label(inout g, "tma_found_");
+        let notfound_l = new_label(inout g, "tma_notfound_");
+        cond_br(inout g, same, found_l, notfound_l);
+        label_at(inout g, found_l);
+        let voff = mul_const(inout g, slot, 8);
+        let vaddr = addr_offset(inout g, tvalues, voff);
+        let old = load_typed(inout g, "i64", vaddr, 0);
+        let newv = fresh(inout g, "tma_new");
+        g.body.push(f"  {newv} = add i64 {old}, {delta}");
+        store_typed(inout g, "i64", vaddr, 0, newv);
+        store_typed(inout g, "i64", out, 0, old);
+        br(inout g, done);
+        label_at(inout g, notfound_l);
+        br(inout g, next_l);
+        label_at(inout g, next_l);
+        let next_check = new_label(inout g, "tma_nchk_");
+        cond_br(inout g, empty, fallback, next_check);
+        label_at(inout g, next_check);
+        let nextslot = fresh(inout g, "tma_nslot");
+        g.body.push(f"  {nextslot} = add i64 {slot}, 1");
+        let wrapped = fresh(inout g, "tma_wrap");
+        g.body.push(f"  {wrapped} = and i64 {nextslot}, {mask}");
+        store_typed(inout g, "i64", slots, 0, wrapped);
+        probe += 1;
+    }
+    br(inout g, fallback);
+    label_at(inout g, fallback);
+    let oldv = call(inout g, "i64", "crh_map_add_text_i64", f"ptr {receiver}, ptr {key}, i64 {base}, i64 {delta}");
+    store_typed(inout g, "i64", out, 0, oldv);
+    br(inout g, done);
+    label_at(inout g, done);
+    return load_typed(inout g, "i64", out, 0);
+}
+
 fn try_map_add(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, first: ast.St, second: ast.St) -> bool {
     let fl = first.line;
     let fc = first.col;
@@ -7444,7 +7531,7 @@ fn try_map_add(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.In
         old = call(inout g, "i64", "crh_i64map_add", f"ptr {receiver}, i64 {key}, i64 {base}, i64 {delta_value}");
     } else {
         let key = emit_expr(inout g, mod, prog, idx, inout ctx, key_ex);
-        old = call(inout g, "i64", "crh_map_add_text_i64", f"ptr {receiver}, ptr {key}, i64 {base}, i64 {delta_value}");
+        old = emit_text_map_add_fast(inout g, receiver, key, base, delta_value);
     }
     native_slot_write(inout g, "int", slot, old);
     bind_native(inout g, prev_name, slot, "i64");
