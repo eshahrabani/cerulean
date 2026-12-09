@@ -2,7 +2,7 @@
 
 Cerulean is an agent-first systems programming language: C-like on the surface, statically and soundly typed, memory-safe without lifetime annotations, capability-secured, contract-checked, and designed so that the compiler and its machine-readable protocol are the primary interface for AI coding agents.
 
-This repository contains the **v0.1 specification**, the implementation blueprint, and a **reference implementation** under [`compiler/`](compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source-first standard library with networking, HTTP, JSON, interop, media, and GTK4 bindings, C/C++ foreign-block execution, process interop for major language runtimes, and two native GTK4 applications written in Cerulean, including a VLC-style media player. It includes a portable WASM backend, a manifest/lockfile package graph, an SMT-style contract prover, and pthread-backed native task execution.
+This repository contains the **v0.1 specification**, the implementation blueprint, a **self-hosted implementation** under [`bootstrap/`](bootstrap/), and the retained first-generation Python implementation under [`legacy/compiler/`](legacy/compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source-first standard library with networking, HTTP, JSON, interop, media, and GTK4 bindings, C/C++ foreign-block execution, process interop for major language runtimes, and two native GTK4 applications written in Cerulean, including a VLC-style media player. It includes a portable WASM backend, a manifest/lockfile package graph, an SMT-style contract prover, and pthread-backed native task execution.
 
 ## The claim, precisely
 
@@ -25,6 +25,7 @@ Cerulean is aimed at teams that want systems-level control and C ABI interoperab
 | Authority confinement | `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, `Spawn`, `Args`, `Stdin` are capability values; safe code has no ambient authority over them | Libraries/OS policy | Libraries/OS policy |
 | Contracts and property tests | `requires`, `ensures`, `invariant`, structured `ceru verify`, and a bounded contract prover in the language workflow | External test/property crates | External frameworks |
 | Agent-facing compiler protocol | Stable diagnostic codes, structured fixes, context packets, impact analysis, valid-next queries, JSON reports, and checkpoints | Compiler/LSP-specific interfaces | Toolchain-specific interfaces |
+| Proof-carrying change protocol | `ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest`: edits bound to exact bytes, an authority-delta gate from the checker's own capability map, obligation integrity, and independently recheckable attestations | No compiler guarantee; external tooling can approximate some of it | No compiler guarantee |
 | Foreign interoperability | C ABI first; executing C/C++ foreign blocks; process interop; Rust/assembly islands are specified but not yet executable in the reference runtime | Strong C ABI; C++ via bindings | Native |
 | Build determinism | Specified and tested by the reference implementation | Requires deliberate setup | Requires deliberate setup |
 | Maturity | v0.1 reference implementation, declared subset, pre-production | Mature ecosystem | Mature ecosystem |
@@ -46,6 +47,36 @@ The compiler is also the repair-loop interface:
 ./ceru fix --safe --dry-run examples
 ./ceru verify examples
 ```
+
+## Agent trust protocol
+
+`ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest` turn the compiler
+into a change protocol rather than a linter. Each command is defined
+normatively in [`spec/18-agent-trust.md`](spec/18-agent-trust.md):
+
+```bash
+# What exactly is `contracts.withdraw`? Bound to bytes and resolved effects.
+./ceru identity examples/contracts.ceru --for withdraw --json
+
+# A context slice that was recompiled standalone with the interface preserved.
+./ceru slice examples/overview.ceru --for withdraw --require-complete --json
+
+# Apply a patch only if the base is current and no authority/trust/obligation
+# delta goes undeclared. Writes all edits or none.
+./ceru patch --patch change.json --apply --certificate change.cert.json examples
+
+# A deterministic whole-program record another party can recompute.
+./ceru attest examples/contracts.ceru --out /tmp/contracts.attest.json
+./ceru attest --verify /tmp/contracts.attest.json examples/contracts.ceru
+```
+
+A patch that is stale, that adds a capability or an `unsafe` block without a
+declaration, or that deletes a contract or a test without a declaration, is
+rejected with a stable `E09xx` code. The gate is not a lint: it is the
+checker's capability map and obligation graph, which a language with ambient I/O
+cannot produce soundly. The protocol proves staleness, authority, trust,
+obligation, and whole-tree integrity — not functional correctness, and nothing
+about edits that bypass `ceru patch`.
 
 Cerulean is not yet a drop-in production replacement. The reference implementation declares its supported subset and does not claim full conformance; the ecosystem is young, the Python reference compiler is not a fast cold-build tool, and some advanced features remain interpreter-only. Those limits are documented rather than hidden.
 
@@ -193,7 +224,7 @@ self-hosted C backend MUST NOT be substituted for it.
 │   ├── vlc_cerulean/                 native GTK4 VLC-style media player
 │   └── call_interop.ceru             process interop driver
 ├── stdlib/                           source standard library (`std.*`)
-├── compiler/                         Python reference implementation and tests
+├── legacy/compiler/                  first-generation Python compiler and tests
 ├── bootstrap/                        self-hosted compiler written in Cerulean
 │   ├── src/                          lexer, parser, checker, C emitter, driver
 │   ├── tests/                        positive corpus and negative checker fixtures
@@ -238,14 +269,14 @@ self-hosted C backend MUST NOT be substituted for it.
 ./ceru build examples/gui_studio --out build/gui_studio --backend c
 ./ceru build examples/vlc_cerulean --out build/vlc_cerulean
 build/vlc_cerulean --self-test --fixtures tests/fixtures/media --screenshot /tmp/vlc.png
-python3 -m unittest discover -s compiler/tests -p 'test_ffi_languages.py' -v
+python3 -m unittest discover -s legacy/compiler/tests -p 'test_ffi_languages.py' -v
 ./ceru build examples/hello.ceru --backend wasm --out build/hello.wasm
 ./ceru run examples/hello.ceru --backend wasm
 ./ceru prove examples/proofs.ceru --json
 bootstrap/bootstrap.sh
 ./ceru-self check examples/hello.ceru
 ./ceru check examples/hello.ceru
-python3 -m unittest discover -s compiler/tests -p 'test_bootstrap.py' -v
+python3 -m unittest discover -s legacy/compiler/tests -p 'test_bootstrap.py' -v
 ./ceru lock tests/fixtures/manifest/app
 python3 benchmark/native/run_native_benchmarks.py --validate-only
 python3 benchmark/native/run_native_benchmarks.py
@@ -258,14 +289,14 @@ GTK4 through the standard library's `std.gui` native bindings and supports
 `std.media`/libvlc for decoding while its playlist, transport, state machine,
 and drawing remain Cerulean.
 
-See [`compiler/README.md`](compiler/README.md) for the implemented subset,
+See [`legacy/compiler/README.md`](legacy/compiler/README.md) for the implemented subset,
 known deviations, commands, and test instructions.
 
 ## Status and versioning
 
 - Specification version: **0.1.0**.
-- The reference implementation supports a declared subset of Levels 0–7; it does not claim full conformance. See [`compiler/README.md`](compiler/README.md#supported-subset-and-deviations).
-- A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean. `./ceru` routes `check`/`build`/`run`/`test`/`agent` to the installed self-hosted binary unconditionally; `fmt` and `verify` use it for files, directories, and their `--check`/`--json` forms. The profile has a stage 0 → stage 1 → stage 2 fixpoint (520 functions, 1,763,916 generated bytes at the time of writing), stdlib and examples-tree compilation, C/C++ foreign modules, a self-hosted LLVM IR backend, closures, native run/test harnesses, GUI/VLC application builds, a positive corpus, and catalogued negative diagnostics. The Python reference remains the stage-0 seed, conformance oracle, and non-core tooling fallback. Schema-validated compiler and runtime benchmarks are checked in under `benchmark/`. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
+- The reference implementation supports a declared subset of Levels 0–7; it does not claim full conformance. See [`legacy/compiler/README.md`](legacy/compiler/README.md#supported-subset-and-deviations).
+- A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean. `./ceru` executes the installed self-hosted binary for every command; the first-generation Python compiler is retained under `legacy/` as the stage-0 seed and differential parity oracle. The profile has a stage 0 → stage 1 → stage 2 fixpoint (1065 functions, 4,190,442 generated bytes at the time of writing), stdlib and examples-tree compilation, C/C++ foreign modules, a self-hosted LLVM IR backend, closures, native run/test harnesses, GUI/VLC application builds, a positive corpus, and catalogued negative diagnostics. Schema-validated compiler and runtime benchmarks are checked in under `benchmark/`. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
 - The LLVM-backed self-hosted compiler's current comparative result (19 workloads, 11 languages, 21 timed rounds) is 1.37× slower than the per-workload best of C/C++/Rust and 1.15–1.25× slower than C, C++, and Rust on the geometric mean, 176.3× better than its pre-optimization baseline. C, C++, Rust, and Go remain faster; Cerulean leads Python, R, PHP, Java, C#, and JavaScript. The current table and historical raw reports are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`benchmark/comparative/results/optimized-latest.md`](benchmark/comparative/results/optimized-latest.md), and [`optimized-latest.json`](benchmark/comparative/results/optimized-latest.json).
 - The native pipeline emits LLVM IR as its primary backend and links a checked-in C runtime; the C backend remains as a portability and differential-testing oracle. It compiles the core language, closures, native task scopes, interfaces with runtime dispatch, collections, C/C++ foreign blocks, and process interop.
 - The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.

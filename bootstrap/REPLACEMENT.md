@@ -27,21 +27,34 @@ Python compiler for that operation.
 | LLVM backend / release profile | implemented for the bootstrap corpus | self-hosted textual LLVM IR for `--backend llvm`/`--emit llvm`, assembled by `llc` and linked with the runtime plus foreign C/C++ objects; default for `build`/`run`; runtime-dominance measurements remain open with the dynamic runtime |
 | WASM backend | **missing** | no self-hosted WASM emitter |
 | deterministic C fixpoint | implemented | `stage1.c == stage2.c` |
-| `check --json` | implemented subset | schema-valid; spans use zero byte offsets |
+| `check --json` | implemented | schema-valid; token/AST UTF-8 byte spans, lines, columns, and `E0112` fixes match the reference |
 | `build`, `run`, `test` | implemented | native LLVM backend by default with `--backend c` retained; tests use the C harness |
-| `./ceru` routing | implemented for compiler commands | `check`, `build`, `run`, `test`, `agent`, `fmt`, and `verify` execute the installed self-hosted binary for their supported flags. Non-compiler tooling (`fix`, `explain`, `caps`, `context`, `impact`, `audit`, package commands, checkpoints) remains in the reference CLI. |
+| `./ceru` routing | implemented for compiler commands | `check`, `build`, `run`, `test`, `agent`, `fmt`, `verify`, `fix`, `explain`, `caps`, `context`, `impact`, `audit`, `prove`, `identity`, `checkpoint`, `restore`, `attest`, `slice`, and `patch` execute the installed self-hosted binary. Package commands remain in the reference CLI. |
 | `verify` | implemented | per-file and directory verification, format gate, aggregate checks, per-source native test harnesses, schema-valid `cerulean.verify.v1`; certificate remains `null` |
-| `fmt` | implemented | canonical self-hosted formatter: trailing whitespace, leading tabs, brace-consistent two-space indentation, final newline; `--check`, `--json`, files and directories. The Python layout oracle is not invoked. |
-| `fix`, `explain`, `caps`, `audit`, `context`, `impact` | **missing** | Python-only today |
+| `fmt` | implemented | full-layout canonical printer over the self-hosted AST: items, statements, expressions, contracts, comments, attributes, foreign `code` blocks, inline-asm text, f-strings, `async`, and `static mut`; `--check`, `--json`, files and directories. `fmt` bytes match the reference on the corpus, every example, and the compiler/stdlib sources. |
+| `fix`, `explain`, `caps`, `audit`, `context`, `impact`, `prove`, `identity`, `checkpoint`, `restore`, `attest`, `slice`, `patch` | implemented | self-hosted and differential-parity tested; attestation, slice, and patch documents and hashes are byte-identical |
 | manifest/lockfile/vendor | **missing** | directory scanning only |
-| agent JSON-RPC, checkpoints | partial | self-hosted `agent` supports `check`, `verify`, `valid_next`, `capabilities`, and `context`; other methods and checkpoints are Python-only |
+| agent JSON-RPC | partial | self-hosted `agent` supports `check`, `verify`, `valid_next`, `capabilities`, and `context`; other methods remain reference-only |
 
 ## Current release status
 
-- Compiler core commands are self-host-only when installed; unsupported core
-  flags are rejected rather than delegated to Python.
-- The bootstrap fixpoint is 15 modules, 520 functions, and 1,763,916 generated
-  C bytes; stage 1 and stage 2 are byte-identical.
+- The self-hosted compiler is the product compiler. `./ceru` executes
+  `build/selfhost/ceru-self` for every command and never invokes Python; a
+  missing binary is an error, not a fallback.
+- The Python implementation is retained unchanged in behavior under `legacy/`
+  as the first-generation compiler, stage-0 seed, and differential parity
+  oracle. `python3 legacy/ceru ...` is its entry point.
+- The bootstrap fixpoint is 21 modules, 1,065 functions, and 4,190,442 generated
+  C bytes; the stripped stage 1 and stage 2 binaries are byte-identical
+  (`6def4030…`). Evidence is recorded in
+  [`fixpoint.md`](fixpoint.md).
+- Diagnostics carry UTF-8 byte spans derived from tokens and AST nodes, and
+  `E0112` emits the same structured `prefix with `_`` fix as the reference.
+  The differential corpus (135 cases: examples, positive corpus, and every
+  `err_*.ceru` fixture) passes 168/168 with codes, spans, lines, columns, fixes, and the
+  self-hosted `explain`, `caps`, `audit`, `impact`, `context` (including
+  `--budget`), `prove`, `identity` (default, `--all`, `--for`, and error
+  documents), and `fix --dry-run` compared.
 - The self-hosted checker covers `@cfg` activity filtering, `is`-narrowing,
   private cross-module calls and missing
   returns in addition to ownership (including field-granular moves and
@@ -49,10 +62,6 @@ Python compiler for that operation.
   contract purity, all direct attribute checks, and `@must_use` promotion.
 - The agent surface supports `check`, `verify`, `valid_next`, `capabilities`,
   and `context` over JSONL JSON-RPC.
-- The self-hosted compiler is the default implementation for every compiler
-  command. Python is the stage-0 seed and the implementation of non-compiler
-  agent tooling; no compiler command invokes it when the self-hosted binary is
-  installed.
 - The native comprehensive benchmark suite (10 Benchmarks Game kernels, 9
   systems kernels, 3 compiler workloads) is Cerulean-only and is run with the
   self-hosted compiler. Results are checked in under
@@ -63,13 +72,33 @@ Python compiler for that operation.
   geometric mean. This is a bootstrap-runtime gap, not the reference LLVM
   target; results are checked in under `benchmark/comparative/results/`.
 
-Remaining before the Python reference implementation can be retired entirely:
-non-compiler tooling commands (`fix`, `explain`, `caps`, `context`, `impact`,
-`audit`, package management, checkpoints), runtime-dominance measurements for
-the self-hosted LLVM backend, generic-bound checking, and general
-interprocedural view-escape analysis. The measured 28–34x bootstrap runtime gap
-is an explicit performance obligation, not a hidden claim. These are declared,
-not hidden.
+### Declared replacement deviations
+
+The Python implementation is out of the product path, but these capabilities
+remain legacy-only or narrower in B0 and are explicitly declared:
+
+- package management runs only through `legacy/ceru`. `explain`, `caps`,
+  `audit`, `impact`, `context`, `prove`, `identity`, `fix`, `checkpoint`,
+  `restore`, `attest`, `slice`, and `patch` are self-hosted and
+  differential-parity tested, including explicit test seeds. `verify` reports (checks, per-test entries and
+  property seeds, diagnostics) are byte-identical on the corpus. `fix` currently applies
+  the self-hosted checker's structured fixes (`E0112`); parser/import fixes
+  remain reference-only;
+- WASM emission, manifest/lockfile resolution, and the additional agent
+  methods remain the fixed, declared deviations in
+  [`DEVIATIONS.md`](DEVIATIONS.md);
+
+
+Differential parity (`tests/parity/run_parity.py`) pins the supported compiler
+contract: 168/168 cases match with codes, spans, lines, columns, structured
+fixes, `explain`, `caps`, `audit`, `impact`, `context` (including
+`--budget`), `prove`, `identity` (default/`--all`/`--for`/errors), and
+`fix --dry-run` compared.
+
+Remaining, fixed deviations are listed in [`DEVIATIONS.md`](DEVIATIONS.md):
+WASM emission, manifest/lockfile/package management, and the additional agent
+JSON-RPC methods. The measured 28–34x bootstrap runtime gap is an explicit
+performance obligation, not a functional deviation.
 
 ## Benchmarks
 
@@ -104,9 +133,10 @@ following hold:
 
 1. `./ceru` routes its supported commands to a compiler binary built from
    `bootstrap/src` and requires Python only as an explicit stage-0 seed.
-   *Current:* `check/build/run/test/agent` use the installed binary
-   unconditionally. `fmt`/`verify` use it for supported paths. Python remains
-   the stage-0 seed, reference, and non-core tooling fallback.
+   *Current:* `./ceru` execs the installed self-hosted binary for every
+   command and has no Python fallback. Python remains only under `legacy/` as
+   the documented first-generation compiler, optional stage-0 seed, and
+   differential parity oracle.
 2. `ceru check`, `ceru build`, `ceru run`, `ceru test`, `ceru fmt`, and
    `ceru verify` perform the documented contract without invoking Python.
 3. The self-hosted checker enforces ownership, capability, contract, and

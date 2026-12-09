@@ -112,7 +112,7 @@ parsed but not evaluated by the bootstrap backend. Contract purity, boolean
 contract types, and `old` placement are checked.
 
 The emitted C links the checked-in dynamic runtime in
-`compiler/ceru/runtime/`. The runtime therefore remains part of the trust base:
+`runtime/`. The runtime therefore remains part of the trust base:
 a change to the runtime requires a new bootstrap fixpoint run.
 
 ## 17.5 Evidence
@@ -121,7 +121,7 @@ The reference implementation publishes:
 
 ```bash
 bootstrap/bootstrap.sh
-python3 -m unittest discover -s compiler/tests -p test_bootstrap.py -v
+python3 -m unittest discover -s legacy/compiler/tests -p test_bootstrap.py -v
 ```
 
 The script builds stage 0 with the reference implementation, checks stage 0 on

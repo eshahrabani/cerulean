@@ -7,10 +7,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-COMPILER = ROOT / "compiler"
+ROOT = Path(__file__).resolve().parents[3]
+COMPILER = ROOT / "legacy" / "compiler"
 EXAMPLES = ROOT / "examples"
-LAUNCHER = ROOT / "ceru"
+LAUNCHER = ROOT / "legacy" / "ceru"
 sys.path.insert(0, str(COMPILER))
 
 from ceru.check import Checker
@@ -39,7 +39,6 @@ def codes(text: str, name: str = "m.ceru") -> list[str]:
 
 def run_cli(*args: str, cwd: Path | str | None = None, stdin: str | None = None):
     env = dict(os.environ)
-    env["CERULEAN_REFERENCE"] = "1"
     return subprocess.run(
         [sys.executable, str(LAUNCHER), *args],
         cwd=str(cwd or ROOT),
@@ -60,16 +59,41 @@ def canonical_copy(relative: str) -> tempfile.TemporaryDirectory:
     return td
 
 
+TRUST_SCHEMAS = {
+    "identity": "identity-v1.json",
+    "slice": "slice-v1.json",
+    "patch": "patch-v1.json",
+    "attest": "attest-v1.json",
+}
+
+
+def jsonschema_available() -> bool:
+    try:
+        import jsonschema  # noqa: F401
+        import referencing  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def load_trust_schema(kind: str) -> dict:
+    return json.loads((ROOT / f"spec/{kind}.schema.json").read_text())
+
+
 def jsonschema_registry():
     from referencing import Registry, Resource
     from referencing.jsonschema import DRAFT202012
 
     diag_schema = json.loads((ROOT / "spec/diagnostics.schema.json").read_text())
     verify_schema = json.loads((ROOT / "spec/verify.schema.json").read_text())
-    resource = Resource.from_contents(diag_schema, default_specification=DRAFT202012)
-    registry = Registry().with_resource(
-        "https://cerulean.dev/schemas/diagnostics-v1.json", resource
-    )
+    resources = {"https://cerulean.dev/schemas/diagnostics-v1.json": diag_schema}
+    for kind, uri in TRUST_SCHEMAS.items():
+        resources[f"https://cerulean.dev/schemas/{uri}"] = load_trust_schema(kind)
+    registry = Registry()
+    for uri, schema in resources.items():
+        registry = registry.with_resource(
+            uri, Resource.from_contents(schema, default_specification=DRAFT202012)
+        )
     return diag_schema, verify_schema, registry
 
 
@@ -85,3 +109,26 @@ def validate_verify(doc) -> None:
 
     _, schema, registry = jsonschema_registry()
     Draft202012Validator(schema, registry=registry).validate(doc)
+
+
+def _validate_with_registry(schema: dict, doc) -> None:
+    from jsonschema import Draft202012Validator
+
+    _, _, registry = jsonschema_registry()
+    Draft202012Validator(schema, registry=registry).validate(doc)
+
+
+def validate_identity(doc) -> None:
+    _validate_with_registry(load_trust_schema("identity"), doc)
+
+
+def validate_slice(doc) -> None:
+    _validate_with_registry(load_trust_schema("slice"), doc)
+
+
+def validate_patch(doc) -> None:
+    _validate_with_registry(load_trust_schema("patch"), doc)
+
+
+def validate_attest(doc) -> None:
+    _validate_with_registry(load_trust_schema("attest"), doc)

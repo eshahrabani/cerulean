@@ -1,0 +1,226 @@
+module sha256;
+
+// SHA-256 over UTF-8 text, used by the self-hosted context and trust
+// documents. Arithmetic is carried in u64 and masked to 32 bits so checked
+// overflow never traps.
+
+fn rotr(value: u64, count: u64) -> u64 {
+    return ((value >> count) | (value << (32 - count))) & 0xFFFFFFFFu64;
+}
+
+fn k_table() -> List[u64] {
+    var values: List[u64] = List.new();
+    values.push(0x428a2f98u64);
+    values.push(0x71374491u64);
+    values.push(0xb5c0fbcfu64);
+    values.push(0xe9b5dba5u64);
+    values.push(0x3956c25bu64);
+    values.push(0x59f111f1u64);
+    values.push(0x923f82a4u64);
+    values.push(0xab1c5ed5u64);
+    values.push(0xd807aa98u64);
+    values.push(0x12835b01u64);
+    values.push(0x243185beu64);
+    values.push(0x550c7dc3u64);
+    values.push(0x72be5d74u64);
+    values.push(0x80deb1feu64);
+    values.push(0x9bdc06a7u64);
+    values.push(0xc19bf174u64);
+    values.push(0xe49b69c1u64);
+    values.push(0xefbe4786u64);
+    values.push(0x0fc19dc6u64);
+    values.push(0x240ca1ccu64);
+    values.push(0x2de92c6fu64);
+    values.push(0x4a7484aau64);
+    values.push(0x5cb0a9dcu64);
+    values.push(0x76f988dau64);
+    values.push(0x983e5152u64);
+    values.push(0xa831c66du64);
+    values.push(0xb00327c8u64);
+    values.push(0xbf597fc7u64);
+    values.push(0xc6e00bf3u64);
+    values.push(0xd5a79147u64);
+    values.push(0x06ca6351u64);
+    values.push(0x14292967u64);
+    values.push(0x27b70a85u64);
+    values.push(0x2e1b2138u64);
+    values.push(0x4d2c6dfcu64);
+    values.push(0x53380d13u64);
+    values.push(0x650a7354u64);
+    values.push(0x766a0abbu64);
+    values.push(0x81c2c92eu64);
+    values.push(0x92722c85u64);
+    values.push(0xa2bfe8a1u64);
+    values.push(0xa81a664bu64);
+    values.push(0xc24b8b70u64);
+    values.push(0xc76c51a3u64);
+    values.push(0xd192e819u64);
+    values.push(0xd6990624u64);
+    values.push(0xf40e3585u64);
+    values.push(0x106aa070u64);
+    values.push(0x19a4c116u64);
+    values.push(0x1e376c08u64);
+    values.push(0x2748774cu64);
+    values.push(0x34b0bcb5u64);
+    values.push(0x391c0cb3u64);
+    values.push(0x4ed8aa4au64);
+    values.push(0x5b9cca4fu64);
+    values.push(0x682e6ff3u64);
+    values.push(0x748f82eeu64);
+    values.push(0x78a5636fu64);
+    values.push(0x84c87814u64);
+    values.push(0x8cc70208u64);
+    values.push(0x90befffau64);
+    values.push(0xa4506cebu64);
+    values.push(0xbef9a3f7u64);
+    values.push(0xc67178f2u64);
+    return values;
+}
+
+fn get(block: Bytes, index: usize) -> u64 {
+    return (block.get(index) ?? 0u8) as u64;
+}
+
+fn word(block: Bytes, index: usize) -> u64 {
+    let base = index * 4;
+    return (get(block, base) << 24) | (get(block, base + 1) << 16) | (get(block, base + 2) << 8) | get(block, base + 3);
+}
+
+pub fn sha256_bytes(input: Bytes) -> Text {
+    var data = Bytes.new();
+    var i: usize = 0;
+    while (i < input.len()) {
+        data.push(input.get(i) ?? 0u8);
+        i += 1;
+    }
+    let bit_length = (data.len() as u64) * 8u64;
+    data.push(0x80u8);
+    while (data.len() % 64 != 56) {
+        data.push(0u8);
+    }
+    var li: usize = 0;
+    while (li < 8) {
+        let shift = (7u64 - (li as? u64 ?? 0u64)) * 8u64;
+        let byte = (bit_length >> shift) & 0xFFu64;
+        data.push(byte as? u8 ?? 0u8);
+        li += 1;
+    }
+    var h0: u64 = 0x6a09e667u64;
+    var h1: u64 = 0xbb67ae85u64;
+    var h2: u64 = 0x3c6ef372u64;
+    var h3: u64 = 0xa54ff53au64;
+    var h4: u64 = 0x510e527fu64;
+    var h5: u64 = 0x9b05688cu64;
+    var h6: u64 = 0x1f83d9abu64;
+    var h7: u64 = 0x5be0cd19u64;
+    let constants = k_table();
+    var offset: usize = 0;
+    while (offset < data.len()) {
+        var w: List[u64] = List.new();
+        var wi: usize = 0;
+        while (wi < 16) {
+            w.push(word(data, offset / 4 + wi));
+            wi += 1;
+        }
+        wi = 16;
+        while (wi < 64) {
+            let w15 = w.get(wi - 15) ?? 0u64;
+            let w2 = w.get(wi - 2) ?? 0u64;
+            let s0 = rotr(w15, 7u64) ^ rotr(w15, 18u64) ^ (w15 >> 3u64);
+            let s1 = rotr(w2, 17u64) ^ rotr(w2, 19u64) ^ (w2 >> 10u64);
+            let w16 = w.get(wi - 16) ?? 0u64;
+            let w7 = w.get(wi - 7) ?? 0u64;
+            let next = (w16 + s0 + w7 + s1) & 0xFFFFFFFFu64;
+            w.push(next);
+            wi += 1;
+        }
+        var a = h0;
+        var b = h1;
+        var c = h2;
+        var d = h3;
+        var e = h4;
+        var f = h5;
+        var g = h6;
+        var h = h7;
+        var t: usize = 0;
+        while (t < 64) {
+            let s1 = rotr(e, 6u64) ^ rotr(e, 11u64) ^ rotr(e, 25u64);
+            let ch = (e & f) ^ ((e ^ 0xFFFFFFFFu64) & g);
+            let temp1 = (h + s1 + ch + (constants.get(t) ?? 0u64) + (w.get(t) ?? 0u64)) & 0xFFFFFFFFu64;
+            let s0 = rotr(a, 2u64) ^ rotr(a, 13u64) ^ rotr(a, 22u64);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = (s0 + maj) & 0xFFFFFFFFu64;
+            h = g;
+            g = f;
+            f = e;
+            e = (d + temp1) & 0xFFFFFFFFu64;
+            d = c;
+            c = b;
+            b = a;
+            a = (temp1 + temp2) & 0xFFFFFFFFu64;
+            t += 1;
+        }
+        h0 = (h0 + a) & 0xFFFFFFFFu64;
+        h1 = (h1 + b) & 0xFFFFFFFFu64;
+        h2 = (h2 + c) & 0xFFFFFFFFu64;
+        h3 = (h3 + d) & 0xFFFFFFFFu64;
+        h4 = (h4 + e) & 0xFFFFFFFFu64;
+        h5 = (h5 + f) & 0xFFFFFFFFu64;
+        h6 = (h6 + g) & 0xFFFFFFFFu64;
+        h7 = (h7 + h) & 0xFFFFFFFFu64;
+        offset += 64;
+    }
+    var out = "";
+    var words: List[u64] = List.new();
+    words.push(h0);
+    words.push(h1);
+    words.push(h2);
+    words.push(h3);
+    words.push(h4);
+    words.push(h5);
+    words.push(h6);
+    words.push(h7);
+    for (value in words) {
+        out = f"{out}{hex32(value)}";
+    }
+    return out;
+}
+
+fn hex_digit(value: u64) -> Text {
+    if (value < 10u64) {
+        return f"{value}";
+    }
+    if (value == 10u64) {
+        return "a";
+    }
+    if (value == 11u64) {
+        return "b";
+    }
+    if (value == 12u64) {
+        return "c";
+    }
+    if (value == 13u64) {
+        return "d";
+    }
+    if (value == 14u64) {
+        return "e";
+    }
+    return "f";
+}
+
+fn hex32(value: u64) -> Text {
+    var out = "";
+    var shift: u64 = 28;
+    while (shift < 32) {
+        out = f"{out}{hex_digit((value >> shift) & 0xFu64)}";
+        if (shift == 0u64) {
+            break;
+        }
+        shift = shift - 4u64;
+    }
+    return out;
+}
+
+pub fn sha256_text(value: Text) -> Text {
+    return sha256_bytes(value.bytes());
+}

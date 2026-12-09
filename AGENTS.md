@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Cerulean is the v0.1 specification of an agent-first systems programming language plus a Python reference implementation under `compiler/`. The product of the specification is normative design text plus machine-readable contracts; the reference implementation is non-normative and declares its supported subset. Read `README.md`, `compiler/README.md`, and `spec/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan.
+Cerulean is the v0.1 specification of an agent-first systems programming language plus a self-hosted compiler under `bootstrap/` and the retained first-generation Python implementation under `legacy/compiler/`. The product of the specification is normative design text plus machine-readable contracts; the reference implementation is non-normative and declares its supported subset. Read `README.md`, `legacy/compiler/README.md`, and `spec/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan.
 
 ## Project Overview
 
@@ -32,7 +32,7 @@ README.md
 
 Diagnostics flow: compiler phase → catalogued code → structured `Diagnostic` → JSON validated against `spec/diagnostics.schema.json` → sorted deterministic output. `ceru verify` aggregates fmt/parse/types/ownership/caps/contracts/tests/policy into one `cerulean.verify.v1` report.
 
-Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → textual LLVM IR code generation → `llc` object → native link through a checked-in C runtime. The portable C backend remains available with `--backend c`; the WASM backend emits a checked core subset. Manifests/lockfiles resolve local content-addressed dependencies. Native task scopes use pthread workers; contract proving covers a linear subset. A lossless CST and the full LSP remain future work. The source standard library is under `stdlib/src/std/` and is loaded on demand for `std.*` imports. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
+Implement pipeline (`legacy/compiler/ceru/`): lexer → AST/parser → canonical formatter → module/name resolution → type checker → ownership checker → capability/policy checker → contracts/tests → typed AST interpreter (with C/C++ FFI) → textual LLVM IR code generation → `llc` object → native link through a checked-in C runtime. The portable C backend remains available with `--backend c`; the WASM backend emits a checked core subset. Manifests/lockfiles resolve local content-addressed dependencies. Native task scopes use pthread workers; contract proving covers a linear subset. A lossless CST and the full LSP remain future work. The source standard library is under `stdlib/src/std/` and is loaded on demand for `std.*` imports. The CLI and JSON-RPC `ceru agent` subset share one analysis driver; they are not separate engines.
 
 ## Key Directories
 
@@ -44,7 +44,7 @@ Implement pipeline (`compiler/ceru/`): lexer → AST/parser → canonical format
 | `docs/` | Informative design/implementation notes. |
 | `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes the GTK4 `gui_studio/` app, the `vlc_cerulean/` media player, and process-interop drivers. |
 | `stdlib/` | Source standard library (`stdlib/src/std/`), loaded for `std.*` imports; app logic is Cerulean except platform bindings. |
-| `compiler/` | Python reference implementation, launcher, LLVM/C backends, and test suite. |
+| `legacy/compiler/` | First-generation Python implementation and historical test suite. |
 | `bootstrap/` | Self-hosted compiler written in Cerulean, fixpoint/install script, positive corpus, negative checker fixtures, and replacement matrix. |
 | `benchmark/` | Standardized Cerulean/C/C++/Rust runtime kernels and self-hosted-compiler benchmarks, runners, schemas, and checked-in results. |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
@@ -64,11 +64,13 @@ The Python reference implementation is run through `./ceru`; it has no build ste
 ./ceru run examples/hello.ceru --native
 ./ceru build examples/gui_studio --out build/gui-studio
 bootstrap/bootstrap.sh
-python3 -m unittest discover -s compiler/tests -p 'test_bootstrap.py' -v
+python3 -m unittest discover -s legacy/compiler/tests -p 'test_bootstrap.py' -v
+python3 -m unittest discover -s tests -v
+python3 tests/parity/run_parity.py
 
 python3 benchmark/run_benchmarks.py --quick
 python3 benchmark/run_benchmarks.py --validate-only
-python3 -m unittest discover -s compiler/tests -v
+python3 -m unittest discover -s legacy/compiler/tests -v
 ```
 
 Native builds use LLVM (`llc`) plus a host C compiler and link the checked-in
@@ -102,7 +104,7 @@ PY
 
 `spec/verify.schema.json` references the diagnostics schema by absolute `https://cerulean.dev/...` URI. Offline validation may need a preloaded schema registry; `spec/fixtures/README.md` documents this known gap.
 
-The `ceru` commands in `spec/11-agent-interface.md` are partially runnable through `./ceru`; `compiler/README.md` lists the implemented subset and deviations. Commands absent from that table are not implemented.
+The `ceru` commands in `spec/11-agent-interface.md` are partially runnable through `./ceru`; `legacy/compiler/README.md` lists the legacy implementation's subset and deviations. Commands absent from both tables are not implemented.
 
 ## Code Conventions & Common Patterns
 
@@ -160,12 +162,12 @@ The `ceru` commands in `spec/11-agent-interface.md` are partially runnable throu
 - Documentation is UTF-8 Markdown; machine contracts are JSON Schema 2020-12; grammar is EBNF.
 - Python 3 with `jsonschema` is available for ad-hoc validation but is **not** a pinned project dependency.
 - Git branch is `main`. Commit messages are imperative and scoped (example: `Add initial Cerulean language specification`).
-- The reference compiler is the Python implementation under `compiler/`. A separately compiled Rust implementation with `ceru-*` crates remains a future option, not a requirement.
+- The product compiler is the self-hosted implementation under `bootstrap/`; the first-generation Python compiler is retained under `legacy/compiler/`.
 - The benchmark suite uses `rustc` directly for the Rust baseline; no Cargo manifest or third-party benchmark dependency is required.
 
 ## Testing & QA
 
-The compiler test suite runs with `python3 -m unittest discover -s compiler/tests -v` and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, cross-language benchmark validation and report schema, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, agent subset, and the self-hosted bootstrap fixpoint/checker corpus (skip with `CERULEAN_SKIP_BOOTSTRAP=1`). `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
+The compiler test suite runs with `python3 -m unittest discover -s legacy/compiler/tests -v` and covers the lexer, parser, formatter, checker, ownership, contracts/capabilities, interpreter, FFI, ten-language process interop, LLVM/C/WASM build and run, manifest/lockfile resolution, contract proving, native parallel execution, cross-language benchmark validation and report schema, standard-library behavior, VLC media playback/screenshot tests, GTK4 GUI build/self-test, CLI JSON, schemas, agent subset, and the self-hosted bootstrap fixpoint/checker corpus (skip with `CERULEAN_SKIP_BOOTSTRAP=1`). The retained suite is historical; the product gate is `python3 -m unittest discover -s tests -v` (self-hosted acceptance) plus `python3 tests/parity/run_parity.py` (differential parity against the legacy compiler). `./ceru verify examples` must stay green. GUI/stdlib tests skip when host libraries are unavailable, but the checked-in example must remain buildable on a GTK4 host.
 
 Specification QA also means keeping normative artifacts consistent:
 

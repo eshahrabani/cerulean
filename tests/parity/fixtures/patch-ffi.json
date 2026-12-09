@@ -1,0 +1,33 @@
+{
+  "schema": "cerulean.patch.v1",
+  "base": {
+    "program_hash": "sha256:f0a870321e5bdb4fbbecbd9cf623889a9c40d59d64a0de93d6fecdd1251fed78",
+    "symbols": {
+      "ffi_c.sqrt": "sha256:f0fbd11d9597bca2b8d67d199e08c448a3504bbb6a8b611a618649c0ad448df0"
+    }
+  },
+  "intent": "pub contract and body edit",
+  "edits": [
+    {
+      "file": "ffi-c.ceru",
+      "start": 235,
+      "end": 254,
+      "replacement": "  requires x > -1.0"
+    },
+    {
+      "file": "ffi-c.ceru",
+      "start": 369,
+      "end": 406,
+      "replacement": "        let r = fastmath.fast_sqrt(x);\n        return r;"
+    }
+  ],
+  "declared": {
+    "obligations_changed": [
+      "ffi_c.sqrt"
+    ],
+    "reason": "pub contract changes",
+    "trust_added": [
+      "unsafe"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "artifact_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "diagnostics": [],
+  "ok": true,
+  "program_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema": "cerulean.identity.v1",
+  "symbols": {
+    "contracts.withdraw": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "contracts::test::withdraw rejects overdraft": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "target": "x86_64-unknown-linux-gnu",
+  "toolchain": "cerulean 0.1.0"
+}

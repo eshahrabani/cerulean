@@ -1,0 +1,1429 @@
+module fmtfull;
+
+// Full-layout canonical formatter for the bootstrap AST. The reference
+// formatter reconstructs canonical layout from the parsed program; this module
+// mirrors that layout for the subset the self-hosted parser accepts.
+
+import ast;
+import diag;
+import lexer;
+import parser;
+import std.text;
+
+pub struct Comment {
+    pub start: usize,
+    pub end: usize,
+    pub text: Text,
+    pub own_line: bool,
+}
+
+pub struct Printer {
+    pub source: Text,
+    pub comments: List[Comment],
+    pub emitted: List[usize],
+}
+
+struct Item {
+    pub kind: Text,
+    pub index: usize,
+    pub start: usize,
+}
+
+fn pad(count: usize) -> Text {
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < count) {
+        out.push(32);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn one_line(value: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    out.push(value);
+    return out;
+}
+
+fn indent_lines(lines: List[Text], count: usize) -> List[Text] {
+    var out: List[Text] = List.new();
+    let prefix = pad(count);
+    for (line in lines) {
+        out.push(f"{prefix}{line}");
+    }
+    return out;
+}
+
+fn join_lines(lines: List[Text]) -> Text {
+    return join_parts(lines, "\n");
+}
+
+pub fn format_source(source: Text, file: Text, expected: Text, ctx: inout diag.Ctx) -> Text {
+    let mod = parser.parse_module(source, file, expected, inout ctx);
+    if (ctx.failed) {
+        return source;
+    }
+    var printer = Printer { source: source, comments: List.new(), emitted: List.new() };
+    printer.comments = scan_comments(source);
+    return format_module(inout printer, mod);
+}
+
+fn type_tokens(raw: Text) -> List[lexer.Token] {
+    var ctx = diag.new_ctx();
+    return lexer.tokenize(raw, "", inout ctx);
+}
+
+fn no_space_before(text: Text) -> bool {
+    return text == "[" || text == "]" || text == ")" || text == "," || text == ";" || text == "?" || text == ".";
+}
+
+fn no_space_after(text: Text) -> bool {
+    return text == "[" || text == "(" || text == ".";
+}
+
+fn format_type(raw: Text) -> Text {
+    if (raw == "") {
+        return "";
+    }
+    let tokens = type_tokens(raw);
+    var out = "";
+    var previous = "";
+    for (tok in tokens) {
+        let text = tok.text;
+        if (out == "") {
+            out = text;
+            previous = text;
+            continue;
+        }
+        var needs_space = true;
+        if (no_space_before(text) || no_space_after(previous) || previous == " ") {
+            needs_space = false;
+        }
+        if (previous == "*") {
+            needs_space = false;
+        }
+        if (previous == "," || previous == ";") {
+            needs_space = true;
+        }
+        if (needs_space) {
+            out = f"{out} {text}";
+        } else {
+            out = f"{out}{text}";
+        }
+        previous = text;
+        if (text == "," || text == ";") {
+            out = f"{out} ";
+            previous = " ";
+        }
+        if (text == "->") {
+            out = f"{out} ";
+            previous = " ";
+        }
+    }
+    while (out.ends_with(" ")) {
+        out = slice_text(out, 0, out.len() - 1);
+    }
+    return out;
+}
+
+fn slice_text(text: Text, start: usize, end: usize) -> Text {
+    let data = text.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn type_params(text: List[Text]) -> Text {
+    if (text.is_empty()) {
+        return "";
+    }
+    var parts: List[Text] = List.new();
+    for (encoded in text) {
+        let colon = find_colon(encoded);
+        if (colon >= encoded.len()) {
+            parts.push(encoded);
+            continue;
+        }
+        let name = slice_text(encoded, 0, colon);
+        let bounds = slice_text(encoded, colon + 1, encoded.len());
+        var bound_parts: List[Text] = List.new();
+        for (bound in bounds.split("+")) {
+            bound_parts.push(format_type(bound));
+        }
+        parts.push(f"{name}: {join_parts(bound_parts, " + ")}");
+    }
+    return f"[{join_parts(parts, ", ")}]";
+}
+
+fn find_colon(text: Text) -> usize {
+    var i: usize = 0;
+    while (i < text.len()) {
+        if ((text.bytes().get(i) ?? 0) == 58) {
+            return i;
+        }
+        i += 1;
+    }
+    return text.len();
+}
+
+fn params_text(params: List[ast.Param]) -> Text {
+    var parts: List[Text] = List.new();
+    for (param in params) {
+        if (param.name == "self") {
+            let mode = if (param.mode != "") { f"{param.mode} " } else { "" };
+            parts.push(f"{mode}self");
+        } else {
+            let mode = if (param.mode != "") { f"{param.mode} " } else { "" };
+            parts.push(f"{param.name}: {mode}{format_type(param.ty)}");
+        }
+    }
+    return join_parts(parts, ", ");
+}
+
+fn return_suffix(ret: Text) -> Text {
+    if (ret == "()" || ret == "") {
+        return "";
+    }
+    return f" -> {format_type(ret)}";
+}
+
+fn pattern_text(printer: inout Printer, pat: ast.Pat) -> Text {
+    if (pat.kind == "wild") {
+        return "_";
+    }
+    if (pat.kind == "bind") {
+        return pat.text;
+    }
+    if (pat.kind == "lit") {
+        return expr_text(inout printer, pat.value, 0, 0);
+    }
+    if (pat.kind == "tuple") {
+        var parts: List[Text] = List.new();
+        for (sub in pat.subs) {
+            parts.push(pattern_text(inout printer, sub));
+        }
+        return f"({join_parts(parts, ", ")})";
+    }
+    if (pat.kind == "path") {
+        var out = join_parts(pat.names, ".");
+        if (!pat.fields.is_empty()) {
+            var fields: List[Text] = List.new();
+            var i: usize = 0;
+            while (i < pat.fields.len()) {
+                let name = pat.fields.get(i) ?? "";
+                if (i < pat.subs.len()) {
+                    let sub = pat.subs.get(i) ?? ast.new_pat("wild", 0, 0, 0, 0);
+                    let is_shorthand = i < pat.flags.len() && (pat.flags.get(i) ?? "") == "shorthand";
+                    if (is_shorthand) {
+                        fields.push(name);
+                    } else {
+                        fields.push(f"{name}: {pattern_text(inout printer, sub)}");
+                    }
+                } else {
+                    fields.push(name);
+                }
+                i += 1;
+            }
+            out = f"{out} {{ {join_parts(fields, ", ")} }}";
+        } else if (!pat.subs.is_empty()) {
+            var subs: List[Text] = List.new();
+            for (sub in pat.subs) {
+                subs.push(pattern_text(inout printer, sub));
+            }
+            out = f"{out}({join_parts(subs, ", ")})";
+        }
+        return out;
+    }
+    return "_";
+}
+
+fn bin_prec(op: Text) -> usize {
+    if (op == "implies") {
+        return 0;
+    }
+    if (op == ".." || op == "..=") {
+        return 1;
+    }
+    if (op == "??") {
+        return 2;
+    }
+    if (op == "||") {
+        return 3;
+    }
+    if (op == "&&") {
+        return 4;
+    }
+    if (op == "==" || op == "!=") {
+        return 5;
+    }
+    if (op == "is") {
+        return 6;
+    }
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") {
+        return 7;
+    }
+    if (op == "|") {
+        return 8;
+    }
+    if (op == "^") {
+        return 9;
+    }
+    if (op == "&") {
+        return 10;
+    }
+    if (op == "<<" || op == ">>") {
+        return 11;
+    }
+    if (op == "+" || op == "-") {
+        return 12;
+    }
+    if (op == "*" || op == "/" || op == "%") {
+        return 13;
+    }
+    return 0;
+}
+
+fn expr_prec(e: ast.Ex) -> usize {
+    if (e.kind == "binary") {
+        return bin_prec(e.op);
+    }
+    if (e.kind == "range") {
+        return 1;
+    }
+    if (e.kind == "cast") {
+        return 14;
+    }
+    if (e.kind == "unary") {
+        return 15;
+    }
+    return 20;
+}
+
+fn with_parens(text: Text, e: ast.Ex, parent_prec: usize) -> Text {
+    if (expr_prec(e) < parent_prec && e.kind != "paren") {
+        return f"({text})";
+    }
+    return text;
+}
+
+
+fn escape_fstring_part(text: Text) -> Text {
+    var out = "";
+    var i: usize = 0;
+    while (i < text.len()) {
+        let b = text.bytes().get(i) ?? 0;
+        if (b == 123) {
+            out = f"{out}{{{{";
+        } else if (b == 125) {
+            out = f"{out}}}}";
+        } else {
+            out = f"{out}{slice_text(text, i, i + 1)}";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn expr_text(printer: inout Printer, e: ast.Ex, indent: usize, parent_prec: usize) -> Text {
+    if (e.kind == "paren") {
+        return f"({expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0)})";
+    }
+    if (e.kind == "int" || e.kind == "float") {
+        return e.text;
+    }
+    if (e.kind == "text") {
+        return f"\"{e.text}\"";
+    }
+    if (e.kind == "char") {
+        return f"'{e.text}'";
+    }
+    if (e.kind == "bool") {
+        if (e.text != "") {
+            return e.text;
+        }
+        return if (e.value != 0) { "true" } else { "false" };
+    }
+    if (e.kind == "fstring") {
+        return slice_text(printer.source, e.start, e.end);
+    }
+    if (e.kind == "unit") {
+        return "()";
+    }
+    if (e.kind == "tuple") {
+        var parts: List[Text] = List.new();
+        for (arg in e.args) {
+            parts.push(expr_text(inout printer, arg, indent, 0));
+        }
+        if (parts.len() == 1) {
+            return f"({parts.get(0) ?? ""},)";
+        }
+        return f"({join_parts(parts, ", ")})";
+    }
+    if (e.kind == "array") {
+        var parts: List[Text] = List.new();
+        for (arg in e.args) {
+            parts.push(expr_text(inout printer, arg, indent, 0));
+        }
+        return f"[{join_parts(parts, ", ")}]";
+    }
+    if (e.kind == "path") {
+        return join_parts(e.names, ".");
+    }
+    if (e.kind == "struct_init") {
+        var base = join_parts(e.names, ".");
+        if (e.parts.is_empty()) {
+            return f"{base} {{}}";
+        }
+        var fields: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < e.parts.len()) {
+            let value = expr_text(inout printer, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+            fields.push(f"{e.parts.get(i) ?? ""}: {value}");
+            i += 1;
+        }
+        return f"{base} {{ {join_parts(fields, ", ")} }}";
+    }
+    if (e.kind == "call") {
+        let callee = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 20);
+        var parts: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < e.args.len()) {
+            let mode = if (i < e.modes.len() && (e.modes.get(i) ?? "") != "") { f"{e.modes.get(i) ?? ""} " } else { "" };
+            let arg = expr_text(inout printer, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+            parts.push(f"{mode}{arg}");
+            i += 1;
+        }
+        return f"{callee}({join_parts(parts, ", ")})";
+    }
+    if (e.kind == "index") {
+        let base = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 20);
+        let index = expr_text(inout printer, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+        return f"{base}[{index}]";
+    }
+    if (e.kind == "field") {
+        let base = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 20);
+        let op = if (e.aux == "optional") { "?." } else { "." };
+        return f"{base}{op}{e.op}";
+    }
+    if (e.kind == "cast") {
+        let inner = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 14);
+        return with_parens(f"{inner} {e.op} {format_type(e.text)}", e, parent_prec);
+    }
+    if (e.kind == "is") {
+        let inner = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 7);
+        return with_parens(f"{inner} is {format_type(e.text)}", e, parent_prec);
+    }
+    if (e.kind == "unary") {
+        let inner = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 15);
+        if (e.op == "try" || e.op == "await") {
+            return with_parens(f"{e.op} {inner}", e, parent_prec);
+        }
+        return with_parens(f"{e.op}{inner}", e, parent_prec);
+    }
+    if (e.kind == "binary") {
+        let prec = bin_prec(e.op);
+        let right_prec = if (e.op == "??" || e.op == "implies") { prec } else { prec + 1 };
+        let left = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, prec);
+        let right = expr_text(inout printer, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, right_prec);
+        return with_parens(f"{left} {e.op} {right}", e, parent_prec);
+    }
+    if (e.kind == "range") {
+        let left = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 2);
+        let right = expr_text(inout printer, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 2);
+        return with_parens(f"{left}{e.op}{right}", e, parent_prec);
+    }
+    if (e.kind == "if") {
+        return if_text(inout printer, e, indent);
+    }
+    if (e.kind == "match") {
+        return match_text(inout printer, e, indent);
+    }
+    if (e.kind == "block") {
+        return join_lines(block_lines(inout printer, e.stmts, indent + 4, e.aux, e.text));
+    }
+    if (e.kind == "asm") {
+        if (e.text != "") {
+            return e.text;
+        }
+        return "asm()";
+    }
+    if (e.kind == "closure") {
+        var params: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < e.names.len()) {
+            let name = e.names.get(i) ?? "";
+            let ty = e.modes.get(i) ?? "";
+            if (ty == "") {
+                params.push(name);
+            } else {
+                params.push(f"{name}: {format_type(ty)}");
+            }
+            i += 1;
+        }
+        let move_prefix = if (e.aux == "move") { "move " } else { "" };
+        let head = if (params.is_empty()) { f"{move_prefix}||" } else { f"{move_prefix}|{join_parts(params, ", ")}|" };
+        if (!e.stmts.is_empty()) {
+            let body = join_lines(block_lines(inout printer, e.stmts, indent + 4, "", ""));
+            return f"{head} {pad(indent)}{body}";
+        }
+        return f"{head} {expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0)}";
+    }
+    return "/* expr */";
+}
+
+fn if_text(printer: inout Printer, e: ast.Ex, indent: usize) -> Text {
+    let cond = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+    let then_expr = e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+    var lines: List[Text] = List.new();
+    lines.push(f"if ({cond}) {{");
+    for (stmt in then_expr.stmts) {
+        emit_leading(inout printer, stmt.start, indent + 4, inout lines);
+        for (line in stmt_lines(inout printer, stmt, indent + 4)) {
+            lines.push(line);
+        }
+        take_trailing(inout printer, stmt.end, inout lines);
+    }
+    if (e.kids.len() > 2) {
+        let other = e.kids.get(2) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        if (other.kind == "if") {
+            let inner = if_text(inout printer, other, indent);
+            let inner_lines = inner.split("\n");
+            lines.push(f"{pad(indent)}}} else {inner_lines.get(0) ?? ""}");
+            var li: usize = 1;
+            while (li < inner_lines.len()) {
+                lines.push(inner_lines.get(li) ?? "");
+                li += 1;
+            }
+            return join_lines(lines);
+        }
+        lines.push(f"{pad(indent)}}} else {{");
+        for (stmt in other.stmts) {
+            emit_leading(inout printer, stmt.start, indent + 4, inout lines);
+            for (line in stmt_lines(inout printer, stmt, indent + 4)) {
+                lines.push(line);
+            }
+            take_trailing(inout printer, stmt.end, inout lines);
+        }
+    }
+    lines.push(f"{pad(indent)}}}");
+    return join_lines(lines);
+}
+
+fn match_text(printer: inout Printer, e: ast.Ex, indent: usize) -> Text {
+    let scrutinee = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+    var lines: List[Text] = List.new();
+    lines.push(f"match ({scrutinee}) {{");
+    for (arm in e.arms) {
+        let pat = pattern_text(inout printer, arm.pat);
+        var guard = "";
+        if (arm.guard.kind != "unit") {
+            guard = f" if {expr_text(inout printer, arm.guard, indent + 4, 0)}";
+        }
+        let body = expr_text(inout printer, arm.body, indent + 4, 0);
+        let body_lines = body.split("\n");
+        lines.push(f"{pad(indent + 4)}{pat}{guard} => {body_lines.get(0) ?? ""}");
+        var bi: usize = 1;
+        while (bi < body_lines.len()) {
+            lines.push(body_lines.get(bi) ?? "");
+            bi += 1;
+        }
+        var last = lines.get(lines.len() - 1) ?? "";
+        last = f"{last},";
+        lines.pop();
+        lines.push(last);
+    }
+    lines.push(f"{pad(indent)}}}");
+    return join_lines(lines);
+}
+
+fn with_continuation(text: Text, indent: usize) -> List[Text] {
+    let lines = text.split("\n");
+    if (lines.len() == 1) {
+        return lines;
+    }
+    var out: List[Text] = List.new();
+    out.push(lines.get(0) ?? "");
+    var i: usize = 1;
+    while (i < lines.len()) {
+        let line = lines.get(i) ?? "";
+        if (!line.starts_with(pad(indent))) {
+            out.push(f"{pad(indent)}{line}");
+        } else {
+            out.push(line);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn block_lines(printer: inout Printer, stmts: List[ast.St], indent: usize, aux: Text, reason: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    if (aux == "unsafe") {
+        lines.push(f"unsafe \"{escape_text(reason)}\" {{");
+    } else {
+        lines.push("{");
+    }
+    for (stmt in stmts) {
+        emit_leading(inout printer, stmt.start, indent, inout lines);
+        for (line in stmt_lines(inout printer, stmt, indent)) {
+            lines.push(line);
+        }
+        take_trailing(inout printer, stmt.end, inout lines);
+    }
+    lines.push(f"{pad(indent - 4)}}}");
+    return lines;
+}
+
+fn escape_text(text: Text) -> Text {
+    var out = "";
+    var i: usize = 0;
+    while (i < text.len()) {
+        let byte_value = text.bytes().get(i) ?? 0;
+        if (byte_value == 92) {
+            out = f"{out}\\\\";
+        } else if (byte_value == 34) {
+            out = f"{out}\\\"";
+        } else if (byte_value == 10) {
+            out = f"{out}\\n";
+        } else if (byte_value == 9) {
+            out = f"{out}\\t";
+        } else if (byte_value == 13) {
+            out = f"{out}\\r";
+        } else {
+            out = f"{out}{slice_text(text, i, i + 1)}";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn stmt_lines(printer: inout Printer, stmt: ast.St, indent: usize) -> List[Text] {
+    let p = pad(indent);
+    if (stmt.kind == "let") {
+        var text = f"{p}let {pattern_text(inout printer, stmt.pat)}";
+        if (stmt.ty != "") {
+            text = f"{text}: {format_type(stmt.ty)}";
+        }
+        if (stmt.init.kind != "unit") {
+            text = f"{text} = {expr_text(inout printer, stmt.init, indent, 0)}";
+        }
+        return with_continuation(f"{text};", indent);
+    }
+    if (stmt.kind == "var") {
+        var text = f"{p}var {stmt.name}";
+        if (stmt.ty != "") {
+            text = f"{text}: {format_type(stmt.ty)}";
+        }
+        if (stmt.init.kind != "unit") {
+            text = f"{text} = {expr_text(inout printer, stmt.init, indent, 0)}";
+        }
+        return with_continuation(f"{text};", indent);
+    }
+    if (stmt.kind == "assign") {
+        let target = expr_text(inout printer, stmt.target, indent, 0);
+        let value = expr_text(inout printer, stmt.value, indent, 0);
+        return with_continuation(f"{p}{target} {stmt.op} {value};", indent);
+    }
+    if (stmt.kind == "expr" || stmt.kind == "tail") {
+        let expr = stmt.target;
+        var text = f"{p}{expr_text(inout printer, expr, indent, 0)}";
+        if (stmt.kind == "expr" && expr.kind != "if" && expr.kind != "match" && expr.kind != "block" && !(expr.kind == "block" && expr.aux == "unsafe")) {
+            text = f"{text};";
+        }
+        return with_continuation(text, indent);
+    }
+    if (stmt.kind == "while") {
+        var lines: List[Text] = List.new();
+        lines.push(f"{p}while ({expr_text(inout printer, stmt.cond, indent, 0)}) {{");
+        for (line in inner_block(inout printer, stmt.body, indent + 4)) {
+            lines.push(line);
+        }
+        return lines;
+    }
+    if (stmt.kind == "for") {
+        let mode = if (stmt.mode != "") { f"{stmt.mode} " } else { "" };
+        var lines: List[Text] = List.new();
+        lines.push(f"{p}for ({pattern_text(inout printer, stmt.pat)} in {mode}{expr_text(inout printer, stmt.iter, indent, 0)}) {{");
+        for (line in inner_block(inout printer, stmt.body, indent + 4)) {
+            lines.push(line);
+        }
+        return lines;
+    }
+    if (stmt.kind == "loop") {
+        var lines: List[Text] = List.new();
+        lines.push(f"{p}loop {{");
+        for (line in inner_block(inout printer, stmt.body, indent + 4)) {
+            lines.push(line);
+        }
+        return lines;
+    }
+    if (stmt.kind == "return") {
+        if (stmt.value.kind == "unit") {
+            return one_line(f"{p}return;");
+        }
+        return with_continuation(f"{p}return {expr_text(inout printer, stmt.value, indent, 0)};", indent);
+    }
+    if (stmt.kind == "break") {
+        return one_line(f"{p}break;");
+    }
+    if (stmt.kind == "continue") {
+        return one_line(f"{p}continue;");
+    }
+    if (stmt.kind == "assume") {
+        return with_continuation(f"{p}assume {expr_text(inout printer, stmt.cond, indent, 0)};", indent);
+    }
+    return one_line(f"{p}/* unsupported statement */");
+}
+
+fn inner_block(printer: inout Printer, stmts: List[ast.St], indent: usize) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (stmt in stmts) {
+        emit_leading(inout printer, stmt.start, indent, inout out);
+        for (line in stmt_lines(inout printer, stmt, indent)) {
+            out.push(line);
+        }
+        take_trailing(inout printer, stmt.end, inout out);
+    }
+    out.push(f"{pad(indent - 4)}}}");
+    return out;
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57);
+}
+
+fn attr_span_before(source: Text, at: usize) -> Text {
+    var end = at;
+    while (end > 0) {
+        let b = source.bytes().get(end - 1) ?? 0;
+        if (b == 32 || b == 9 || b == 10 || b == 13) {
+            end -= 1;
+            continue;
+        }
+        break;
+    }
+    if (end == 0) {
+        return "";
+    }
+    var pos = end;
+    let last = source.bytes().get(pos - 1) ?? 0;
+    if (last == 41) {
+        var depth: usize = 1;
+        pos -= 1;
+        while (pos > 0) {
+            let b = source.bytes().get(pos - 1) ?? 0;
+            if (b == 41) {
+                depth += 1;
+            } else if (b == 40) {
+                depth -= 1;
+                if (depth == 0) {
+                    pos -= 1;
+                    break;
+                }
+            }
+            pos -= 1;
+        }
+    }
+    while (pos > 0 && is_ident_byte(source.bytes().get(pos - 1) ?? 0)) {
+        pos -= 1;
+    }
+    if (pos == 0 || (source.bytes().get(pos - 1) ?? 0) != 64) {
+        return "";
+    }
+    pos -= 1;
+    return f"{pos}|{end}";
+}
+
+fn attr_lines(printer: Printer, start: usize) -> List[Text] {
+    var out: List[Text] = List.new();
+    let source = printer.source;
+    var pos = start;
+    var found_attr = false;
+    while (pos > 0) {
+        var line_start = pos;
+        while (line_start > 0 && (source.bytes().get(line_start - 1) ?? 0) != 10) {
+            line_start -= 1;
+        }
+        let line = slice_text(source, line_start, pos);
+        let trimmed = trim_start_text(line);
+        if (trimmed.starts_with("@")) {
+            out.insert(0, trimmed);
+            found_attr = true;
+            if (line_start == 0) {
+                break;
+            }
+            pos = line_start - 1;
+            continue;
+        }
+        if (trimmed.starts_with("pub")) {
+            if (line_start == 0) {
+                break;
+            }
+            pos = line_start - 1;
+            continue;
+        }
+        if (trimmed == "" && !found_attr) {
+            if (line_start == 0) {
+                break;
+            }
+            pos = line_start - 1;
+            continue;
+        }
+        break;
+    }
+    return out;
+}
+
+fn print_fn(printer: inout Printer, decl: ast.FnDecl, indent: usize, prefix: Text, include_attrs: bool) -> List[Text] {
+    var lines: List[Text] = List.new();
+    if (include_attrs) {
+        for (line in attr_lines(printer, decl.start)) {
+            lines.push(f"{pad(indent)}{line}");
+        }
+    }
+    var head = pad(indent);
+    if (prefix != "") {
+        head = f"{head}{prefix}";
+    }
+    if (decl.is_async) {
+        head = f"{head}async ";
+    }
+    if (decl.is_unsafe) {
+        head = f"{head}unsafe ";
+    }
+    head = f"{head}fn {decl.name}{type_params(decl.type_params)}({params_text(decl.params)}){return_suffix(decl.ret)}";
+    lines.push(head);
+    for (expr in decl.requires_exprs) {
+        lines.push(f"{pad(indent + 2)}requires {expr_text(inout printer, expr, indent + 2, 0)}");
+    }
+    for (expr in decl.ensures_exprs) {
+        lines.push(f"{pad(indent + 2)}ensures {expr_text(inout printer, expr, indent + 2, 0)}");
+    }
+    if (decl.body.is_empty() && decl.tail.kind == "unit" && decl.is_foreign) {
+        var last = lines.get(lines.len() - 1) ?? "";
+        last = f"{last};";
+        lines.pop();
+        lines.push(last);
+        return lines;
+    }
+    var block: List[Text] = List.new();
+    block.push("{");
+    for (stmt in decl.body) {
+        emit_leading(inout printer, stmt.start, indent + 4, inout block);
+        for (line in stmt_lines(inout printer, stmt, indent + 4)) {
+            block.push(line);
+        }
+        take_trailing(inout printer, stmt.end, inout block);
+    }
+    if (decl.tail.kind != "unit") {
+        emit_leading(inout printer, decl.tail.start, indent + 4, inout block);
+        for (line in stmt_lines(inout printer, ast.St { kind: "tail", op: "", name: "", ty: "", mode: "", line: decl.line, col: decl.col, start: decl.tail.start, end: decl.tail.end, pat: ast.new_pat("wild", 0, 0, 0, 0), expr: ast.new_ex("unit", 0, 0, 0, 0), init: ast.new_ex("unit", 0, 0, 0, 0), target: decl.tail, value: ast.new_ex("unit", 0, 0, 0, 0), iter: ast.new_ex("unit", 0, 0, 0, 0), cond: ast.new_ex("unit", 0, 0, 0, 0), tail: ast.new_ex("unit", 0, 0, 0, 0), body: List.new(), other: List.new() }, indent + 4)) {
+            block.push(line);
+        }
+    }
+    emit_leading(inout printer, decl.end, indent + 4, inout block);
+    block.push(f"{pad(indent)}}}");
+    if (decl.requires_exprs.is_empty() && decl.ensures_exprs.is_empty()) {
+        var last = lines.get(lines.len() - 1) ?? "";
+        last = f"{last} {{";
+        lines.pop();
+        lines.push(last);
+    } else {
+        lines.push(f"{pad(indent)}{{");
+    }
+    var bi: usize = 1;
+    while (bi < block.len()) {
+        lines.push(block.get(bi) ?? "");
+        bi += 1;
+    }
+    return lines;
+}
+
+fn field_is_pub(printer: Printer, field: ast.Field) -> bool {
+    var pos = field.start;
+    while (pos > 0) {
+        let b = printer.source.bytes().get(pos - 1) ?? 0;
+        if (b == 32 || b == 9 || b == 10 || b == 13) {
+            pos -= 1;
+            continue;
+        }
+        break;
+    }
+    if (pos >= 3) {
+        return slice_text(printer.source, pos - 3, pos) == "pub";
+    }
+    return false;
+}
+
+fn print_struct(printer: inout Printer, decl: ast.StructDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    lines.push(f"{pad(indent)}{prefix}struct {decl.name}{type_params(decl.type_params)} {{");
+    for (field in decl.fields) {
+        let fprefix = if (field_is_pub(printer, field)) { "pub " } else { "" };
+        lines.push(f"{pad(indent + 4)}{fprefix}{field.name}: {format_type(field.ty)},");
+    }
+    if (decl.invariant_expr.kind != "unit") {
+        lines.push(f"{pad(indent + 4)}invariant {expr_text(inout printer, decl.invariant_expr, indent + 4, 0)},");
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn print_enum(printer: Printer, decl: ast.EnumDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    lines.push(f"{pad(indent)}{prefix}enum {decl.name}{type_params(decl.type_params)} {{");
+    for (variant in decl.variants) {
+        if (variant.positional) {
+            var parts: List[Text] = List.new();
+            for (field in variant.fields) {
+                parts.push(format_type(field.ty));
+            }
+            lines.push(f"{pad(indent + 4)}{variant.name}({join_parts(parts, ", ")}),");
+        } else if (!variant.fields.is_empty()) {
+            var parts: List[Text] = List.new();
+            for (field in variant.fields) {
+                let fprefix = if (field_is_pub(printer, field)) { "pub " } else { "" };
+                parts.push(f"{fprefix}{field.name}: {format_type(field.ty)}");
+            }
+            lines.push(f"{pad(indent + 4)}{variant.name} {{ {join_parts(parts, ", ")} }},");
+        } else {
+            lines.push(f"{pad(indent + 4)}{variant.name},");
+        }
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn print_interface(printer: inout Printer, decl: ast.InterfaceDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    lines.push(f"{pad(indent)}{prefix}interface {decl.name}{type_params(decl.type_params)} {{");
+    for (method in decl.methods) {
+        var sig = f"{pad(indent + 4)}fn {method.name}{type_params(method.type_params)}({params_text(method.params)}){return_suffix(method.ret)}";
+        for (expr in method.requires_exprs) {
+            sig = f"{sig}\n{pad(indent + 6)}requires {expr_text(inout printer, expr, indent + 6, 0)}";
+        }
+        for (expr in method.ensures_exprs) {
+            sig = f"{sig}\n{pad(indent + 6)}ensures {expr_text(inout printer, expr, indent + 6, 0)}";
+        }
+        lines.push(f"{sig};");
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn print_const(printer: inout Printer, decl: ast.ConstDecl, indent: usize, prefix: Text, keyword: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    let mut_prefix = if (decl.mutable && keyword == "static") { "mut " } else { "" };
+    lines.push(f"{pad(indent)}{prefix}{keyword} {mut_prefix}{decl.name}: {format_type(decl.ty)} = {expr_text(inout printer, decl.value, indent, 0)};");
+    return lines;
+}
+
+fn print_alias(printer: Printer, decl: ast.AliasDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    lines.push(f"{pad(indent)}{prefix}type {decl.name} = {format_type(decl.ty)};");
+    return lines;
+}
+
+fn print_test(printer: inout Printer, decl: ast.TestDecl, indent: usize) -> List[Text] {
+    var lines: List[Text] = List.new();
+    if (decl.is_property) {
+        var params: List[Text] = List.new();
+        for (param in decl.params) {
+            let mode = if (param.mode != "") { f"{param.mode} " } else { "" };
+            params.push(f"{param.name}: {mode}{format_type(param.ty)}");
+        }
+        lines.push(f"{pad(indent)}property \"{escape_text(decl.name)}\" forall ({join_parts(params, ", ")}) {{");
+    } else {
+        lines.push(f"{pad(indent)}test \"{escape_text(decl.name)}\" {{");
+    }
+    for (stmt in decl.body) {
+        emit_leading(inout printer, stmt.start, indent + 4, inout lines);
+        for (line in stmt_lines(inout printer, stmt, indent + 4)) {
+            lines.push(line);
+        }
+        take_trailing(inout printer, stmt.end, inout lines);
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn print_foreign(printer: Printer, decl: ast.ForeignDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    for (line in attr_lines(printer, decl.start)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    lines.push(f"{pad(indent)}{prefix}foreign \"{escape_text(decl.abi)}\" {decl.name} {{");
+    for (include in decl.includes) {
+        lines.push(f"{pad(indent + 4)}include \"{escape_text(include)}\";");
+    }
+    for (link in decl.links) {
+        lines.push(f"{pad(indent + 4)}link \"{escape_text(link)}\";");
+    }
+    for (func in decl.fns) {
+        let fprefix = if (func.pub_visibility) { "pub " } else { "" };
+        lines.push(f"{pad(indent + 4)}{fprefix}fn {func.name}{type_params(func.type_params)}({params_text(func.params)}){return_suffix(func.ret)};");
+    }
+    var ci: usize = 0;
+    while (ci < decl.code.len()) {
+        let raw = decl.code.get(ci) ?? "";
+        let parts = raw.split("\n");
+        let lang = parts.get(0) ?? "";
+        lines.push(f"{pad(indent + 4)}code {lang}");
+        var li: usize = 1;
+        while (li < parts.len()) {
+            lines.push(parts.get(li) ?? "");
+            li += 1;
+        }
+        lines.push(f"{pad(indent + 4)}end {lang}");
+        ci += 1;
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn print_impl(printer: inout Printer, decl: ast.ImplDecl, indent: usize, prefix: Text) -> List[Text] {
+    var lines: List[Text] = List.new();
+    var head = f"{pad(indent)}{prefix}impl ";
+    if (decl.interface_name != "") {
+        head = f"{head}{format_type(decl.interface_name)} for {format_type(decl.target)}";
+    } else {
+        head = f"{head}{format_type(decl.target)}";
+    }
+    lines.push(f"{head} {{");
+    var first = true;
+    for (method in decl.methods) {
+        if (!first) {
+            lines.push("");
+        }
+        first = false;
+        for (line in print_fn(inout printer, method, indent + 4, "", false)) {
+            lines.push(line);
+        }
+    }
+    lines.push(f"{pad(indent)}}}");
+    return lines;
+}
+
+fn collect_items(mod: ast.Module) -> List[Item] {
+    var items: List[Item] = List.new();
+    for (decl in mod.structs) {
+        items.push(Item { kind: "struct", index: items.len(), start: decl.start });
+    }
+    // indices must reference the kind-specific list; store with dedicated pass below
+    items = List.new();
+    var si: usize = 0;
+    while (si < mod.structs.len()) {
+        let decl = mod.structs.get(si) ?? ast.new_struct("", 0, 0, 0, 0);
+        items.push(Item { kind: "struct", index: si, start: decl.start });
+        si += 1;
+    }
+    var ei: usize = 0;
+    while (ei < mod.enums.len()) {
+        let decl = mod.enums.get(ei) ?? ast.new_enum("", 0, 0, 0, 0);
+        items.push(Item { kind: "enum", index: ei, start: decl.start });
+        ei += 1;
+    }
+    var fi: usize = 0;
+    while (fi < mod.fns.len()) {
+        let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
+        if (!decl.is_foreign) {
+            items.push(Item { kind: "fn", index: fi, start: decl.start });
+        }
+        fi += 1;
+    }
+    var ci: usize = 0;
+    while (ci < mod.consts.len()) {
+        let decl = mod.consts.get(ci) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+        items.push(Item { kind: "const", index: ci, start: decl.start });
+        ci += 1;
+    }
+    var sti: usize = 0;
+    while (sti < mod.statics.len()) {
+        let decl = mod.statics.get(sti) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+        items.push(Item { kind: "static", index: sti, start: decl.start });
+        sti += 1;
+    }
+    var ai: usize = 0;
+    while (ai < mod.aliases.len()) {
+        let decl = mod.aliases.get(ai) ?? ast.new_alias("", "", 0, 0, 0, 0);
+        items.push(Item { kind: "alias", index: ai, start: decl.start });
+        ai += 1;
+    }
+    var ti: usize = 0;
+    while (ti < mod.tests.len()) {
+        let decl = mod.tests.get(ti) ?? ast.new_test("", 0, 0, 0, 0);
+        items.push(Item { kind: "test", index: ti, start: decl.start });
+        ti += 1;
+    }
+    var ii: usize = 0;
+    while (ii < mod.interfaces.len()) {
+        let decl = mod.interfaces.get(ii) ?? ast.new_interface("", 0, 0, 0, 0);
+        items.push(Item { kind: "interface", index: ii, start: decl.start });
+        ii += 1;
+    }
+    var fdi: usize = 0;
+    while (fdi < mod.foreigns.len()) {
+        let decl = mod.foreigns.get(fdi) ?? ast.new_foreign("", "", 0, 0, 0, 0);
+        items.push(Item { kind: "foreign", index: fdi, start: decl.start });
+        fdi += 1;
+    }
+    var imi: usize = 0;
+    while (imi < mod.impls.len()) {
+        let decl = mod.impls.get(imi) ?? ast.new_impl("", "", 0, 0, 0, 0);
+        items.push(Item { kind: "impl", index: imi, start: decl.start });
+        imi += 1;
+    }
+    // insertion sort by start
+    var sorted: List[Item] = List.new();
+    for (item in items) {
+        var at = sorted.len();
+        var j: usize = 0;
+        while (j < sorted.len()) {
+            if (item.start < (sorted.get(j) ?? item).start) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        sorted.insert(at, item);
+    }
+    return sorted;
+}
+
+
+fn item_end(mod: ast.Module, item: Item) -> usize {
+    if (item.kind == "struct") {
+        return (mod.structs.get(item.index) ?? ast.new_struct("", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "enum") {
+        return (mod.enums.get(item.index) ?? ast.new_enum("", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "fn") {
+        return (mod.fns.get(item.index) ?? ast.new_fn("", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "const" || item.kind == "static") {
+        let list = if (item.kind == "const") { mod.consts } else { mod.statics };
+        return (list.get(item.index) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "alias") {
+        return (mod.aliases.get(item.index) ?? ast.new_alias("", "", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "test") {
+        return (mod.tests.get(item.index) ?? ast.new_test("", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "interface") {
+        return (mod.interfaces.get(item.index) ?? ast.new_interface("", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "foreign") {
+        return (mod.foreigns.get(item.index) ?? ast.new_foreign("", "", 0, 0, 0, 0)).end;
+    }
+    if (item.kind == "impl") {
+        return (mod.impls.get(item.index) ?? ast.new_impl("", "", 0, 0, 0, 0)).end;
+    }
+    return 0;
+}
+
+fn print_item(printer: inout Printer, mod: ast.Module, item: Item) -> List[Text] {
+    if (item.kind == "struct") {
+        let decl = mod.structs.get(item.index) ?? ast.new_struct("", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_struct(inout printer, decl, 0, prefix);
+    }
+    if (item.kind == "enum") {
+        let decl = mod.enums.get(item.index) ?? ast.new_enum("", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_enum(printer, decl, 0, prefix);
+    }
+    if (item.kind == "fn") {
+        let decl = mod.fns.get(item.index) ?? ast.new_fn("", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_fn(inout printer, decl, 0, prefix, true);
+    }
+    if (item.kind == "const") {
+        let decl = mod.consts.get(item.index) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_const(inout printer, decl, 0, prefix, "const");
+    }
+    if (item.kind == "static") {
+        let decl = mod.statics.get(item.index) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_const(inout printer, decl, 0, prefix, "static");
+    }
+    if (item.kind == "alias") {
+        let decl = mod.aliases.get(item.index) ?? ast.new_alias("", "", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_alias(printer, decl, 0, prefix);
+    }
+    if (item.kind == "test") {
+        let decl = mod.tests.get(item.index) ?? ast.new_test("", 0, 0, 0, 0);
+        return print_test(inout printer, decl, 0);
+    }
+    if (item.kind == "interface") {
+        let decl = mod.interfaces.get(item.index) ?? ast.new_interface("", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_interface(inout printer, decl, 0, prefix);
+    }
+    if (item.kind == "foreign") {
+        let decl = mod.foreigns.get(item.index) ?? ast.new_foreign("", "", 0, 0, 0, 0);
+        let prefix = if (decl.pub_visibility) { "pub " } else { "" };
+        return print_foreign(printer, decl, 0, prefix);
+    }
+    if (item.kind == "impl") {
+        let decl = mod.impls.get(item.index) ?? ast.new_impl("", "", 0, 0, 0, 0);
+        return print_impl(inout printer, decl, 0, "");
+    }
+    return one_line("/* item */");
+}
+
+
+fn find_newline(text: Text, from: usize) -> usize {
+    var i = from;
+    while (i < text.len()) {
+        if ((text.bytes().get(i) ?? 0) == 10) {
+            return i;
+        }
+        i += 1;
+    }
+    return text.len();
+}
+
+fn scan_comments(source: Text) -> List[Comment] {
+    var ctx = diag.new_ctx();
+    let tokens = lexer.tokenize(source, "", inout ctx);
+    var comments: List[Comment] = List.new();
+    var previous: usize = 0;
+    for (tok in tokens) {
+        scan_comment_gap(source, previous, tok.start, inout comments);
+        previous = tok.end;
+    }
+    scan_comment_gap(source, previous, source.len(), inout comments);
+    return comments;
+}
+
+fn scan_comment_gap(source: Text, from: usize, to: usize, comments: inout List[Comment]) {
+    var i = from;
+    while (i < to && i < source.len()) {
+        let byte_value = source.bytes().get(i) ?? 0;
+        let next = if (i + 1 < source.len()) { source.bytes().get(i + 1) ?? 0 } else { 0 };
+        if (byte_value == 47 && next == 47) {
+            var end = i;
+            while (end < to && end < source.len() && (source.bytes().get(end) ?? 0) != 10) {
+                end += 1;
+            }
+            let text = slice_text(source, i, end);
+            comments.push(Comment { start: i, end: end, text: text, own_line: comment_owns_line(source, i) });
+            i = end;
+            continue;
+        }
+        if (byte_value == 47 && next == 42) {
+            var end = i + 2;
+            while (end + 1 < source.len()) {
+                if ((source.bytes().get(end) ?? 0) == 42 && (source.bytes().get(end + 1) ?? 0) == 47) {
+                    end += 2;
+                    break;
+                }
+                end += 1;
+            }
+            let text = slice_text(source, i, end);
+            comments.push(Comment { start: i, end: end, text: text, own_line: comment_owns_line(source, i) });
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn comment_owns_line(source: Text, start: usize) -> bool {
+    var i = start;
+    while (i > 0) {
+        let b = source.bytes().get(i - 1) ?? 0;
+        if (b == 10) {
+            return true;
+        }
+        if (b != 32 && b != 9 && b != 13) {
+            return false;
+        }
+        i -= 1;
+    }
+    return true;
+}
+
+fn emit_comment(comment: Comment, indent: usize, lines: inout List[Text]) {
+    let parts = comment.text.split("\n");
+    var first = true;
+    for (part in parts) {
+        if (first) {
+            lines.push(f"{pad(indent)}{part}");
+            first = false;
+        } else {
+            lines.push(f"{pad(indent)}{part}");
+        }
+    }
+}
+
+fn emit_leading(printer: inout Printer, before: usize, indent: usize, lines: inout List[Text]) {
+    for (comment in printer.comments) {
+        if (list_has_usize(printer.emitted, comment.start)) {
+            continue;
+        }
+        if (comment.end <= before) {
+            emit_comment(comment, indent, inout lines);
+            printer.emitted.push(comment.start);
+        }
+    }
+}
+
+fn take_trailing(printer: inout Printer, span_end: usize, lines: inout List[Text]) {
+    if (lines.is_empty()) {
+        return;
+    }
+    let line_end = find_newline(printer.source, span_end);
+    for (comment in printer.comments) {
+        if (list_has_usize(printer.emitted, comment.start)) {
+            continue;
+        }
+        if (comment.start >= span_end && comment.start <= line_end && !comment.own_line) {
+            var last = lines.get(lines.len() - 1) ?? "";
+            last = f"{last}  {comment.text}";
+            lines.pop();
+            lines.push(last);
+            printer.emitted.push(comment.start);
+        }
+    }
+}
+
+fn list_has_usize(items: List[usize], needle: usize) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn format_module(printer: inout Printer, mod: ast.Module) -> Text {
+    var lines: List[Text] = List.new();
+    lines.push(f"module {mod.name};");
+    lines.push("");
+    var imports: List[Text] = List.new();
+    for (imp in mod.imports) {
+        imports.push(imp.path);
+    }
+    imports = sorted_texts(imports);
+    if (!imports.is_empty()) {
+        var first_import = mod.imports.get(0) ?? ast.new_import("", 0, 0, 0, 0);
+        for (imp in mod.imports) {
+            if (imp.start < first_import.start) {
+                first_import = imp;
+            }
+        }
+        emit_leading(inout printer, first_import.start, 0, inout lines);
+        for (path in imports) {
+            lines.push(f"import {path};");
+        }
+        for (imp in mod.imports) {
+            take_trailing(inout printer, imp.end, inout lines);
+        }
+        lines.push("");
+    }
+    let items = collect_items(mod);
+    var first = true;
+    for (item in items) {
+        if (!first) {
+            lines.push("");
+        }
+        first = false;
+        emit_leading(inout printer, item.start, 0, inout lines);
+        for (line in print_item(inout printer, mod, item)) {
+            lines.push(f"{line}");
+        }
+        take_trailing(inout printer, item_end(mod, item), inout lines);
+    }
+    emit_leading(inout printer, 1 << 62, 0, inout lines);
+    while (!lines.is_empty() && (lines.get(lines.len() - 1) ?? "") == "") {
+        lines.pop();
+    }
+    return f"{join_lines(lines)}\n";
+}
+
+
+fn join_parts(items: List[Text], separator: Text) -> Text {
+    var out = Bytes.new();
+    let sep = separator.bytes();
+    var first = true;
+    for (item in items) {
+        if (!first) {
+            var si: usize = 0;
+            while (si < sep.len()) {
+                out.push(sep.get(si) ?? 0);
+                si += 1;
+            }
+        }
+        let data = item.bytes();
+        var i: usize = 0;
+        while (i < data.len()) {
+            out.push(data.get(i) ?? 0);
+            i += 1;
+        }
+        first = false;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn trim_start_text(value: Text) -> Text {
+    var i: usize = 0;
+    while (i < value.len()) {
+        let b = value.bytes().get(i) ?? 0;
+        if (b == 32 || b == 9 || b == 10 || b == 13) {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    return slice_text(value, i, value.len());
+}
+
+fn sorted_texts(values: List[Text]) -> List[Text] {
+    var sorted: List[Text] = List.new();
+    for (value in values) {
+        var at = sorted.len();
+        var j: usize = 0;
+        while (j < sorted.len()) {
+            if (value < (sorted.get(j) ?? value)) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        sorted.insert(at, value);
+    }
+    return sorted;
+}

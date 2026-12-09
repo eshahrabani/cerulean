@@ -36,7 +36,7 @@ fn read_module(caps: Caps, file: Text, ctx: inout diag.Ctx) -> Text {
     return match (caps.fs.read_text(file)) {
         Ok(value) => value,
         Err(error) => {
-            diag.error(inout ctx, "E0101", f"cannot read module `{file}`: {error.message}", file, 0, 0);
+            diag.error(inout ctx, "E0101", f"cannot read module `{file}`: {error.message}", file, 0, 0, 0, 0);
             return "";
         },
     };
@@ -44,7 +44,7 @@ fn read_module(caps: Caps, file: Text, ctx: inout diag.Ctx) -> Text {
 
 fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expected: Text) -> Text {
     if (collections.list_contains_text(l.active, expected)) {
-        diag.error(inout ctx, "E0104", f"import cycle involving `{expected}`", file, 0, 0);
+        diag.error(inout ctx, "E0104", f"import cycle involving `{expected}`", file, 0, 0, 0, 0);
         return "";
     }
     let already = index.module_at(l.prog, expected);
@@ -60,7 +60,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
     let name = mod.name;
     let duplicate = index.module_at(l.prog, name);
     if (duplicate >= 0) {
-        diag.error(inout ctx, "E0108", f"duplicate module `{name}`", file, 0, 0);
+        diag.error(inout ctx, "E0108", f"duplicate module `{name}`", file, 0, 0, 0, 0);
         l.active.pop();
         return name;
     }
@@ -75,7 +75,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
         var target = "";
         if (imp.path == "std" || imp.path.starts_with("std.")) {
             if (l.stdlib == "") {
-                diag.error(inout ctx, "E0101", f"unknown module `{imp.path}` (no stdlib root)", file, imp.line, imp.col);
+                diag.error(inout ctx, "E0101", f"unknown module `{imp.path}` (no stdlib root)", file, imp.start, imp.end, imp.line, imp.col);
             } else {
                 target = f"{l.stdlib}/src/{module_file(imp.path)}";
             }
@@ -111,12 +111,12 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
     let proc_output = match (caps.proc.run("find", [entry, "-name", "*.ceru", "-type", "f"])) {
         Ok(value) => value,
         Err(error) => {
-            diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {error.message}", entry, 0, 0);
+            diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {error.message}", entry, 0, 0, 0, 0);
             return "";
         },
     };
     if (proc_output.status != 0) {
-        diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {proc_output.stderr}", entry, 0, 0);
+        diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {proc_output.stderr}", entry, 0, 0, 0, 0);
         return "";
     }
     let files = proc_output.stdout.split("\n");
@@ -132,12 +132,12 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
         }
     }
     if (loaded_any == "") {
-        diag.error(inout ctx, "E0101", f"no Cerulean sources in `{entry}`", entry, 0, 0);
+        diag.error(inout ctx, "E0101", f"no Cerulean sources in `{entry}`", entry, 0, 0, 0, 0);
         return "";
     }
     let entry_module = find_entry(l.prog);
     if (entry_module == "") {
-        diag.error(inout ctx, "E0101", f"no `main` function in `{entry}`", entry, 0, 0);
+        diag.error(inout ctx, "E0101", f"no `main` function in `{entry}`", entry, 0, 0, 0, 0);
         return "";
     }
     return entry_module;

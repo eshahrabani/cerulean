@@ -1,0 +1,27 @@
+{
+  "schema": "cerulean.patch.v1",
+  "base": {
+    "program_hash": "sha256:f0a870321e5bdb4fbbecbd9cf623889a9c40d59d64a0de93d6fecdd1251fed78",
+    "symbols": {}
+  },
+  "intent": "add capability-bearing function",
+  "edits": [
+    {
+      "file": "ffi-c.ceru",
+      "start": 468,
+      "end": 468,
+      "replacement": "\npub fn peek(fs: Fs) -> Result[Text, IoError] {\n    return fs.read_text(\"x\");\n}\n"
+    }
+  ],
+  "declared": {
+    "capabilities_added": {
+      "ffi_c.peek": [
+        "Fs"
+      ]
+    },
+    "obligations_changed": [
+      "ffi_c.peek"
+    ],
+    "reason": "new public API uses Fs"
+  }
+}

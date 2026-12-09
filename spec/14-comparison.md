@@ -43,8 +43,47 @@ No single feature is unprecedented. The novelty is the combination and the contr
 4. C ABI foreign islands for C, C++, Rust, and asm in one language.
 5. Compiler-generated context, impact, valid-next, and checkpoints as part of the language protocol.
 6. A pre-registered dominance contract instead of a vague “AI-friendly” claim.
+7. A proof-carrying change protocol: standalone-checked slices, an
+   authority-delta gate, obligation integrity, and recheckable attestations, all
+   derived from the checker's capability map and contract surface
+   ([18-agent-trust.md](18-agent-trust.md)).
 
 The combination must be justified by the evaluation. If individual features do not contribute, remove them.
+
+### 14.3.1 Proof-carrying change protocol
+
+This is a **design comparison, not a measured tooling survey**. Each cell states
+whether the shipped language toolchain provides the property as a language
+guarantee. “No” includes “possible with external tooling”, which is named where
+it matters; “Yes” means the compiler itself refuses to produce the artifact
+when the property fails.
+
+| Language | Standalone-checked slice | Authority-delta gate | Obligation integrity | Recheckable attestation |
+|---|---|---|---|---|
+| Cerulean (target) | Yes | Yes | Yes | Yes |
+| Rust | No | No | No | No (external tooling) |
+| TypeScript | No | No | No | No (external tooling) |
+| C / C++ | No | No | No | No (external tooling) |
+| Go | No | No | No | No (external tooling) |
+| Python | No | No | No | No (external tooling) |
+| Hylo | No | No | No | No |
+
+Column meanings:
+
+- **Standalone-checked slice** — the tool emits a subset of the program plus a
+  certificate that recompiling it standalone preserves the target's interface.
+- **Authority-delta gate** — the tool computes the change in ambient authority
+  or trust from the compiler's own effect analysis and rejects an undeclared
+  increase.
+- **Obligation integrity** — the tool detects a removed or weakened contract,
+  public signature, public type, or test and requires an explicit declaration.
+- **Recheckable attestation** — the tool emits one deterministic record over
+  source, semantic artifact, authority, trust, contracts, tests, seeds, and
+  toolchain that an independent party recomputes without trusting the agent.
+
+The matrix is falsified by a language whose shipped toolchain does one of these
+as a compiler guarantee. It is not evidence of runtime performance,
+expressiveness, or ecosystem quality.
 
 ## 14.4 What Cerulean does not claim
 

@@ -11,10 +11,19 @@ pub struct P {
     pub toks: List[lexer.Token],
     pub pos: usize,
     pub file: Text,
+    pub source: Text,
 }
 
 fn eof_token() -> lexer.Token {
     return lexer.Token { kind: "eof", text: "", line: 1, col: 1, start: 0, end: 0 };
+}
+
+fn prev_end(p: P) -> usize {
+    if (p.pos == 0) {
+        return 0;
+    }
+    let tok = p.toks.get(p.pos - 1) ?? eof_token();
+    return tok.end;
 }
 
 pub fn peek(p: P) -> lexer.Token {
@@ -65,7 +74,7 @@ fn advance(p: inout P) -> lexer.Token {
 
 fn fail(p: P, ctx: inout diag.Ctx, code: Text, message: Text) {
     let tok = peek(p);
-    diag.error(inout ctx, code, message, p.file, tok.line, tok.col);
+    diag.error(inout ctx, code, message, p.file, tok.start, tok.end, tok.line, tok.col);
 }
 
 fn expect_op(p: inout P, ctx: inout diag.Ctx, value: Text) -> bool {
@@ -74,7 +83,7 @@ fn expect_op(p: inout P, ctx: inout diag.Ctx, value: Text) -> bool {
         return true;
     }
     let tok = peek(p);
-    diag.error(inout ctx, "E0003", f"expected `{value}`", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0003", f"expected `{value}`", p.file, tok.start, tok.end, tok.line, tok.col);
     return false;
 }
 
@@ -84,7 +93,7 @@ fn expect_kw(p: inout P, ctx: inout diag.Ctx, value: Text) -> bool {
         return true;
     }
     let tok = peek(p);
-    diag.error(inout ctx, "E0001", f"expected `{value}`", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0001", f"expected `{value}`", p.file, tok.start, tok.end, tok.line, tok.col);
     return false;
 }
 
@@ -94,7 +103,7 @@ fn expect_ident(p: inout P, ctx: inout diag.Ctx, what: Text) -> Text {
         advance(inout p);
         return tok.text;
     }
-    diag.error(inout ctx, "E0001", f"expected {what}", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0001", f"expected {what}", p.file, tok.start, tok.end, tok.line, tok.col);
     if (tok.kind != "eof") {
         advance(inout p);
     }
@@ -125,7 +134,7 @@ fn require_comma(p: inout P, ctx: inout diag.Ctx) {
     if (tok.kind == "op" && (tok.text == ")" || tok.text == "]" || tok.text == "}")) {
         return;
     }
-    diag.error(inout ctx, "E0003", "expected `,`", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0003", "expected `,`", p.file, tok.start, tok.end, tok.line, tok.col);
 }
 
 fn require_semicolon(p: inout P, ctx: inout diag.Ctx) {
@@ -134,10 +143,10 @@ fn require_semicolon(p: inout P, ctx: inout diag.Ctx) {
     }
     let tok = peek(p);
     if (tok.kind == "eof" || (tok.kind == "op" && tok.text == "}")) {
-        diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.line, tok.col);
+        diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.start, tok.end, tok.line, tok.col);
         return;
     }
-    diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.start, tok.end, tok.line, tok.col);
 }
 
 fn skip_balanced(p: inout P, ctx: inout diag.Ctx, open: Text, close: Text) {
@@ -157,7 +166,7 @@ fn skip_balanced(p: inout P, ctx: inout diag.Ctx, open: Text, close: Text) {
             }
         }
     }
-    diag.error(inout ctx, "E0001", f"unterminated `{open}`", p.file, peek(p).line, peek(p).col);
+    diag.error(inout ctx, "E0001", f"unterminated `{open}`", p.file, peek(p).start, peek(p).end, peek(p).line, peek(p).col);
 }
 
 fn skip_braces(p: inout P, ctx: inout diag.Ctx) {
@@ -207,17 +216,21 @@ pub fn parse_path_text(p: inout P, ctx: inout diag.Ctx) -> Text {
     return out;
 }
 
-fn parse_type_params(p: inout P, ctx: inout diag.Ctx) -> List[Text] {
+fn parse_type_params(p: inout P, ctx: inout diag.Ctx, spans: inout List[Text]) -> List[Text] {
     var names: List[Text] = List.new();
     if (eat_op(inout p, "[")) {
         while (!at_eof(p) && !at_op(p, "]")) {
             let name = expect_ident(inout p, inout ctx, "type parameter");
             var encoded = name;
             if (eat_op(inout p, ":")) {
+                let bt = peek(p);
                 let bound = parse_type(inout p, inout ctx);
+                spans.push(f"{bound}|{bt.start}|{prev_end(p)}|{bt.line}|{bt.col}");
                 encoded = f"{encoded}:{bound}";
                 while (eat_op(inout p, "+")) {
+                    let bt2 = peek(p);
                     let next = parse_type(inout p, inout ctx);
+                    spans.push(f"{next}|{bt2.start}|{prev_end(p)}|{bt2.line}|{bt2.col}");
                     encoded = f"{encoded}+{next}";
                 }
             }
@@ -279,7 +292,7 @@ pub fn parse_type(p: inout P, ctx: inout diag.Ctx) -> Text {
                 advance(inout p);
                 size = tok.text;
             } else {
-                diag.error(inout ctx, "E0001", "expected array length", p.file, tok.line, tok.col);
+                diag.error(inout ctx, "E0001", "expected array length", p.file, tok.start, tok.end, tok.line, tok.col);
             }
         }
         expect_op(inout p, inout ctx, "]");
@@ -379,7 +392,7 @@ fn parse_params(p: inout P, ctx: inout diag.Ctx) -> List[ast.Param] {
             }
             if (at_kw(p, "self")) {
                 advance(inout p);
-                params.push(ast.new_param("self", "Self", mode, tok.line, tok.col));
+                var param = ast.new_param("self", "Self", mode, tok.start, tok.end, tok.line, tok.col); param.end = prev_end(p); params.push(param);
             } else {
                 let name = expect_ident(inout p, inout ctx, "parameter name");
                 expect_op(inout p, inout ctx, ":");
@@ -387,7 +400,7 @@ fn parse_params(p: inout P, ctx: inout diag.Ctx) -> List[ast.Param] {
                     mode = advance(inout p).text;
                 }
                 let ty = parse_type(inout p, inout ctx);
-                params.push(ast.new_param(name, ty, mode, tok.line, tok.col));
+                var param = ast.new_param(name, ty, mode, tok.start, tok.end, tok.line, tok.col); param.end = prev_end(p); params.push(param);
             }
             if (!eat_op(inout p, ",")) {
                 break;
@@ -413,25 +426,28 @@ fn parse_contracts(p: inout P, ctx: inout diag.Ctx, target: inout ast.FnDecl) {
 fn parse_fn(p: inout P, ctx: inout diag.Ctx, pub_visibility: bool) -> ast.FnDecl {
     let start = peek(p);
     var is_unsafe = false;
+    var is_async = false;
     if (eat_kw(inout p, "async")) {
-        let _async = true;
+        is_async = true;
     }
     if (eat_kw(inout p, "unsafe")) {
         is_unsafe = true;
     }
     expect_kw(inout p, inout ctx, "fn");
     let name = expect_ident(inout p, inout ctx, "function name");
-    let type_params = parse_type_params(inout p, inout ctx);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
     let params = parse_params(inout p, inout ctx);
     var ret = "()";
     if (eat_op(inout p, "->")) {
         ret = parse_type(inout p, inout ctx);
     }
-    var decl = ast.new_fn(name, start.line, start.col);
+    var decl = ast.new_fn(name, start.start, start.end, start.line, start.col);
     decl.pub_visibility = pub_visibility;
     decl.is_unsafe = is_unsafe;
+    decl.is_async = is_async;
     decl.ret = ret;
     decl.type_params = type_params;
+    decl.bound_spans = bound_spans;
     for (param in params) {
         decl.params.push(param);
     }
@@ -440,8 +456,9 @@ fn parse_fn(p: inout P, ctx: inout diag.Ctx, pub_visibility: bool) -> ast.FnDecl
     decl.body = body;
     if (at_op(p, ";")) {
         advance(inout p);
-        diag.error(inout ctx, "E0001", "function declaration requires a body", p.file, start.line, start.col);
+        diag.error(inout ctx, "E0001", "function declaration requires a body", p.file, start.start, start.end, start.line, start.col);
     }
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -449,14 +466,14 @@ fn parse_struct(p: inout P, ctx: inout diag.Ctx) -> ast.StructDecl {
     let start = peek(p);
     expect_kw(inout p, inout ctx, "struct");
     let name = expect_ident(inout p, inout ctx, "struct name");
-    let type_params = parse_type_params(inout p, inout ctx);
-    var decl = ast.new_struct(name, start.line, start.col);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
+    var decl = ast.new_struct(name, start.start, start.end, start.line, start.col);
     decl.type_params = type_params;
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         if (at_kw(p, "invariant")) {
             advance(inout p);
-            let _expr = parse_expr(inout p, inout ctx, 0, false);
+            decl.invariant_expr = parse_expr(inout p, inout ctx, 0, false);
             require_comma(inout p, inout ctx);
             continue;
         }
@@ -467,10 +484,13 @@ fn parse_struct(p: inout P, ctx: inout diag.Ctx) -> ast.StructDecl {
         let field_name = expect_ident(inout p, inout ctx, "field name");
         expect_op(inout p, inout ctx, ":");
         let ty = parse_type(inout p, inout ctx);
-        decl.fields.push(ast.new_field(field_name, ty, tok.line, tok.col));
+        var field = ast.new_field(field_name, ty, tok.start, tok.end, tok.line, tok.col);
         require_comma(inout p, inout ctx);
+        field.end = prev_end(p);
+        decl.fields.push(field);
     }
     expect_op(inout p, inout ctx, "}");
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -478,14 +498,14 @@ fn parse_enum(p: inout P, ctx: inout diag.Ctx) -> ast.EnumDecl {
     let start = peek(p);
     expect_kw(inout p, inout ctx, "enum");
     let name = expect_ident(inout p, inout ctx, "enum name");
-    let type_params = parse_type_params(inout p, inout ctx);
-    var decl = ast.new_enum(name, start.line, start.col);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
+    var decl = ast.new_enum(name, start.start, start.end, start.line, start.col);
     decl.type_params = type_params;
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let tok = peek(p);
         let variant_name = expect_ident(inout p, inout ctx, "variant name");
-        var variant = ast.new_variant(variant_name, false, tok.line, tok.col);
+        var variant = ast.new_variant(variant_name, false, tok.start, tok.end, tok.line, tok.col);
         if (at_op(p, "{")) {
             advance(inout p);
             while (!at_eof(p) && !at_op(p, "}")) {
@@ -496,7 +516,7 @@ fn parse_enum(p: inout P, ctx: inout diag.Ctx) -> ast.EnumDecl {
                 let field_name = expect_ident(inout p, inout ctx, "variant field name");
                 expect_op(inout p, inout ctx, ":");
                 let ty = parse_type(inout p, inout ctx);
-                variant.fields.push(ast.new_field(field_name, ty, ftok.line, ftok.col));
+                var vfield = ast.new_field(field_name, ty, ftok.start, ftok.end, ftok.line, ftok.col); vfield.end = prev_end(p); variant.fields.push(vfield);
                 require_comma(inout p, inout ctx);
             }
             expect_op(inout p, inout ctx, "}");
@@ -506,7 +526,7 @@ fn parse_enum(p: inout P, ctx: inout diag.Ctx) -> ast.EnumDecl {
             var index: usize = 0;
             while (!at_eof(p) && !at_op(p, ")")) {
                 let ty = parse_type(inout p, inout ctx);
-                variant.fields.push(ast.new_field(f"{index}", ty, tok.line, tok.col));
+                var vfield = ast.new_field(f"{index}", ty, tok.start, tok.end, tok.line, tok.col); vfield.end = prev_end(p); variant.fields.push(vfield);
                 index += 1;
                 if (!eat_op(inout p, ",")) {
                     break;
@@ -515,18 +535,22 @@ fn parse_enum(p: inout P, ctx: inout diag.Ctx) -> ast.EnumDecl {
             expect_op(inout p, inout ctx, ")");
         }
         require_comma(inout p, inout ctx);
+        variant.end = prev_end(p);
         decl.variants.push(variant);
     }
     expect_op(inout p, inout ctx, "}");
+    decl.end = prev_end(p);
     return decl;
 }
 
 fn parse_const(p: inout P, ctx: inout diag.Ctx, is_static: bool) -> ast.ConstDecl {
     let start = peek(p);
+    var mutable = false;
     if (is_static) {
         expect_kw(inout p, inout ctx, "static");
         if (at_ident(p, "mut")) {
             advance(inout p);
+            mutable = true;
         }
     } else {
         expect_kw(inout p, inout ctx, "const");
@@ -537,7 +561,10 @@ fn parse_const(p: inout P, ctx: inout diag.Ctx, is_static: bool) -> ast.ConstDec
     expect_op(inout p, inout ctx, "=");
     let value = parse_expr(inout p, inout ctx, 0, false);
     require_semicolon(inout p, inout ctx);
-    return ast.new_const(name, ty, value, start.line, start.col);
+    var decl = ast.new_const(name, ty, value, start.start, start.end, start.line, start.col);
+    decl.mutable = mutable;
+    decl.end = prev_end(p);
+    return decl;
 }
 
 fn parse_alias(p: inout P, ctx: inout diag.Ctx) -> ast.AliasDecl {
@@ -547,7 +574,9 @@ fn parse_alias(p: inout P, ctx: inout diag.Ctx) -> ast.AliasDecl {
     expect_op(inout p, inout ctx, "=");
     let ty = parse_type(inout p, inout ctx);
     require_semicolon(inout p, inout ctx);
-    return ast.new_alias(name, ty, start.line, start.col);
+    var decl = ast.new_alias(name, ty, start.start, start.end, start.line, start.col);
+    decl.end = prev_end(p);
+    return decl;
 }
 
 fn parse_test(p: inout P, ctx: inout diag.Ctx) -> ast.TestDecl {
@@ -559,11 +588,12 @@ fn parse_test(p: inout P, ctx: inout diag.Ctx) -> ast.TestDecl {
         advance(inout p);
         name = tok.text;
     } else {
-        diag.error(inout ctx, "E0001", "test name must be a string", p.file, tok.line, tok.col);
+        diag.error(inout ctx, "E0001", "test name must be a string", p.file, tok.start, tok.end, tok.line, tok.col);
     }
     let body = parse_block(inout p, inout ctx);
-    var decl = ast.new_test(name, start.line, start.col);
+    var decl = ast.new_test(name, start.start, start.end, start.line, start.col);
     decl.body = body;
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -571,21 +601,23 @@ fn parse_foreign_fn(p: inout P, ctx: inout diag.Ctx, public: bool) -> ast.FnDecl
     let start = peek(p);
     expect_kw(inout p, inout ctx, "fn");
     let name = expect_ident(inout p, inout ctx, "foreign function name");
-    let type_params = parse_type_params(inout p, inout ctx);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
     let params = parse_params(inout p, inout ctx);
     var ret = "()";
     if (eat_op(inout p, "->")) {
         ret = parse_type(inout p, inout ctx);
     }
     require_semicolon(inout p, inout ctx);
-    var decl = ast.new_fn(name, start.line, start.col);
+    var decl = ast.new_fn(name, start.start, start.end, start.line, start.col);
     decl.pub_visibility = public;
     decl.ret = ret;
     decl.type_params = type_params;
+    decl.bound_spans = bound_spans;
     decl.is_foreign = true;
     for (param in params) {
         decl.params.push(param);
     }
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -596,10 +628,10 @@ fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
     if (peek(p).kind == "str") {
         abi = advance(inout p).text;
     } else {
-        diag.error(inout ctx, "E0001", "foreign block requires an ABI string", p.file, start.line, start.col);
+        diag.error(inout ctx, "E0001", "foreign block requires an ABI string", p.file, start.start, start.end, start.line, start.col);
     }
     let name = expect_ident(inout p, inout ctx, "foreign module name");
-    var decl = ast.new_foreign(abi, name, start.line, start.col);
+    var decl = ast.new_foreign(abi, name, start.start, start.end, start.line, start.col);
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
@@ -613,7 +645,7 @@ fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
             if (peek(p).kind == "str") {
                 decl.includes.push(advance(inout p).text);
             } else {
-                diag.error(inout ctx, "E0001", "include requires a string", p.file, peek(p).line, peek(p).col);
+                diag.error(inout ctx, "E0001", "include requires a string", p.file, peek(p).start, peek(p).end, peek(p).line, peek(p).col);
             }
             require_semicolon(inout p, inout ctx);
         } else if (at_kw(p, "link") || at_ident(p, "link")) {
@@ -621,19 +653,21 @@ fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
             if (peek(p).kind == "str") {
                 decl.links.push(advance(inout p).text);
             } else {
-                diag.error(inout ctx, "E0001", "link requires a string", p.file, peek(p).line, peek(p).col);
+                diag.error(inout ctx, "E0001", "link requires a string", p.file, peek(p).start, peek(p).end, peek(p).line, peek(p).col);
             }
             require_semicolon(inout p, inout ctx);
         } else if (at_kw(p, "fn")) {
             let fn_decl = parse_foreign_fn(inout p, inout ctx, public);
             decl.fns.push(fn_decl);
         } else if (peek(p).kind == "raw") {
-            decl.code.push(advance(inout p).text);
+            let raw_tok = advance(inout p);
+            decl.code.push(raw_tok.text);
+            decl.code_meta.push(f"{raw_tok.start}|{raw_tok.end}|{raw_tok.line}|{raw_tok.col}");
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
             let tok = peek(p);
-            diag.error(inout ctx, "E0001", "expected a foreign item", p.file, tok.line, tok.col);
+            diag.error(inout ctx, "E0001", "expected a foreign item", p.file, tok.start, tok.end, tok.line, tok.col);
             if (p.pos == before) {
                 advance(inout p);
             }
@@ -643,6 +677,7 @@ fn parse_foreign(p: inout P, ctx: inout diag.Ctx) -> ast.ForeignDecl {
         }
     }
     expect_op(inout p, inout ctx, "}");
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -650,20 +685,22 @@ pub fn parse_signature(p: inout P, ctx: inout diag.Ctx, public: bool) -> ast.FnD
     let start = peek(p);
     expect_kw(inout p, inout ctx, "fn");
     let name = expect_ident(inout p, inout ctx, "method name");
-    let type_params = parse_type_params(inout p, inout ctx);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
     let params = parse_params(inout p, inout ctx);
     var ret = "()";
     if (eat_op(inout p, "->")) {
         ret = parse_type(inout p, inout ctx);
     }
     require_semicolon(inout p, inout ctx);
-    var decl = ast.new_fn(name, start.line, start.col);
+    var decl = ast.new_fn(name, start.start, start.end, start.line, start.col);
     decl.pub_visibility = public;
     decl.ret = ret;
     decl.type_params = type_params;
+    decl.bound_spans = bound_spans;
     for (param in params) {
         decl.params.push(param);
     }
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -671,8 +708,8 @@ fn parse_interface(p: inout P, ctx: inout diag.Ctx) -> ast.InterfaceDecl {
     let start = peek(p);
     expect_kw(inout p, inout ctx, "interface");
     let name = expect_ident(inout p, inout ctx, "interface name");
-    let type_params = parse_type_params(inout p, inout ctx);
-    var decl = ast.new_interface(name, start.line, start.col);
+    var bound_spans: List[Text] = List.new(); let type_params = parse_type_params(inout p, inout ctx, inout bound_spans);
+    var decl = ast.new_interface(name, start.start, start.end, start.line, start.col);
     for (param in type_params) {
         decl.type_params.push(param);
     }
@@ -691,7 +728,7 @@ fn parse_interface(p: inout P, ctx: inout diag.Ctx) -> ast.InterfaceDecl {
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
-            diag.error(inout ctx, "E0001", "expected an interface method", p.file, peek(p).line, peek(p).col);
+            diag.error(inout ctx, "E0001", "expected an interface method", p.file, peek(p).start, peek(p).end, peek(p).line, peek(p).col);
             if (p.pos == before) {
                 advance(inout p);
             }
@@ -701,6 +738,7 @@ fn parse_interface(p: inout P, ctx: inout diag.Ctx) -> ast.InterfaceDecl {
         }
     }
     expect_op(inout p, inout ctx, "}");
+    decl.end = prev_end(p);
     return decl;
 }
 
@@ -714,7 +752,7 @@ fn parse_impl(p: inout P, ctx: inout diag.Ctx) -> ast.ImplDecl {
         interface_name = first;
         target = parse_type(inout p, inout ctx);
     }
-    var decl = ast.new_impl(target, interface_name, start.line, start.col);
+    var decl = ast.new_impl(target, interface_name, start.start, start.end, start.line, start.col);
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
@@ -730,7 +768,7 @@ fn parse_impl(p: inout P, ctx: inout diag.Ctx) -> ast.ImplDecl {
         } else if (eat_op(inout p, ";")) {
             let _empty = true;
         } else {
-            diag.error(inout ctx, "E0001", "expected an impl method", p.file, peek(p).line, peek(p).col);
+            diag.error(inout ctx, "E0001", "expected an impl method", p.file, peek(p).start, peek(p).end, peek(p).line, peek(p).col);
             if (p.pos == before) {
                 advance(inout p);
             }
@@ -740,12 +778,13 @@ fn parse_impl(p: inout P, ctx: inout diag.Ctx) -> ast.ImplDecl {
         }
     }
     expect_op(inout p, inout ctx, "}");
+    decl.end = prev_end(p);
     return decl;
 }
 
 pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ctx) -> ast.Module {
     let toks = lexer.tokenize(source, file, inout ctx);
-    var p = P { toks: toks, pos: 0, file: file };
+    var p = P { toks: toks, pos: 0, file: file, source: source };
     var name = expected;
     if (at_kw(p, "module")) {
         advance(inout p);
@@ -753,13 +792,14 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
         require_semicolon(inout p, inout ctx);
     } else {
         let tok = peek(p);
-        diag.error(inout ctx, "E0001", "expected `module` declaration", file, tok.line, tok.col);
+        diag.error(inout ctx, "E0001", "expected `module` declaration", file, tok.start, tok.end, tok.line, tok.col);
     }
     if (expected != "" && name != expected) {
         let tok = peek(p);
-        diag.error(inout ctx, "E0106", f"module declaration `{name}` does not match path (expected `{expected}`)", file, tok.line, tok.col);
+        diag.error(inout ctx, "E0106", f"module declaration `{name}` does not match path (expected `{expected}`)", file, tok.start, tok.end, tok.line, tok.col);
     }
     var mod = ast.new_module(name, file);
+    mod.source = source;
     while (!at_eof(p)) {
         let before = p.pos;
         let attrs = parse_attributes(inout p, inout ctx);
@@ -772,30 +812,38 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
             advance(inout p);
             let path = parse_path_text(inout p, inout ctx);
             require_semicolon(inout p, inout ctx);
-            mod.imports.push(ast.new_import(path, start.line, start.col));
+            var imp = ast.new_import(path, start.start, start.end, start.line, start.col);
+            imp.end = prev_end(p);
+            mod.imports.push(imp);
         } else if (at_kw(p, "fn") || at_kw(p, "async") || at_kw(p, "unsafe")) {
             var decl = parse_fn(inout p, inout ctx, public);
             decl.attrs = attrs;
             mod.fns.push(decl);
         } else if (at_kw(p, "struct")) {
-            let decl = parse_struct(inout p, inout ctx);
+            var decl = parse_struct(inout p, inout ctx);
+            decl.pub_visibility = public;
             mod.structs.push(decl);
         } else if (at_kw(p, "enum")) {
-            let decl = parse_enum(inout p, inout ctx);
+            var decl = parse_enum(inout p, inout ctx);
+            decl.pub_visibility = public;
             mod.enums.push(decl);
         } else if (at_kw(p, "const")) {
-            let decl = parse_const(inout p, inout ctx, false);
+            var decl = parse_const(inout p, inout ctx, false);
+            decl.pub_visibility = public;
             mod.consts.push(decl);
         } else if (at_kw(p, "static")) {
-            let decl = parse_const(inout p, inout ctx, true);
+            var decl = parse_const(inout p, inout ctx, true);
+            decl.pub_visibility = public;
             mod.statics.push(decl);
         } else if (at_kw(p, "type")) {
-            let decl = parse_alias(inout p, inout ctx);
+            var decl = parse_alias(inout p, inout ctx);
+            decl.pub_visibility = public;
             mod.aliases.push(decl);
         } else if (at_kw(p, "test")) {
             let decl = parse_test(inout p, inout ctx);
             mod.tests.push(decl);
         } else if (at_kw(p, "property")) {
+            let prop_start = peek(p);
             advance(inout p);
             let tok = peek(p);
             if (tok.kind == "str") {
@@ -808,19 +856,23 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
                 }
             }
             let body = parse_block(inout p, inout ctx);
-            var decl = ast.new_test(tok.text, tok.line, tok.col);
+            var decl = ast.new_test(tok.text, prop_start.start, prop_start.end, prop_start.line, prop_start.col);
             decl.body = body;
             decl.is_property = true;
             for (param in params) {
                 decl.params.push(param);
             }
+            decl.end = prev_end(p);
             mod.tests.push(decl);
         } else if (at_kw(p, "interface")) {
-            mod.interfaces.push(parse_interface(inout p, inout ctx));
+            var decl = parse_interface(inout p, inout ctx);
+            decl.pub_visibility = public;
+            mod.interfaces.push(decl);
         } else if (at_kw(p, "impl")) {
             mod.impls.push(parse_impl(inout p, inout ctx));
         } else if (at_kw(p, "foreign")) {
-            let foreign_decl = parse_foreign(inout p, inout ctx);
+            var foreign_decl = parse_foreign(inout p, inout ctx);
+            foreign_decl.pub_visibility = public;
             for (decl in foreign_decl.fns) {
                 mod.fns.push(decl);
             }
@@ -829,7 +881,7 @@ pub fn parse_module(source: Text, file: Text, expected: Text, ctx: inout diag.Ct
             let _empty = true;
         } else {
             let tok = peek(p);
-            diag.error(inout ctx, "E0001", "expected an item declaration", file, tok.line, tok.col);
+            diag.error(inout ctx, "E0001", "expected an item declaration", file, tok.start, tok.end, tok.line, tok.col);
             if (p.pos == before) {
                 advance(inout p);
             } else if (!at_op(p, "}")) {
@@ -855,52 +907,70 @@ fn block_like(expr: ast.Ex) -> bool {
     return expr.kind == "if" || expr.kind == "match" || expr.kind == "block";
 }
 
+fn finish_stmt(p: P, before: usize, stmt: inout ast.St) {
+    if (before < p.toks.len()) {
+        let a = p.toks.get(before) ?? eof_token();
+        stmt.start = a.start;
+        var last = before;
+        if (p.pos > before) {
+            last = p.pos - 1;
+        }
+        let b = p.toks.get(last) ?? a;
+        stmt.end = b.end;
+    }
+}
+
 pub fn parse_block(p: inout P, ctx: inout diag.Ctx) -> List[ast.St] {
     var stmts: List[ast.St] = List.new();
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
         let before = p.pos;
         if (at_kw(p, "let")) {
-            stmts.push(parse_let(inout p, inout ctx));
+            var stmt = parse_let(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "var")) {
-            stmts.push(parse_var(inout p, inout ctx));
+            var stmt = parse_var(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "while")) {
-            stmts.push(parse_while(inout p, inout ctx));
+            var stmt = parse_while(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "for")) {
-            stmts.push(parse_for(inout p, inout ctx));
+            var stmt = parse_for(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "loop")) {
-            stmts.push(parse_loop(inout p, inout ctx));
+            var stmt = parse_loop(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "return")) {
-            stmts.push(parse_return(inout p, inout ctx));
+            var stmt = parse_return(inout p, inout ctx); finish_stmt(p, before, inout stmt); stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "break")) {
             let tok = advance(inout p);
             require_semicolon(inout p, inout ctx);
-            stmts.push(ast.new_st("break", tok.line, tok.col));
+            var stmt = ast.new_st("break", tok.start, tok.end, tok.line, tok.col);
+            finish_stmt(p, before, inout stmt);
+            stmts.push(stmt);
             continue;
         }
         if (at_kw(p, "continue")) {
             let tok = advance(inout p);
             require_semicolon(inout p, inout ctx);
-            stmts.push(ast.new_st("continue", tok.line, tok.col));
+            var stmt = ast.new_st("continue", tok.start, tok.end, tok.line, tok.col);
+            finish_stmt(p, before, inout stmt);
+            stmts.push(stmt);
             continue;
         }
         if (at_ident(p, "assume") && !(peek_at(p, 1).kind == "op" && peek_at(p, 1).text == "(")) {
             let tok = advance(inout p);
-            var stmt = ast.new_st("assume", tok.line, tok.col);
+            var stmt = ast.new_st("assume", tok.start, tok.end, tok.line, tok.col);
             stmt.cond = parse_expr(inout p, inout ctx, 0, false);
             require_semicolon(inout p, inout ctx);
+            finish_stmt(p, before, inout stmt);
             stmts.push(stmt);
             continue;
         }
@@ -908,7 +978,7 @@ pub fn parse_block(p: inout P, ctx: inout diag.Ctx) -> List[ast.St] {
         let line = expr.line;
         let col = expr.col;
         let is_block = expr.kind == "if" || expr.kind == "match" || expr.kind == "block";
-        var stmt = ast.new_st("expr", line, col);
+        var stmt = ast.new_st("expr", 0, 0, line, col);
         var tail = false;
         if (at_op(p, ";")) {
             advance(inout p);
@@ -926,12 +996,13 @@ pub fn parse_block(p: inout P, ctx: inout diag.Ctx) -> List[ast.St] {
             }
         } else {
             let tok = peek(p);
-            diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.line, tok.col);
+            diag.error(inout ctx, "E0002", "missing semicolon", p.file, tok.start, tok.end, tok.line, tok.col);
             if (at_op(p, ";")) {
                 advance(inout p);
             }
         }
         stmt.target = expr;
+        finish_stmt(p, before, inout stmt);
         stmts.push(stmt);
         if (tail) {
             break;
@@ -946,7 +1017,7 @@ pub fn parse_block(p: inout P, ctx: inout diag.Ctx) -> List[ast.St] {
 
 fn parse_let(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("let", start.line, start.col);
+    var stmt = ast.new_st("let", start.start, start.end, start.line, start.col);
     stmt.pat = parse_pattern(inout p, inout ctx);
     if (eat_op(inout p, ":")) {
         stmt.ty = parse_type(inout p, inout ctx);
@@ -960,7 +1031,7 @@ fn parse_let(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 
 fn parse_var(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("var", start.line, start.col);
+    var stmt = ast.new_st("var", start.start, start.end, start.line, start.col);
     stmt.name = expect_ident(inout p, inout ctx, "variable name");
     if (eat_op(inout p, ":")) {
         stmt.ty = parse_type(inout p, inout ctx);
@@ -974,7 +1045,7 @@ fn parse_var(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 
 fn parse_while(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("while", start.line, start.col);
+    var stmt = ast.new_st("while", start.start, start.end, start.line, start.col);
     expect_op(inout p, inout ctx, "(");
     stmt.cond = parse_expr(inout p, inout ctx, 0, false);
     expect_op(inout p, inout ctx, ")");
@@ -985,12 +1056,12 @@ fn parse_while(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 
 fn parse_for(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("for", start.line, start.col);
+    var stmt = ast.new_st("for", start.start, start.end, start.line, start.col);
     expect_op(inout p, inout ctx, "(");
     stmt.pat = parse_pattern(inout p, inout ctx);
     if (!eat_kw(inout p, "in")) {
         let tok = peek(p);
-        diag.error(inout ctx, "E0001", "expected `in`", p.file, tok.line, tok.col);
+        diag.error(inout ctx, "E0001", "expected `in`", p.file, tok.start, tok.end, tok.line, tok.col);
     }
     if (at_kw(p, "inout") || at_kw(p, "take")) {
         stmt.mode = advance(inout p).text;
@@ -1004,7 +1075,7 @@ fn parse_for(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 
 fn parse_loop(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("loop", start.line, start.col);
+    var stmt = ast.new_st("loop", start.start, start.end, start.line, start.col);
     let body = parse_block(inout p, inout ctx);
     stmt.body = body;
     return stmt;
@@ -1012,7 +1083,7 @@ fn parse_loop(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 
 fn parse_return(p: inout P, ctx: inout diag.Ctx) -> ast.St {
     let start = advance(inout p);
-    var stmt = ast.new_st("return", start.line, start.col);
+    var stmt = ast.new_st("return", start.start, start.end, start.line, start.col);
     if (!at_op(p, ";")) {
         stmt.value = parse_expr(inout p, inout ctx, 0, false);
     }
@@ -1021,14 +1092,30 @@ fn parse_return(p: inout P, ctx: inout diag.Ctx) -> ast.St {
 }
 
 pub fn parse_pattern(p: inout P, ctx: inout diag.Ctx) -> ast.Pat {
+    let first = p.pos;
+    var node = parse_pattern_prec(inout p, inout ctx);
+    if (first < p.toks.len()) {
+        let a = p.toks.get(first) ?? eof_token();
+        node.start = a.start;
+        var last = first;
+        if (p.pos > first) {
+            last = p.pos - 1;
+        }
+        let b = p.toks.get(last) ?? a;
+        node.end = b.end;
+    }
+    return node;
+}
+
+fn parse_pattern_prec(p: inout P, ctx: inout diag.Ctx) -> ast.Pat {
     let start = peek(p);
     if (at_ident(p, "_")) {
         advance(inout p);
-        return ast.new_pat("wild", start.line, start.col);
+        return ast.new_pat("wild", start.start, start.end, start.line, start.col);
     }
     if (at_op(p, "(")) {
         advance(inout p);
-        var pat = ast.new_pat("tuple", start.line, start.col);
+        var pat = ast.new_pat("tuple", start.start, start.end, start.line, start.col);
         while (!at_eof(p) && !at_op(p, ")")) {
             pat.subs.push(parse_pattern(inout p, inout ctx));
             if (!eat_op(inout p, ",")) {
@@ -1040,15 +1127,15 @@ pub fn parse_pattern(p: inout P, ctx: inout diag.Ctx) -> ast.Pat {
     }
     if (start.kind == "int" || start.kind == "float" || start.kind == "str" || start.kind == "char" || start.kind == "fstr") {
         let expr = parse_primary(inout p, inout ctx, false);
-        var pat = ast.new_pat("lit", start.line, start.col);
+        var pat = ast.new_pat("lit", start.start, start.end, start.line, start.col);
         pat.value = expr;
         return pat;
     }
     if (at_op(p, "-") && (peek_at(p, 1).kind == "int" || peek_at(p, 1).kind == "float")) {
         advance(inout p);
         let lit = parse_primary(inout p, inout ctx, false);
-        var pat = ast.new_pat("lit", start.line, start.col);
-        var expr = ast.new_ex("unary", start.line, start.col);
+        var pat = ast.new_pat("lit", start.start, start.end, start.line, start.col);
+        var expr = ast.new_ex("unary", start.start, start.end, start.line, start.col);
         expr.op = "-";
         expr.kids.push(lit);
         pat.value = expr;
@@ -1056,11 +1143,11 @@ pub fn parse_pattern(p: inout P, ctx: inout diag.Ctx) -> ast.Pat {
     }
     if (at_kw(p, "true") || at_kw(p, "false")) {
         let expr = parse_primary(inout p, inout ctx, false);
-        var pat = ast.new_pat("lit", start.line, start.col);
+        var pat = ast.new_pat("lit", start.start, start.end, start.line, start.col);
         pat.value = expr;
         return pat;
     }
-    var pat = ast.new_pat("path", start.line, start.col);
+    var pat = ast.new_pat("path", start.start, start.end, start.line, start.col);
     let first = expect_ident(inout p, inout ctx, "pattern");
     pat.names.push(first);
     while (at_op(p, ".")) {
@@ -1075,10 +1162,12 @@ pub fn parse_pattern(p: inout P, ctx: inout diag.Ctx) -> ast.Pat {
             pat.fields.push(name);
             if (eat_op(inout p, ":")) {
                 pat.subs.push(parse_pattern(inout p, inout ctx));
+                pat.flags.push("explicit");
             } else {
-                var bind = ast.new_pat("bind", ftok.line, ftok.col);
+                var bind = ast.new_pat("bind", ftok.start, ftok.end, ftok.line, ftok.col);
                 bind.text = name;
                 pat.subs.push(bind);
+                pat.flags.push("shorthand");
             }
             require_comma(inout p, inout ctx);
         }
@@ -1144,6 +1233,22 @@ fn right_assoc(op: Text) -> bool {
 }
 
 pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool) -> ast.Ex {
+    let first = p.pos;
+    var node = parse_expr_prec(inout p, inout ctx, min_prec, contract);
+    if (first < p.toks.len()) {
+        let a = p.toks.get(first) ?? eof_token();
+        node.start = a.start;
+        var last = first;
+        if (p.pos > first) {
+            last = p.pos - 1;
+        }
+        let b = p.toks.get(last) ?? a;
+        node.end = b.end;
+    }
+    return node;
+}
+
+fn parse_expr_prec(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool) -> ast.Ex {
     var left = parse_prefix(inout p, inout ctx, contract);
     while (!at_eof(p)) {
         if (at_kw(p, "as")) {
@@ -1159,7 +1264,7 @@ pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool
                 kind = "as!";
             }
             let target = parse_type(inout p, inout ctx);
-            var cast = ast.new_ex("cast", left.line, left.col);
+            var cast = ast.new_ex("cast", left.start, left.end, left.line, left.col);
             cast.op = kind;
             cast.text = target;
             cast.kids.push(left);
@@ -1173,7 +1278,7 @@ pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool
             }
             advance(inout p);
             let target = parse_type(inout p, inout ctx);
-            var check = ast.new_ex("is", left.line, left.col);
+            var check = ast.new_ex("is", left.start, left.end, left.line, left.col);
             check.text = target;
             check.kids.push(left);
             left = check;
@@ -1186,7 +1291,7 @@ pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool
             }
             advance(inout p);
             let right = parse_expr(inout p, inout ctx, prec, true);
-            var expr = ast.new_ex("binary", left.line, left.col);
+            var expr = ast.new_ex("binary", left.start, left.end, left.line, left.col);
             expr.op = "implies";
             expr.kids.push(left);
             expr.kids.push(right);
@@ -1205,7 +1310,7 @@ pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool
         advance(inout p);
         if (op == ".." || op == "..=") {
             let right = parse_expr(inout p, inout ctx, prec + 1, contract);
-            var expr = ast.new_ex("range", left.line, left.col);
+            var expr = ast.new_ex("range", left.start, left.end, left.line, left.col);
             expr.op = op;
             expr.kids.push(left);
             expr.kids.push(right);
@@ -1217,7 +1322,7 @@ pub fn parse_expr(p: inout P, ctx: inout diag.Ctx, min_prec: i64, contract: bool
             next_min = prec;
         }
         let right = parse_expr(inout p, inout ctx, next_min, contract);
-        var expr = ast.new_ex("binary", left.line, left.col);
+        var expr = ast.new_ex("binary", left.start, left.end, left.line, left.col);
         expr.op = op;
         expr.kids.push(left);
         expr.kids.push(right);
@@ -1231,7 +1336,7 @@ fn parse_prefix(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     if (tok.kind == "op" && (tok.text == "!" || tok.text == "-" || tok.text == "&")) {
         advance(inout p);
         let operand = parse_prefix(inout p, inout ctx, contract);
-        var expr = ast.new_ex("unary", tok.line, tok.col);
+        var expr = ast.new_ex("unary", tok.start, tok.end, tok.line, tok.col);
         expr.op = tok.text;
         expr.kids.push(operand);
         return expr;
@@ -1239,7 +1344,7 @@ fn parse_prefix(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     if (at_kw(p, "try") || at_kw(p, "await")) {
         advance(inout p);
         let operand = parse_prefix(inout p, inout ctx, contract);
-        var expr = ast.new_ex("unary", tok.line, tok.col);
+        var expr = ast.new_ex("unary", tok.start, tok.end, tok.line, tok.col);
         expr.op = tok.text;
         expr.kids.push(operand);
         return expr;
@@ -1249,20 +1354,30 @@ fn parse_prefix(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
 
 fn parse_call_args(p: inout P, ctx: inout diag.Ctx, contract: bool, callee: ast.Ex) -> ast.Ex {
     advance(inout p);
-    var expr = ast.new_ex("call", callee.line, callee.col);
+    var expr = ast.new_ex("call", callee.start, callee.end, callee.line, callee.col);
     expr.kids.push(callee);
     while (!at_eof(p) && !at_op(p, ")")) {
         var mode = "";
+        var mode_tok = peek(p);
+        var has_mode = false;
         if (at_kw(p, "inout") || at_kw(p, "take")) {
-            mode = advance(inout p).text;
+            mode_tok = advance(inout p);
+            mode = mode_tok.text;
+            has_mode = true;
         }
-        expr.args.push(parse_expr(inout p, inout ctx, 0, contract));
+        var arg = parse_expr(inout p, inout ctx, 0, contract);
+        if (has_mode) {
+            arg.head_start = mode_tok.start;
+            arg.head_end = mode_tok.end;
+        }
+        expr.args.push(arg);
         expr.modes.push(mode);
         if (!eat_op(inout p, ",")) {
             break;
         }
     }
     expect_op(inout p, inout ctx, ")");
+    expr.end = prev_end(p);
     return expr;
 }
 
@@ -1270,7 +1385,7 @@ fn parse_index(p: inout P, ctx: inout diag.Ctx, contract: bool, base: ast.Ex) ->
     advance(inout p);
     let index = parse_expr(inout p, inout ctx, 0, contract);
     expect_op(inout p, inout ctx, "]");
-    var expr = ast.new_ex("index", base.line, base.col);
+    var expr = ast.new_ex("index", base.start, base.end, base.line, base.col);
     expr.kids.push(base);
     expr.kids.push(index);
     return expr;
@@ -1278,13 +1393,13 @@ fn parse_index(p: inout P, ctx: inout diag.Ctx, contract: bool, base: ast.Ex) ->
 
 fn parse_struct_init(p: inout P, ctx: inout diag.Ctx, contract: bool, base: ast.Ex) -> ast.Ex {
     advance(inout p);
-    var expr = ast.new_ex("struct_init", base.line, base.col);
+    var expr = ast.new_ex("struct_init", base.start, base.end, base.line, base.col);
     if (base.kind == "path") {
         for (seg in base.names) {
             expr.names.push(seg);
         }
     } else {
-        diag.error(inout ctx, "E0001", "struct literal requires a type path", p.file, base.line, base.col);
+        diag.error(inout ctx, "E0001", "struct literal requires a type path", p.file, base.start, base.end, base.line, base.col);
     }
     while (!at_eof(p) && !at_op(p, "}")) {
         let name = expect_ident(inout p, inout ctx, "field name");
@@ -1315,10 +1430,12 @@ fn parse_postfix(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
             let name = expect_ident(inout p, inout ctx, "field or method name");
             if (expr.kind == "path") {
                 expr.names.push(name);
+                expr.end = prev_end(p);
             } else {
-                var field = ast.new_ex("field", expr.line, expr.col);
+                var field = ast.new_ex("field", expr.start, expr.end, expr.line, expr.col);
                 field.op = name;
                 field.kids.push(expr);
+                field.end = prev_end(p);
                 expr = field;
             }
             continue;
@@ -1326,10 +1443,11 @@ fn parse_postfix(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
         if (at_op(p, "?.")) {
             advance(inout p);
             let name = expect_ident(inout p, inout ctx, "field or method name");
-            var field = ast.new_ex("field", expr.line, expr.col);
+            var field = ast.new_ex("field", expr.start, expr.end, expr.line, expr.col);
             field.op = name;
             field.aux = "optional";
             field.kids.push(expr);
+            field.end = prev_end(p);
             expr = field;
             continue;
         }
@@ -1387,7 +1505,7 @@ fn int_value(raw: Text) -> i64 {
 }
 
 fn parse_fstring(p: inout P, ctx: inout diag.Ctx, tok: lexer.Token) -> ast.Ex {
-    var expr = ast.new_ex("fstring", tok.line, tok.col);
+    var expr = ast.new_ex("fstring", tok.start, tok.end, tok.line, tok.col);
     let bytes = tok.text.bytes();
     var literal = Bytes.new();
     var i: usize = 0;
@@ -1442,20 +1560,21 @@ fn parse_fstring(p: inout P, ctx: inout diag.Ctx, tok: lexer.Token) -> ast.Ex {
                 j += 1;
             }
             if (depth != 0) {
-                diag.error(inout ctx, "E0004", "unterminated interpolation hole", p.file, tok.line, tok.col);
+                diag.error(inout ctx, "E0004", "unterminated interpolation hole", p.file, tok.start, tok.end, tok.line, tok.col);
                 break;
             }
             let hole = slice_text_bytes(tok.text, i + 1, j);
             let hole_toks = lexer.tokenize(hole, p.file, inout ctx);
             var adjusted: List[lexer.Token] = List.new();
             for (item in hole_toks) {
-                adjusted.push(lexer.Token { kind: item.kind, text: item.text, line: tok.line, col: item.col + tok.col + 2 + i, start: item.start, end: item.end });
+                let base = tok.start + i + 3;
+                adjusted.push(lexer.Token { kind: item.kind, text: item.text, line: tok.line, col: item.col + tok.col + 2 + i, start: item.start + base, end: item.end + base });
             }
-            var sub = P { toks: adjusted, pos: 0, file: p.file };
+            var sub = P { toks: adjusted, pos: 0, file: p.file, source: p.source };
             let inner = parse_expr(inout sub, inout ctx, 0, false);
             if (!at_eof(sub)) {
                 let bad = peek(sub);
-                diag.error(inout ctx, "E0001", "unexpected token in interpolation", p.file, bad.line, bad.col);
+                diag.error(inout ctx, "E0001", "unexpected token in interpolation", p.file, bad.start, bad.end, bad.line, bad.col);
             }
             expr.holes.push(inner);
             i = j + 1;
@@ -1488,15 +1607,15 @@ fn slice_text_bytes(source: Text, start: usize, end: usize) -> Text {
 
 fn parse_if(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     let start = advance(inout p);
-    var expr = ast.new_ex("if", start.line, start.col);
+    var expr = ast.new_ex("if", start.start, start.end, start.line, start.col);
     if (!expect_op(inout p, inout ctx, "(")) {
         let tok = peek(p);
-        diag.error(inout ctx, "E0003", "`if` condition must be parenthesized", p.file, tok.line, tok.col);
+        diag.error(inout ctx, "E0003", "`if` condition must be parenthesized", p.file, tok.start, tok.end, tok.line, tok.col);
     }
     let cond = parse_expr(inout p, inout ctx, 0, contract);
     expect_op(inout p, inout ctx, ")");
     let then_stmts = parse_block(inout p, inout ctx);
-    var then_expr = ast.new_ex("block", start.line, start.col);
+    var then_expr = ast.new_ex("block", start.start, start.end, start.line, start.col);
     then_expr.stmts = then_stmts;
     expr.kids.push(cond);
     expr.kids.push(then_expr);
@@ -1506,7 +1625,7 @@ fn parse_if(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
             expr.kids.push(parse_if(inout p, inout ctx, contract));
         } else {
             let other_stmts = parse_block(inout p, inout ctx);
-            var other_expr = ast.new_ex("block", start.line, start.col);
+            var other_expr = ast.new_ex("block", start.start, start.end, start.line, start.col);
             other_expr.stmts = other_stmts;
             expr.kids.push(other_expr);
         }
@@ -1516,7 +1635,7 @@ fn parse_if(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
 
 fn parse_match(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     let start = advance(inout p);
-    var expr = ast.new_ex("match", start.line, start.col);
+    var expr = ast.new_ex("match", start.start, start.end, start.line, start.col);
     expect_op(inout p, inout ctx, "(");
     if (at_kw(p, "take")) {
         advance(inout p);
@@ -1525,8 +1644,8 @@ fn parse_match(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     expect_op(inout p, inout ctx, ")");
     expect_op(inout p, inout ctx, "{");
     while (!at_eof(p) && !at_op(p, "}")) {
-        let arm_unit = ast.new_ex("unit", start.line, start.col);
-        var arm = ast.Arm { pat: ast.new_pat("wild", start.line, start.col), guard: arm_unit, body: arm_unit };
+        let arm_unit = ast.new_ex("unit", start.start, start.end, start.line, start.col);
+        var arm = ast.Arm { pat: ast.new_pat("wild", start.start, start.end, start.line, start.col), guard: arm_unit, body: arm_unit };
         arm.pat = parse_pattern(inout p, inout ctx);
         if (at_kw(p, "if")) {
             advance(inout p);
@@ -1546,15 +1665,19 @@ fn parse_match(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
 fn parse_unsafe(p: inout P, ctx: inout diag.Ctx, _contract: bool) -> ast.Ex {
     let start = advance(inout p);
     let tok = peek(p);
+    var reason = "";
     if (tok.kind == "str") {
+        reason = tok.text;
         advance(inout p);
     } else {
-        diag.error(inout ctx, "E0602", "unsafe block requires a reason string", p.file, tok.line, tok.col);
+        diag.error(inout ctx, "E0602", "unsafe block requires a reason string", p.file, tok.start, tok.end, tok.line, tok.col);
     }
     let body = parse_block(inout p, inout ctx);
-    var expr = ast.new_ex("block", start.line, start.col);
+    var expr = ast.new_ex("block", start.start, start.end, start.line, start.col);
     expr.stmts = body;
     expr.aux = "unsafe";
+    expr.text = reason;
+    expr.end = prev_end(p);
     return expr;
 }
 
@@ -1581,7 +1704,7 @@ fn parse_closure(p: inout P, ctx: inout diag.Ctx, move_closure: bool) -> ast.Ex 
         }
         expect_op(inout p, inout ctx, "|");
     }
-    var expr = ast.new_ex("closure", start.line, start.col);
+    var expr = ast.new_ex("closure", start.start, start.end, start.line, start.col);
     for (name in params) {
         expr.names.push(name);
     }
@@ -1603,26 +1726,26 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     let tok = peek(p);
     if (tok.kind == "int") {
         advance(inout p);
-        var expr = ast.new_ex("int", tok.line, tok.col);
+        var expr = ast.new_ex("int", tok.start, tok.end, tok.line, tok.col);
         expr.text = tok.text;
         expr.value = int_value(tok.text);
         return expr;
     }
     if (tok.kind == "float") {
         advance(inout p);
-        var expr = ast.new_ex("float", tok.line, tok.col);
+        var expr = ast.new_ex("float", tok.start, tok.end, tok.line, tok.col);
         expr.text = tok.text;
         return expr;
     }
     if (tok.kind == "str") {
         advance(inout p);
-        var expr = ast.new_ex("text", tok.line, tok.col);
+        var expr = ast.new_ex("text", tok.start, tok.end, tok.line, tok.col);
         expr.text = tok.text;
         return expr;
     }
     if (tok.kind == "char") {
         advance(inout p);
-        var expr = ast.new_ex("char", tok.line, tok.col);
+        var expr = ast.new_ex("char", tok.start, tok.end, tok.line, tok.col);
         expr.text = tok.text;
         return expr;
     }
@@ -1632,7 +1755,7 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     }
     if (tok.kind == "kw" && (tok.text == "true" || tok.text == "false")) {
         advance(inout p);
-        var expr = ast.new_ex("bool", tok.line, tok.col);
+        var expr = ast.new_ex("bool", tok.start, tok.end, tok.line, tok.col);
         if (tok.text == "true") {
             expr.value = 1;
         }
@@ -1640,7 +1763,7 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     }
     if (at_kw(p, "self")) {
         advance(inout p);
-        var expr = ast.new_ex("path", tok.line, tok.col);
+        var expr = ast.new_ex("path", tok.start, tok.end, tok.line, tok.col);
         expr.names.push("self");
         return expr;
     }
@@ -1665,11 +1788,14 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
         if (at_op(p, "(")) {
             skip_balanced(inout p, inout ctx, "(", ")");
         }
-        return ast.new_ex("asm", start.line, start.col);
+        let end = prev_end(p);
+        var expr = ast.new_ex("asm", start.start, end, start.line, start.col);
+        expr.text = slice_text_bytes(p.source, start.start, end);
+        return expr;
     }
     if (at_op(p, "{")) {
         let body = parse_block(inout p, inout ctx);
-        var expr = ast.new_ex("block", tok.line, tok.col);
+        var expr = ast.new_ex("block", tok.start, tok.end, tok.line, tok.col);
         expr.stmts = body;
         return expr;
     }
@@ -1677,11 +1803,11 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
         advance(inout p);
         if (at_op(p, ")")) {
             advance(inout p);
-            return ast.new_ex("unit", tok.line, tok.col);
+            return ast.new_ex("unit", tok.start, tok.end, tok.line, tok.col);
         }
         let first = parse_expr(inout p, inout ctx, 0, contract);
         if (at_op(p, ",")) {
-            var expr = ast.new_ex("tuple", tok.line, tok.col);
+            var expr = ast.new_ex("tuple", tok.start, tok.end, tok.line, tok.col);
             expr.args.push(first);
             while (at_op(p, ",")) {
                 advance(inout p);
@@ -1694,13 +1820,13 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
             return expr;
         }
         expect_op(inout p, inout ctx, ")");
-        var paren = ast.new_ex("paren", tok.line, tok.col);
+        var paren = ast.new_ex("paren", tok.start, tok.end, tok.line, tok.col);
         paren.kids.push(first);
         return paren;
     }
     if (at_op(p, "[")) {
         advance(inout p);
-        var expr = ast.new_ex("array", tok.line, tok.col);
+        var expr = ast.new_ex("array", tok.start, tok.end, tok.line, tok.col);
         while (!at_eof(p) && !at_op(p, "]")) {
             expr.args.push(parse_expr(inout p, inout ctx, 0, contract));
             if (!eat_op(inout p, ",")) {
@@ -1712,21 +1838,21 @@ fn parse_primary(p: inout P, ctx: inout diag.Ctx, contract: bool) -> ast.Ex {
     }
     if (tok.kind == "ident") {
         advance(inout p);
-        var expr = ast.new_ex("path", tok.line, tok.col);
+        var expr = ast.new_ex("path", tok.start, tok.end, tok.line, tok.col);
         expr.names.push(tok.text);
         return expr;
     }
     if (tor_kw_unknown(tok)) {
         advance(inout p);
-        var expr = ast.new_ex("path", tok.line, tok.col);
+        var expr = ast.new_ex("path", tok.start, tok.end, tok.line, tok.col);
         expr.names.push(tok.text);
         return expr;
     }
-    diag.error(inout ctx, "E0001", f"expected an expression, found `{tok.text}`", p.file, tok.line, tok.col);
+    diag.error(inout ctx, "E0001", f"expected an expression, found `{tok.text}`", p.file, tok.start, tok.end, tok.line, tok.col);
     if (!at_eof(p)) {
         advance(inout p);
     }
-    return ast.new_ex("path", tok.line, tok.col);
+    return ast.new_ex("path", tok.start, tok.end, tok.line, tok.col);
 }
 
 fn tor_kw_unknown(tok: lexer.Token) -> bool {

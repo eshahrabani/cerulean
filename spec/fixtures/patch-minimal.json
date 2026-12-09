@@ -1,0 +1,65 @@
+{
+  "applied": true,
+  "authority": {
+    "added": {},
+    "declared": {},
+    "policy_ok": true,
+    "removed": {}
+  },
+  "base": {
+    "program_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "symbols": {
+      "contracts.withdraw": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "change_hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "checks": {
+    "caps": true,
+    "contracts": true,
+    "fmt": true,
+    "names": true,
+    "ownership": true,
+    "parse": true,
+    "policy": true,
+    "tests": true,
+    "types": true
+  },
+  "diagnostics": [],
+  "edits": [
+    {
+      "end": 226,
+      "file": "contracts.ceru",
+      "replacement": "amount",
+      "start": 214
+    }
+  ],
+  "intent": "Add an overdraft guard",
+  "obligations": {
+    "changed": [],
+    "declared": [],
+    "reason": ""
+  },
+  "ok": true,
+  "result": {
+    "program_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "symbols": {
+      "contracts.withdraw": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "schema": "cerulean.patch.v1",
+  "target": "x86_64-unknown-linux-gnu",
+  "tests": [
+    {
+      "name": "withdraw rejects overdraft",
+      "seed": null,
+      "status": "passed",
+      "test_hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "witness_hash": null
+    }
+  ],
+  "toolchain": "cerulean 0.1.0",
+  "trust": {
+    "added": [],
+    "declared": []
+  }
+}

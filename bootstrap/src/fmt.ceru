@@ -4,6 +4,8 @@ module fmt;
 // token-free: it removes trailing whitespace, expands leading tabs, and
 // normalizes the final newline without touching comments, strings, or raw
 // foreign code.  The reference formatter remains the oracle for full layout.
+import fmtfull;
+import diag;
 import std.text;
 
 fn trim_line_end(value: Text) -> Text {
@@ -172,7 +174,7 @@ fn json_list(values: List[Text]) -> Text {
     return f"[{out}]";
 }
 
-pub fn run(caps: Caps, paths: List[Text], check: bool, json_mode: bool) -> Result[(), ParseError] {
+pub fn run(caps: Caps, paths: List[Text], check: bool, json_mode: bool) -> Result[Text, ParseError] {
     var files: List[Text] = List.new();
     for (entry in paths) {
         if (entry.ends_with(".ceru")) {
@@ -199,7 +201,12 @@ pub fn run(caps: Caps, paths: List[Text], check: bool, json_mode: bool) -> Resul
                 return Err(ParseError { message: f"cannot read `{file}`: {error.message}" });
             },
         };
-        let formatted = format_text(source);
+        var ctx = diag.new_ctx();
+        let formatted = fmtfull.format_source(source, file, "", inout ctx);
+        if (ctx.failed) {
+            eprint(diag.render(ctx));
+            return Ok("parse_error");
+        }
         if (formatted == source) {
             continue;
         }
@@ -229,7 +236,7 @@ pub fn run(caps: Caps, paths: List[Text], check: bool, json_mode: bool) -> Resul
         }
     }
     if (check && !changed.is_empty()) {
-        return Err(ParseError { message: "source is not canonically formatted" });
+        return Ok("unformatted");
     }
-    return Ok(());
+    return Ok("ok");
 }

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/identity-v1.json",
+  "title": "Cerulean semantic identity v1",
+  "description": "Normative schema for `ceru identity --json` (spec chapter 18).",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "toolchain",
+    "target",
+    "program_hash",
+    "artifact_hash",
+    "symbols",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "cerulean.identity.v1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "toolchain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "program_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "artifact_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "symbols": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/hash"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullable_hash": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

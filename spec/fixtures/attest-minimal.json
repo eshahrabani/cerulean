@@ -1,0 +1,71 @@
+{
+  "artifact_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "attestation_hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "capabilities": {},
+  "checks": {
+    "caps": true,
+    "contracts": true,
+    "fmt": true,
+    "names": true,
+    "ownership": true,
+    "parse": true,
+    "policy": true,
+    "tests": true,
+    "types": true
+  },
+  "contracts": {
+    "counterexamples": 0,
+    "proved": 1,
+    "results": [
+      {
+        "clause": "requires",
+        "function": "contracts.withdraw",
+        "status": "proved"
+      }
+    ],
+    "unknown": 0
+  },
+  "diagnostics": [],
+  "foreign": [
+    {
+      "abi": "C",
+      "functions": [
+        "puts"
+      ],
+      "symbol": "libc"
+    }
+  ],
+  "lockfile_hash": "",
+  "ok": true,
+  "policy": {
+    "deny": [],
+    "least_authority": false,
+    "ok": true
+  },
+  "schema": "cerulean.attest.v1",
+  "seed": 0,
+  "source_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "symbols": {
+    "contracts.withdraw": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "target": "x86_64-unknown-linux-gnu",
+  "tests": [
+    {
+      "name": "withdraw rejects overdraft",
+      "seed": null,
+      "status": "passed",
+      "test_hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "witness_hash": null
+    }
+  ],
+  "toolchain": "cerulean 0.1.0",
+  "unsafe": [
+    {
+      "end": 0,
+      "file": "ffi_c.ceru",
+      "function": "ffi_c.call_puts",
+      "reason": "foreign call",
+      "start": 0
+    }
+  ]
+}

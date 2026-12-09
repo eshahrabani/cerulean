@@ -169,6 +169,22 @@ Required:
 - `ceru run` and `ceru test` refuse ill-typed safe code;
 - `ceru checkpoint` only after a green verify.
 
+Proof-carrying change protocol (chapter [18](18-agent-trust.md)):
+
+- `ceru identity --json` validates against `identity.schema.json` and is
+  byte-identical across runs;
+- `ceru slice --json` validates against `slice.schema.json`, and every document
+  with `complete: true` has been recompiled standalone with a preserved target
+  interface hash;
+- `ceru patch --json` validates against `patch.schema.json` and rejects every
+  case listed in §18.4: stale base, missing symbol hash, undeclared capability or
+  trust addition, policy denial, undeclared contract/API/test change, declared
+  change that did not occur, overlapping or out-of-range edits, non-canonical
+  result, and malformed document; an applied patch writes all edits or none;
+- `ceru attest --json` validates against `attest.schema.json`, is deterministic,
+  and `ceru attest --verify` rejects a tampered document with `E0906`;
+- trust documents contain no timestamps, durations, or absolute paths.
+
 Tests:
 
 - schema validation of every fixture;
@@ -179,7 +195,14 @@ Tests:
 - impact inclusion of callers/tests/capability changes;
 - valid-next grammar/type/borrow state;
 - checkpoint/restore refusal on dirty or failed state;
-- one-command verify with per-phase results.
+- one-command verify with per-phase results;
+- schema validation of identity, slice, patch, and attest fixtures;
+- stale-base and missing-symbol-hash rejection;
+- undeclared and declared authority deltas, including policy denial;
+- undeclared and declared contract changes and removed tests;
+- malformed, overlapping, out-of-range, and non-canonical patch rejection;
+- slice completeness, budget behavior, and non-empty `--out` refusal;
+- attestation determinism, tamper detection, and red-tree refusal.
 
 ### Level 7 — Ecosystem and media
 

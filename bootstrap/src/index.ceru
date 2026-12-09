@@ -31,19 +31,19 @@ pub fn build(prog: ast.Program) -> Index {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         var fi: usize = 0;
         while (fi < mod.fns.len()) {
-            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
             idx.fns.push(new_sym(f"{mod.name}.{decl.name}", mi, fi, ""));
             fi += 1;
         }
         var ff: usize = 0;
         while (ff < mod.foreigns.len()) {
-            let fdecl = mod.foreigns.get(ff) ?? ast.new_foreign("", "", 0, 0);
+            let fdecl = mod.foreigns.get(ff) ?? ast.new_foreign("", "", 0, 0, 0, 0);
             var ffi: usize = 0;
             while (ffi < fdecl.fns.len()) {
-                let decl = fdecl.fns.get(ffi) ?? ast.new_fn("", 0, 0);
+                let decl = fdecl.fns.get(ffi) ?? ast.new_fn("", 0, 0, 0, 0);
                 var at: usize = 0;
                 while (at < mod.fns.len()) {
-                    let candidate = mod.fns.get(at) ?? ast.new_fn("", 0, 0);
+                    let candidate = mod.fns.get(at) ?? ast.new_fn("", 0, 0, 0, 0);
                     if (candidate.name == decl.name) {
                         let key = f"{mod.name}.{fdecl.name}.{decl.name}";
                         if (find(idx.fns, key) < 0) {
@@ -58,23 +58,23 @@ pub fn build(prog: ast.Program) -> Index {
         }
         var ci: usize = 0;
         while (ci < mod.consts.len()) {
-            let decl = mod.consts.get(ci) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0), 0, 0);
+            let decl = mod.consts.get(ci) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
             idx.consts.push(new_sym(f"{mod.name}.{decl.name}", mi, ci, ""));
             ci += 1;
         }
         var si: usize = 0;
         while (si < mod.structs.len()) {
-            let decl = mod.structs.get(si) ?? ast.new_struct("", 0, 0);
+            let decl = mod.structs.get(si) ?? ast.new_struct("", 0, 0, 0, 0);
             idx.structs.push(new_sym(f"{mod.name}.{decl.name}", mi, si, ""));
             si += 1;
         }
         var ei: usize = 0;
         while (ei < mod.enums.len()) {
-            let decl = mod.enums.get(ei) ?? ast.new_enum("", 0, 0);
+            let decl = mod.enums.get(ei) ?? ast.new_enum("", 0, 0, 0, 0);
             idx.enums.push(new_sym(f"{mod.name}.{decl.name}", mi, ei, ""));
             var vi: usize = 0;
             while (vi < decl.variants.len()) {
-                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0);
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
                 idx.variants.push(new_sym(f"{mod.name}.{decl.name}.{variant.name}", mi, ei, variant.name));
                 vi += 1;
             }

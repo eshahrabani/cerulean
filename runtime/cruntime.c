@@ -1701,6 +1701,22 @@ int cr_is_variant(CrValue value, const char *variant) {
     return value.tag == CR_OBJ && strcmp(value.u.obj->variant, variant) == 0;
 }
 
+int cr_is_builtin(CrValue value, const char *name) {
+    if (value.tag == CR_UNKNOWN) return strcmp(value.u.unknown.tag, name) == 0;
+    if (strcmp(name, "Bool") == 0) return value.tag == CR_BOOL;
+    if (strcmp(name, "Int") == 0) return value.tag == CR_INT;
+    if (strcmp(name, "Float") == 0) return value.tag == CR_FLOAT;
+    if (strcmp(name, "Text") == 0) return value.tag == CR_TEXT;
+    if (strcmp(name, "Bytes") == 0) return value.tag == CR_BYTES;
+    if (strcmp(name, "Unit") == 0) return value.tag == CR_UNIT;
+    return 0;
+}
+
+CrValue cr_builtin_payload(CrValue value) {
+    if (value.tag == CR_UNKNOWN) return *value.u.unknown.payload;
+    return value;
+}
+
 CrValue cr_unknown_payload(CrValue value) {
     if (value.tag != CR_UNKNOWN) cr_fail("R0007", "value is not an unknown");
     return value.u.unknown.payload ? *value.u.unknown.payload : cr_unit();

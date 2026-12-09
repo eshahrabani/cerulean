@@ -27,6 +27,7 @@ class CheckOptions:
     max_errors: int | None = None
     promote_warnings: bool = False
     manifest_path: str | None = None
+    validate_lock: bool = True
 
 
 @dataclass
@@ -115,7 +116,7 @@ def analyze(paths: list[str], options: CheckOptions | None = None) -> CheckOutco
     if manifest_path:
         from .manifest import ManifestError, load_manifest, resolve
         try:
-            manifest = resolve(load_manifest(manifest_path))
+            manifest = resolve(load_manifest(manifest_path), validate_lock=options.validate_lock)
             package_roots = [str(root) for root in manifest.roots[1:]]
             features.update(manifest.manifest.features)
             deny.update(manifest.manifest.deny)

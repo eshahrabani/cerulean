@@ -144,7 +144,7 @@ class Loader:
         # It is searched only when a user module imports a `std.*` module; it
         # is never silently injected into the program graph.
         stdlib_env = os.environ.get("CERULEAN_STDLIB")
-        stdlib_root = Path(stdlib_env).resolve() if stdlib_env else Path(__file__).resolve().parents[2] / "stdlib"
+        stdlib_root = Path(stdlib_env).resolve() if stdlib_env else Path(__file__).resolve().parents[3] / "stdlib"
         if stdlib_root.is_dir():
             self.roots.append(stdlib_root)
         files: list[Path] = []

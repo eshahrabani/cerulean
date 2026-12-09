@@ -1,0 +1,959 @@
+module prover;
+
+// Linear-arithmetic contract prover over the bootstrap AST: linear integer
+// expressions, comparisons, boolean connectives, implies, and straight-line
+// bodies. Unsupported constructs are unknown, never proved.
+
+import ast;
+import rat;
+
+pub struct Term {
+    pub name: Text,
+    pub coeff: rat.Rat,
+}
+
+pub struct Lin {
+    pub constant: rat.Rat,
+    pub terms: List[Term],
+}
+
+pub struct Atom {
+    pub op: Text,
+    pub left: Lin,
+    pub right: Lin,
+}
+
+pub struct Formula {
+    pub kind: Text,
+    pub value: bool,
+    pub atom: Atom,
+    pub kids: List[Formula],
+}
+
+pub struct Binding {
+    pub name: Text,
+    pub value: Lin,
+}
+
+pub struct Branch {
+    pub atoms: List[Atom],
+}
+
+pub struct Constraint {
+    pub coeffs: List[Term],
+    pub bound: rat.Rat,
+    pub strict: bool,
+}
+
+pub struct LinResult {
+    pub ok: bool,
+    pub value: Lin,
+    pub reason: Text,
+}
+
+pub struct FormulaResult {
+    pub ok: bool,
+    pub value: Formula,
+    pub reason: Text,
+}
+
+pub struct Symbolic {
+    pub supported: bool,
+    pub reason: Text,
+    pub requires_list: List[Formula],
+    pub ensures_list: List[Formula],
+    pub has_return: bool,
+    pub returned: Lin,
+}
+
+pub struct Exec {
+    pub ok: bool,
+    pub reason: Text,
+    pub has_return: bool,
+    pub returned: Lin,
+}
+
+pub struct ProofResult {
+    pub function: Text,
+    pub clause: Text,
+    pub status: Text,
+    pub reason: Text,
+    pub has_witness: bool,
+    pub witness_names: List[Text],
+    pub witness_values: List[rat.Rat],
+}
+
+pub fn empty_lin() -> Lin {
+    return Lin { constant: rat.zero(), terms: List.new() };
+}
+
+fn empty_atom() -> Atom {
+    return Atom { op: "<=", left: empty_lin(), right: empty_lin() };
+}
+
+fn empty_formula() -> Formula {
+    return Formula { kind: "const", value: true, atom: empty_atom(), kids: List.new() };
+}
+
+fn formula_true() -> Formula {
+    return Formula { kind: "const", value: true, atom: empty_atom(), kids: List.new() };
+}
+
+fn formula_false() -> Formula {
+    return Formula { kind: "const", value: false, atom: empty_atom(), kids: List.new() };
+}
+
+fn term_index(terms: List[Term], name: Text) -> usize {
+    var i: usize = 0;
+    while (i < terms.len()) {
+        if ((terms.get(i) ?? Term { name: "", coeff: rat.zero() }).name == name) {
+            return i;
+        }
+        i += 1;
+    }
+    return terms.len();
+}
+
+fn coeff_of(terms: List[Term], name: Text) -> rat.Rat {
+    let at = term_index(terms, name);
+    if (at < terms.len()) {
+        return (terms.get(at) ?? Term { name: "", coeff: rat.zero() }).coeff;
+    }
+    return rat.zero();
+}
+
+fn add_coeff(terms: inout List[Term], name: Text, delta: rat.Rat) {
+    let at = term_index(terms, name);
+    if (at < terms.len()) {
+        let existing = terms.get(at) ?? Term { name: name, coeff: rat.zero() };
+        let value = rat.add(existing.coeff, delta);
+        if (rat.is_zero(value)) {
+            terms.remove(at);
+        } else {
+            terms.set(at, Term { name: name, coeff: value });
+        }
+        return;
+    }
+    if (!rat.is_zero(delta)) {
+        var place = terms.len();
+        var i: usize = 0;
+        while (i < terms.len()) {
+            if (name < (terms.get(i) ?? Term { name: name, coeff: rat.zero() }).name) {
+                place = i;
+                break;
+            }
+            i += 1;
+        }
+        terms.insert(place, Term { name: name, coeff: delta });
+    }
+}
+
+pub fn lin_var(name: Text) -> Lin {
+    var terms: List[Term] = List.new();
+    terms.push(Term { name: name, coeff: rat.from_int(1) });
+    return Lin { constant: rat.zero(), terms: terms };
+}
+
+pub fn lin_add(a: Lin, b: Lin) -> Lin {
+    var terms: List[Term] = List.new();
+    for (term in a.terms) {
+        add_coeff(inout terms, term.name, term.coeff);
+    }
+    for (term in b.terms) {
+        add_coeff(inout terms, term.name, term.coeff);
+    }
+    return Lin { constant: rat.add(a.constant, b.constant), terms: terms };
+}
+
+pub fn lin_neg(a: Lin) -> Lin {
+    var terms: List[Term] = List.new();
+    for (term in a.terms) {
+        terms.push(Term { name: term.name, coeff: rat.neg(term.coeff) });
+    }
+    return Lin { constant: rat.neg(a.constant), terms: terms };
+}
+
+pub fn lin_sub(a: Lin, b: Lin) -> Lin {
+    return lin_add(a, lin_neg(b));
+}
+
+pub fn lin_scale(a: Lin, factor: rat.Rat) -> Lin {
+    var terms: List[Term] = List.new();
+    for (term in a.terms) {
+        let value = rat.mul(term.coeff, factor);
+        if (!rat.is_zero(value)) {
+            terms.push(Term { name: term.name, coeff: value });
+        }
+    }
+    return Lin { constant: rat.mul(a.constant, factor), terms: terms };
+}
+
+fn lin_eval(value: Lin, names: List[Text], values: List[rat.Rat]) -> rat.Rat {
+    var total = value.constant;
+    for (term in value.terms) {
+        var i: usize = 0;
+        var env_value = rat.zero();
+        while (i < names.len()) {
+            if ((names.get(i) ?? "") == term.name) {
+                env_value = values.get(i) ?? rat.zero();
+            }
+            i += 1;
+        }
+        total = rat.add(total, rat.mul(term.coeff, env_value));
+    }
+    return total;
+}
+
+fn atom_make(op: Text, left: Lin, right: Lin) -> Formula {
+    return Formula { kind: "atom", value: false, atom: Atom { op: op, left: left, right: right }, kids: List.new() };
+}
+
+fn formula_and(items: List[Formula]) -> Formula {
+    var flat: List[Formula] = List.new();
+    for (item in items) {
+        if (item.kind == "const") {
+            if (item.value) {
+                continue;
+            }
+            return formula_false();
+        }
+        if (item.kind == "and") {
+            for (kid in item.kids) {
+                flat.push(kid);
+            }
+        } else {
+            flat.push(item);
+        }
+    }
+    if (flat.is_empty()) {
+        return formula_true();
+    }
+    if (flat.len() == 1) {
+        return flat.get(0) ?? formula_true();
+    }
+    return Formula { kind: "and", value: false, atom: empty_atom(), kids: flat };
+}
+
+fn formula_or(items: List[Formula]) -> Formula {
+    var flat: List[Formula] = List.new();
+    for (item in items) {
+        if (item.kind == "const") {
+            if (!item.value) {
+                continue;
+            }
+            return formula_true();
+        }
+        if (item.kind == "or") {
+            for (kid in item.kids) {
+                flat.push(kid);
+            }
+        } else {
+            flat.push(item);
+        }
+    }
+    if (flat.is_empty()) {
+        return formula_false();
+    }
+    if (flat.len() == 1) {
+        return flat.get(0) ?? formula_false();
+    }
+    return Formula { kind: "or", value: false, atom: empty_atom(), kids: flat };
+}
+
+fn formula_not(value: Formula) -> Formula {
+    if (value.kind == "const") {
+        return if (value.value) { formula_false() } else { formula_true() };
+    }
+    if (value.kind == "not") {
+        return value.kids.get(0) ?? formula_false();
+    }
+    if (value.kind == "atom") {
+        let atom = value.atom;
+        if (atom.op == "<=") {
+            return atom_make("<", atom.right, atom.left);
+        }
+        if (atom.op == "<") {
+            return atom_make("<=", atom.right, atom.left);
+        }
+        if (atom.op == "==") {
+            return atom_make("!=", atom.left, atom.right);
+        }
+        return atom_make("==", atom.left, atom.right);
+    }
+    var negated: List[Formula] = List.new();
+    for (kid in value.kids) {
+        negated.push(formula_not(kid));
+    }
+    if (value.kind == "and") {
+        return formula_or(negated);
+    }
+    if (value.kind == "or") {
+        return formula_and(negated);
+    }
+    return formula_false();
+}
+
+fn env_get(env: List[Binding], name: Text) -> LinResult {
+    for (binding in env) {
+        if (binding.name == name) {
+            return LinResult { ok: true, value: binding.value, reason: "" };
+        }
+    }
+    return LinResult { ok: false, value: empty_lin(), reason: name };
+}
+
+fn env_set(env: inout List[Binding], name: Text, value: Lin) {
+    var i: usize = 0;
+    while (i < env.len()) {
+        if ((env.get(i) ?? Binding { name: "", value: empty_lin() }).name == name) {
+            env.set(i, Binding { name: name, value: value });
+            return;
+        }
+        i += 1;
+    }
+    env.push(Binding { name: name, value: value });
+}
+
+
+fn rat_from_decimal(value: Text) -> rat.Rat {
+    let data = value.bytes();
+    var i: usize = 0;
+    var negative = false;
+    if (i < data.len() && (data.get(i) ?? 0) == 45) {
+        negative = true;
+        i += 1;
+    } else if (i < data.len() && (data.get(i) ?? 0) == 43) {
+        i += 1;
+    }
+    var num: i64 = 0;
+    var den: i64 = 1;
+    var after_point = false;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c >= 48 && c <= 57) {
+            let digit = (c as? i64 ?? 0) - 48;
+            num = num * 10 + digit;
+            if (after_point) {
+                den = den * 10;
+            }
+            i += 1;
+            continue;
+        }
+        if (c == 46) {
+            after_point = true;
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if (negative) {
+        num = -num;
+    }
+    return rat.make(num, den);
+}
+
+fn linear(e: ast.Ex, env: List[Binding]) -> LinResult {
+    if (e.kind == "int") {
+        return LinResult { ok: true, value: Lin { constant: rat.from_int(e.value), terms: List.new() }, reason: "" };
+    }
+    if (e.kind == "float") {
+        return LinResult { ok: true, value: Lin { constant: rat_from_decimal(e.text), terms: List.new() }, reason: "" };
+    }
+    if (e.kind == "path" && e.names.len() == 1) {
+        return env_get(env, e.names.get(0) ?? "");
+    }
+    if (e.kind == "unary" && e.op == "-") {
+        let inner = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        if (!inner.ok) {
+            return inner;
+        }
+        return LinResult { ok: true, value: lin_neg(inner.value), reason: "" };
+    }
+    if (e.kind == "binary") {
+        let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        if (!left.ok) {
+            return left;
+        }
+        if (!right.ok) {
+            return right;
+        }
+        if (e.op == "+") {
+            return LinResult { ok: true, value: lin_add(left.value, right.value), reason: "" };
+        }
+        if (e.op == "-") {
+            return LinResult { ok: true, value: lin_sub(left.value, right.value), reason: "" };
+        }
+        if (e.op == "*") {
+            if (!left.value.terms.is_empty() && !right.value.terms.is_empty()) {
+                return LinResult { ok: false, value: empty_lin(), reason: "nonlinear multiplication" };
+            }
+            if (!left.value.terms.is_empty()) {
+                return LinResult { ok: true, value: lin_scale(left.value, right.value.constant), reason: "" };
+            }
+            return LinResult { ok: true, value: lin_scale(right.value, left.value.constant), reason: "" };
+        }
+        if (e.op == "/") {
+            if (!right.value.terms.is_empty() || rat.is_zero(right.value.constant)) {
+                return LinResult { ok: false, value: empty_lin(), reason: "nonlinear division" };
+            }
+            return LinResult { ok: true, value: lin_scale(left.value, rat.div(rat.from_int(1), right.value.constant)), reason: "" };
+        }
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        if (callee.kind == "path" && (callee.names.get(callee.names.len() - 1) ?? "") == "old" && e.args.len() >= 1) {
+            return linear(e.args.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        }
+    }
+    return LinResult { ok: false, value: empty_lin(), reason: e.kind };
+}
+
+fn formula(e: ast.Ex, env: List[Binding]) -> FormulaResult {
+    if (e.kind == "bool") {
+        return FormulaResult { ok: true, value: if (e.value != 0) { formula_true() } else { formula_false() }, reason: "" };
+    }
+    if (e.kind == "unary" && e.op == "!") {
+        let inner = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
+        if (!inner.ok) {
+            return inner;
+        }
+        return FormulaResult { ok: true, value: formula_not(inner.value), reason: "" };
+    }
+    if (e.kind == "binary") {
+        if (e.op == "&&" || e.op == "||" || e.op == "implies") {
+            let left = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
+            let right = formula(e.kids.get(1) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
+            if (!left.ok) {
+                return left;
+            }
+            if (!right.ok) {
+                return right;
+            }
+            var items: List[Formula] = List.new();
+            items.push(left.value);
+            items.push(right.value);
+            if (e.op == "&&") {
+                return FormulaResult { ok: true, value: formula_and(items), reason: "" };
+            }
+            if (e.op == "||") {
+                return FormulaResult { ok: true, value: formula_or(items), reason: "" };
+            }
+            var negated: List[Formula] = List.new();
+            negated.push(formula_not(left.value));
+            negated.push(right.value);
+            return FormulaResult { ok: true, value: formula_or(negated), reason: "" };
+        }
+        if (e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=") {
+            let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+            let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+            if (!left.ok) {
+                return FormulaResult { ok: false, value: formula_false(), reason: left.reason };
+            }
+            if (!right.ok) {
+                return FormulaResult { ok: false, value: formula_false(), reason: right.reason };
+            }
+            if (e.op == ">") {
+                return FormulaResult { ok: true, value: atom_make("<", right.value, left.value), reason: "" };
+            }
+            if (e.op == ">=") {
+                return FormulaResult { ok: true, value: atom_make("<=", right.value, left.value), reason: "" };
+            }
+            return FormulaResult { ok: true, value: atom_make(e.op, left.value, right.value), reason: "" };
+        }
+    }
+    return FormulaResult { ok: false, value: formula_false(), reason: "boolean expression" };
+}
+fn dnf(value: Formula, out: inout List[Branch]) {
+    if (value.kind == "const") {
+        if (value.value) {
+            out.push(Branch { atoms: List.new() });
+        }
+        return;
+    }
+    if (value.kind == "atom") {
+        if (value.atom.op == "!=") {
+            var first: List[Atom] = List.new();
+            first.push(Atom { op: "<", left: value.atom.left, right: value.atom.right });
+            out.push(Branch { atoms: first });
+            var second: List[Atom] = List.new();
+            second.push(Atom { op: "<", left: value.atom.right, right: value.atom.left });
+            out.push(Branch { atoms: second });
+            return;
+        }
+        var atoms: List[Atom] = List.new();
+        atoms.push(value.atom);
+        out.push(Branch { atoms: atoms });
+        return;
+    }
+    if (value.kind == "not") {
+        dnf(formula_not(value.kids.get(0) ?? formula_false()), inout out);
+        return;
+    }
+    if (value.kind == "or") {
+        for (kid in value.kids) {
+            dnf(kid, inout out);
+        }
+        return;
+    }
+    if (value.kind == "and") {
+        var current: List[Branch] = List.new();
+        current.push(Branch { atoms: List.new() });
+        for (kid in value.kids) {
+            var branches: List[Branch] = List.new();
+            dnf(kid, inout branches);
+            var combined: List[Branch] = List.new();
+            for (left in current) {
+                for (right in branches) {
+                    var merged: List[Atom] = List.new();
+                    for (atom in left.atoms) {
+                        merged.push(atom);
+                    }
+                    for (atom in right.atoms) {
+                        merged.push(atom);
+                    }
+                    combined.push(Branch { atoms: merged });
+                }
+            }
+            current = combined;
+        }
+        for (branch in current) {
+            out.push(branch);
+        }
+    }
+}
+
+fn constraints_of(branch: Branch) -> List[Constraint] {
+    var out: List[Constraint] = List.new();
+    for (atom in branch.atoms) {
+        if (atom.op == "<=" || atom.op == "<") {
+            let expr = lin_sub(atom.left, atom.right);
+            out.push(Constraint { coeffs: expr.terms, bound: rat.neg(expr.constant), strict: atom.op == "<" });
+        } else if (atom.op == "==") {
+            let expr = lin_sub(atom.left, atom.right);
+            out.push(Constraint { coeffs: expr.terms, bound: rat.neg(expr.constant), strict: false });
+            var negated: List[Term] = List.new();
+            for (term in expr.terms) {
+                add_coeff(inout negated, term.name, rat.neg(term.coeff));
+            }
+            out.push(Constraint { coeffs: negated, bound: expr.constant, strict: false });
+        }
+    }
+    return out;
+}
+
+fn variable_names(constraints: List[Constraint]) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (constraint in constraints) {
+        for (term in constraint.coeffs) {
+            if (!list_has_text(out, term.name)) {
+                var place = out.len();
+                var i: usize = 0;
+                while (i < out.len()) {
+                    if (term.name < (out.get(i) ?? term.name)) {
+                        place = i;
+                        break;
+                    }
+                    i += 1;
+                }
+                out.insert(place, term.name);
+            }
+        }
+    }
+    return out;
+}
+
+fn list_has_text(items: List[Text], needle: Text) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn feasible(branch: Branch) -> bool {
+    let constraints = constraints_of(branch);
+    let variables = variable_names(constraints);
+    var current = constraints;
+    for (variable in variables) {
+        var positive: List[Constraint] = List.new();
+        var negative: List[Constraint] = List.new();
+        var zeros: List[Constraint] = List.new();
+        for (constraint in current) {
+            let coeff = coeff_of(constraint.coeffs, variable);
+            if (rat.sign(coeff) > 0) {
+                positive.push(constraint);
+            } else if (rat.sign(coeff) < 0) {
+                negative.push(constraint);
+            } else {
+                zeros.push(constraint);
+            }
+        }
+        var combined = zeros;
+        for (pos in positive) {
+            for (neg in negative) {
+                let pos_coeff = coeff_of(pos.coeffs, variable);
+                let neg_coeff = coeff_of(neg.coeffs, variable);
+                let scale = rat.div(rat.neg(neg_coeff), pos_coeff);
+                var coeffs: List[Term] = List.new();
+                for (term in pos.coeffs) {
+                    add_coeff(inout coeffs, term.name, term.coeff);
+                }
+                for (term in neg.coeffs) {
+                    add_coeff(inout coeffs, term.name, rat.mul(term.coeff, scale));
+                }
+                let bound = rat.add(pos.bound, rat.mul(neg.bound, scale));
+                let strict = pos.strict || neg.strict;
+                let at = term_index(coeffs, variable);
+                if (at < coeffs.len()) {
+                    coeffs.remove(at);
+                }
+                combined.push(Constraint { coeffs: coeffs, bound: bound, strict: strict });
+            }
+        }
+        current = combined;
+    }
+    for (constraint in current) {
+        if (constraint.coeffs.is_empty()) {
+            if (rat.lt(constraint.bound, rat.zero())) {
+                return false;
+            }
+            if (rat.is_zero(constraint.bound) && constraint.strict) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn atom_holds(atom: Atom, names: List[Text], values: List[rat.Rat]) -> bool {
+    let left = lin_eval(atom.left, names, values);
+    let right = lin_eval(atom.right, names, values);
+    if (atom.op == "<=") {
+        return rat.le(left, right);
+    }
+    if (atom.op == "<") {
+        return rat.lt(left, right);
+    }
+    if (atom.op == "==") {
+        return rat.equals(left, right);
+    }
+    return !rat.equals(left, right);
+}
+
+pub struct Witness {
+    pub found: bool,
+    pub names: List[Text],
+    pub values: List[rat.Rat],
+}
+
+fn search_grid(branch: Branch, names: List[Text], values: List[rat.Rat], depth: usize) -> Witness {
+    if (depth == names.len()) {
+        var holds = true;
+        for (atom in branch.atoms) {
+            if (!atom_holds(atom, names, values)) {
+                holds = false;
+            }
+        }
+        if (holds) {
+            return Witness { found: true, names: names, values: values };
+        }
+        return Witness { found: false, names: names, values: List.new() };
+    }
+    var candidate: i64 = -8;
+    while (candidate <= 8) {
+        var next: List[rat.Rat] = List.new();
+        for (value in values) {
+            next.push(value);
+        }
+        next.push(rat.from_int(candidate));
+        let result = search_grid(branch, names, next, depth + 1);
+        if (result.found) {
+            return result;
+        }
+        candidate += 1;
+    }
+    return Witness { found: false, names: names, values: List.new() };
+}
+
+fn find_witness(branch: Branch) -> Witness {
+    var names: List[Text] = List.new();
+    for (atom in branch.atoms) {
+        for (term in atom.left.terms) {
+            if (!list_has_text(names, term.name)) {
+                names.push(term.name);
+            }
+        }
+        for (term in atom.right.terms) {
+            if (!list_has_text(names, term.name)) {
+                names.push(term.name);
+            }
+        }
+    }
+    var sorted: List[Text] = List.new();
+    for (name in names) {
+        var place = sorted.len();
+        var i: usize = 0;
+        while (i < sorted.len()) {
+            if (name < (sorted.get(i) ?? name)) {
+                place = i;
+                break;
+            }
+            i += 1;
+        }
+        sorted.insert(place, name);
+    }
+    var empty: List[rat.Rat] = List.new();
+    return search_grid(branch, sorted, empty, 0);
+}
+
+fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
+    for (stmt in decl.body) {
+        if (stmt.kind == "let") {
+            let name = stmt.pat.text;
+            if (stmt.pat.kind != "bind" || name == "") {
+                return Exec { ok: false, reason: "destructuring", has_return: false, returned: empty_lin() };
+            }
+            let init = if (stmt.init.kind == "unit") {
+                LinResult { ok: true, value: empty_lin(), reason: "" }
+            } else {
+                linear(stmt.init, env)
+            };
+            if (!init.ok) {
+                return Exec { ok: false, reason: init.reason, has_return: false, returned: empty_lin() };
+            }
+            env_set(inout env, name, init.value);
+            continue;
+        }
+        if (stmt.kind == "var") {
+            let init = if (stmt.init.kind == "unit") {
+                LinResult { ok: true, value: empty_lin(), reason: "" }
+            } else {
+                linear(stmt.init, env)
+            };
+            if (!init.ok) {
+                return Exec { ok: false, reason: init.reason, has_return: false, returned: empty_lin() };
+            }
+            env_set(inout env, stmt.name, init.value);
+            continue;
+        }
+        if (stmt.kind == "assign") {
+            if (stmt.target.kind != "path" || stmt.target.names.len() != 1) {
+                return Exec { ok: false, reason: "field assignment", has_return: false, returned: empty_lin() };
+            }
+            let name = stmt.target.names.get(0) ?? "";
+            let value = linear(stmt.value, env);
+            if (!value.ok) {
+                return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
+            }
+            let current = env_get(env, name);
+            if (stmt.op == "=") {
+                env_set(inout env, name, value.value);
+            } else if (stmt.op == "+=" && current.ok) {
+                env_set(inout env, name, lin_add(current.value, value.value));
+            } else if (stmt.op == "-=" && current.ok) {
+                env_set(inout env, name, lin_sub(current.value, value.value));
+            } else if (stmt.op == "*=" && current.ok) {
+                if (!current.value.terms.is_empty() && !value.value.terms.is_empty()) {
+                    return Exec { ok: false, reason: "nonlinear assignment", has_return: false, returned: empty_lin() };
+                }
+                let scaled = if (!current.value.terms.is_empty()) {
+                    lin_scale(current.value, value.value.constant)
+                } else {
+                    lin_scale(value.value, current.value.constant)
+                };
+                env_set(inout env, name, scaled);
+            } else if (stmt.op == "/=" && current.ok) {
+                if (!value.value.terms.is_empty() || rat.is_zero(value.value.constant)) {
+                    return Exec { ok: false, reason: "nonlinear assignment", has_return: false, returned: empty_lin() };
+                }
+                env_set(inout env, name, lin_scale(current.value, rat.div(rat.from_int(1), value.value.constant)));
+            } else {
+                return Exec { ok: false, reason: "compound assignment", has_return: false, returned: empty_lin() };
+            }
+            continue;
+        }
+        if (stmt.kind == "return") {
+            if (stmt.value.kind == "unit") {
+                return Exec { ok: true, reason: "", has_return: true, returned: empty_lin() };
+            }
+            let value = linear(stmt.value, env);
+            if (!value.ok) {
+                return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
+            }
+            return Exec { ok: true, reason: "", has_return: true, returned: value.value };
+        }
+        if (stmt.kind == "tail") {
+            if (stmt.target.aux == "unsafe") {
+                return Exec { ok: false, reason: "UnsafeExpr", has_return: false, returned: empty_lin() };
+            }
+            let value = linear(stmt.target, env);
+            if (!value.ok) {
+                return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
+            }
+            return Exec { ok: true, reason: "", has_return: true, returned: value.value };
+        }
+        if (stmt.kind == "expr") {
+            if (stmt.target.kind == "if" || stmt.target.kind == "match") {
+                return Exec { ok: false, reason: "branching", has_return: false, returned: empty_lin() };
+            }
+            if (stmt.target.aux == "unsafe") {
+                return Exec { ok: false, reason: "UnsafeExpr", has_return: false, returned: empty_lin() };
+            }
+            continue;
+        }
+        if (stmt.kind == "assume") {
+            continue;
+        }
+        if (stmt.kind == "while" || stmt.kind == "for" || stmt.kind == "loop") {
+            return Exec { ok: false, reason: "loops", has_return: false, returned: empty_lin() };
+        }
+        return Exec { ok: false, reason: stmt.kind, has_return: false, returned: empty_lin() };
+    }
+    return Exec { ok: true, reason: "", has_return: false, returned: empty_lin() };
+}
+
+fn symbolic_function(decl: ast.FnDecl) -> Symbolic {
+    var env: List[Binding] = List.new();
+    for (param in decl.params) {
+        env_set(inout env, param.name, lin_var(param.name));
+    }
+    var old_env: List[Binding] = List.new();
+    for (binding in env) {
+        old_env.push(binding);
+    }
+    var req_list: List[Formula] = List.new();
+    for (expr in decl.requires_exprs) {
+        let result = formula(expr, env);
+        if (!result.ok) {
+            return Symbolic { supported: false, reason: result.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
+        }
+        req_list.push(result.value);
+    }
+    let executed = exec_block(decl, inout env);
+    if (!executed.ok) {
+        return Symbolic { supported: false, reason: executed.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
+    }
+    var final_env: List[Binding] = List.new();
+    for (binding in env) {
+        final_env.push(binding);
+    }
+    for (binding in old_env) {
+        env_set(inout final_env, binding.name, binding.value);
+    }
+    if (executed.has_return) {
+        env_set(inout final_env, "result", executed.returned);
+    }
+    var ens_list: List[Formula] = List.new();
+    for (expr in decl.ensures_exprs) {
+        let result = formula(expr, final_env);
+        if (!result.ok) {
+            return Symbolic { supported: false, reason: result.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
+        }
+        ens_list.push(result.value);
+    }
+    return Symbolic { supported: true, reason: "", requires_list: req_list, ensures_list: ens_list, has_return: executed.has_return, returned: executed.returned };
+}
+
+fn contract_clauses(decl: ast.FnDecl) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (expr in decl.requires_exprs) {
+        out.push("requires");
+    }
+    for (expr in decl.ensures_exprs) {
+        out.push("ensures");
+    }
+    return out;
+}
+
+pub fn prove_function(mod_name: Text, decl: ast.FnDecl) -> List[ProofResult] {
+    let qualified = f"{mod_name}.{decl.name}";
+    let symbolic = symbolic_function(decl);
+    var results: List[ProofResult] = List.new();
+    if (!symbolic.supported) {
+        for (clause in contract_clauses(decl)) {
+            results.push(ProofResult { function: qualified, clause: clause, status: "unknown", reason: symbolic.reason, has_witness: false, witness_names: List.new(), witness_values: List.new() });
+        }
+        return results;
+    }
+    var assumptions: List[Formula] = List.new();
+    for (formula_value in symbolic.requires_list) {
+        assumptions.push(formula_value);
+    }
+    var i: usize = 0;
+    while (i < symbolic.ensures_list.len()) {
+        let ensure_formula = symbolic.ensures_list.get(i) ?? formula_true();
+        var parts: List[Formula] = List.new();
+        for (item in assumptions) {
+            parts.push(item);
+        }
+        parts.push(formula_not(ensure_formula));
+        let query = formula_and(parts);
+        var branches: List[Branch] = List.new();
+        dnf(query, inout branches);
+        var all_infeasible = true;
+        for (branch in branches) {
+            if (feasible(branch)) {
+                all_infeasible = false;
+            }
+        }
+        if (all_infeasible) {
+            results.push(ProofResult { function: qualified, clause: "ensures", status: "proved", reason: "", has_witness: false, witness_names: List.new(), witness_values: List.new() });
+        } else {
+            var witness = Witness { found: false, names: List.new(), values: List.new() };
+            for (branch in branches) {
+                if (!witness.found && feasible(branch)) {
+                    witness = find_witness(branch);
+                }
+            }
+            if (witness.found) {
+                results.push(ProofResult { function: qualified, clause: "ensures", status: "counterexample", reason: "", has_witness: true, witness_names: witness.names, witness_values: witness.values });
+            } else {
+                results.push(ProofResult { function: qualified, clause: "ensures", status: "unknown", reason: "could not construct a witness", has_witness: false, witness_names: List.new(), witness_values: List.new() });
+            }
+        }
+        i += 1;
+    }
+    return results;
+}
+
+pub fn prove_program(prog: ast.Program) -> List[ProofResult] {
+    var pairs: List[Text] = List.new();
+    var decls: List[ast.FnDecl] = List.new();
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            if (!decl.is_foreign && (!decl.requires_exprs.is_empty() || !decl.ensures_exprs.is_empty())) {
+                pairs.push(f"{mod.name}.{decl.name}");
+                decls.push(decl);
+            }
+        }
+    }
+    var order: List[usize] = List.new();
+    var i: usize = 0;
+    while (i < pairs.len()) {
+        var place = order.len();
+        var j: usize = 0;
+        while (j < order.len()) {
+            if ((pairs.get(i) ?? "") < (pairs.get(order.get(j) ?? 0) ?? "")) {
+                place = j;
+                break;
+            }
+            j += 1;
+        }
+        order.insert(place, i);
+        i += 1;
+    }
+    var results: List[ProofResult] = List.new();
+    for (index in order) {
+        let at = index;
+        let decl = decls.get(at) ?? ast.new_fn("", 0, 0, 0, 0);
+        let name = (pairs.get(at) ?? "").split(".");
+        let mod_name = name.get(0) ?? "";
+        for (result in prove_function(mod_name, decl)) {
+            results.push(result);
+        }
+    }
+    return results;
+}
+

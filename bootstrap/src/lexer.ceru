@@ -264,6 +264,7 @@ fn scan_line_comment(lx: inout Lexer) {
 }
 
 fn scan_block_comment(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
     let line = lx.line;
     let col = lx.col;
     bump(inout lx);
@@ -277,7 +278,7 @@ fn scan_block_comment(lx: inout Lexer, ctx: inout diag.Ctx) {
             return;
         }
     }
-    diag.error(inout ctx, "E0001", "unterminated block comment", lx.file, line, col);
+    diag.error(inout ctx, "E0001", "unterminated block comment", lx.file, start, lx.pos, line, col);
 }
 
 fn scan_ident(lx: inout Lexer) {
@@ -390,7 +391,7 @@ fn scan_string(lx: inout Lexer, ctx: inout diag.Ctx) {
         }
         bump(inout lx);
     }
-    diag.error(inout ctx, "E0004", "unterminated string literal", lx.file, line, col);
+    diag.error(inout ctx, "E0004", "unterminated string literal", lx.file, start, lx.pos, line, col);
 }
 
 fn scan_char(lx: inout Lexer, ctx: inout diag.Ctx) {
@@ -420,7 +421,7 @@ fn scan_char(lx: inout Lexer, ctx: inout diag.Ctx) {
         }
         bump(inout lx);
     }
-    diag.error(inout ctx, "E0004", "unterminated character literal", lx.file, line, col);
+    diag.error(inout ctx, "E0004", "unterminated character literal", lx.file, start, lx.pos, line, col);
 }
 
 fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
@@ -493,7 +494,7 @@ fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
         }
         bump(inout lx);
     }
-    diag.error(inout ctx, "E0004", "unterminated interpolated string", lx.file, line, col);
+    diag.error(inout ctx, "E0004", "unterminated interpolated string", lx.file, start, lx.pos, line, col);
 }
 
 fn scan_op(lx: inout Lexer) -> bool {
@@ -630,7 +631,7 @@ fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
         }
     }
     if (!found) {
-        diag.error(inout ctx, "E0004", f"unterminated `code {lang}` block", lx.file, line, col);
+        diag.error(inout ctx, "E0004", f"unterminated `code {lang}` block", lx.file, start, lx.pos, line, col);
         return true;
     }
     let body = slice_text(lx.source, body_start, body_end);
@@ -682,9 +683,10 @@ pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
         if (scan_op(inout lx)) {
             continue;
         }
+        let start = lx.pos;
         let line = lx.line;
         let col = lx.col;
-        diag.error(inout ctx, "E0001", "unexpected character in source", lx.file, line, col);
+        diag.error(inout ctx, "E0001", "unexpected character in source", lx.file, start, lx.pos, line, col);
         bump(inout lx);
     }
     let line = lx.line;

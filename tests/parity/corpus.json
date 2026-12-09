@@ -1,0 +1,1193 @@
+{
+  "schema": "cerulean.parity.v1",
+  "comment": "Pinned differential-parity corpus: the self-hosted compiler must reproduce the reference compiler observable contract, including diagnostic byte spans and structured fixes.",
+  "cases": [
+    {
+      "name": "check-hello",
+      "kind": "check",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "check-types",
+      "kind": "check",
+      "file": "examples/types.ceru"
+    },
+    {
+      "name": "check-ownership",
+      "kind": "check",
+      "file": "examples/ownership.ceru"
+    },
+    {
+      "name": "check-overview",
+      "kind": "check",
+      "file": "examples/overview.ceru"
+    },
+    {
+      "name": "check-proofs",
+      "kind": "check",
+      "file": "examples/proofs.ceru"
+    },
+    {
+      "name": "check-capabilities",
+      "kind": "check",
+      "file": "examples/capabilities.ceru"
+    },
+    {
+      "name": "check-json-hello",
+      "kind": "check_json",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "check-json-capabilities",
+      "kind": "check_json",
+      "file": "examples/capabilities.ceru"
+    },
+    {
+      "name": "err-arity",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_arity.ceru"
+    },
+    {
+      "name": "err-bind-view",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_bind_view.ceru"
+    },
+    {
+      "name": "err-borrow-move",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_borrow_move.ceru"
+    },
+    {
+      "name": "err-borrow-mut",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_borrow_mut.ceru"
+    },
+    {
+      "name": "err-borrow-temp",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_borrow_temp.ceru"
+    },
+    {
+      "name": "err-builtin-arity",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_builtin_arity.ceru"
+    },
+    {
+      "name": "err-cast",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_cast.ceru"
+    },
+    {
+      "name": "err-cond",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_cond.ceru"
+    },
+    {
+      "name": "fmt-check-hello",
+      "kind": "fmt_check",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "fmt-check-examples",
+      "kind": "fmt_check",
+      "file": "examples"
+    },
+    {
+      "name": "fmt-bytes-hello",
+      "kind": "fmt_bytes",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "fmt-bytes-overview",
+      "kind": "fmt_bytes",
+      "file": "examples/overview.ceru"
+    },
+    {
+      "name": "run-hello",
+      "kind": "run",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "run-types",
+      "kind": "run",
+      "file": "examples/types.ceru"
+    },
+    {
+      "name": "run-ownership",
+      "kind": "run",
+      "file": "examples/ownership.ceru"
+    },
+    {
+      "name": "run-overview",
+      "kind": "run",
+      "file": "examples/overview.ceru"
+    },
+    {
+      "name": "run-proofs",
+      "kind": "run",
+      "file": "examples/proofs.ceru"
+    },
+    {
+      "name": "run-concurrency",
+      "kind": "run",
+      "file": "examples/concurrency.ceru"
+    },
+    {
+      "name": "test-contracts",
+      "kind": "test",
+      "file": "examples/contracts.ceru"
+    },
+    {
+      "name": "verify-hello",
+      "kind": "verify",
+      "paths": [
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "verify-examples",
+      "kind": "verify",
+      "paths": [
+        "examples"
+      ]
+    },
+    {
+      "name": "build-hello",
+      "kind": "build",
+      "file": "examples/hello.ceru"
+    },
+    {
+      "name": "neg-err_bound",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_bound.ceru"
+    },
+    {
+      "name": "neg-err_contract_type",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_contract_type.ceru"
+    },
+    {
+      "name": "neg-err_field",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_field.ceru"
+    },
+    {
+      "name": "neg-err_impure_contract",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_impure_contract.ceru"
+    },
+    {
+      "name": "neg-err_init",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_init.ceru"
+    },
+    {
+      "name": "neg-err_inout",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_inout.ceru"
+    },
+    {
+      "name": "neg-err_interface",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_interface.ceru"
+    },
+    {
+      "name": "neg-err_interface_signature",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_interface_signature.ceru"
+    },
+    {
+      "name": "neg-err_match",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_match.ceru"
+    },
+    {
+      "name": "neg-err_missing_return",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_missing_return.ceru"
+    },
+    {
+      "name": "neg-err_move",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_move.ceru"
+    },
+    {
+      "name": "neg-err_move_index",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_move_index.ceru"
+    },
+    {
+      "name": "neg-err_mut",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_mut.ceru"
+    },
+    {
+      "name": "neg-err_name",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_name.ceru"
+    },
+    {
+      "name": "neg-err_naming",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_naming.ceru"
+    },
+    {
+      "name": "neg-err_no_alloc",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_no_alloc.ceru"
+    },
+    {
+      "name": "neg-err_no_alloc_transitive",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_no_alloc_transitive.ceru"
+    },
+    {
+      "name": "neg-err_no_panic",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_no_panic.ceru"
+    },
+    {
+      "name": "neg-err_no_panic_transitive",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_no_panic_transitive.ceru"
+    },
+    {
+      "name": "neg-err_old_requires",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_old_requires.ceru"
+    },
+    {
+      "name": "neg-err_partial_move",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_partial_move.ceru"
+    },
+    {
+      "name": "neg-err_pure",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_pure.ceru"
+    },
+    {
+      "name": "neg-err_pure_transitive",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_pure_transitive.ceru"
+    },
+    {
+      "name": "neg-err_return_view",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_return_view.ceru"
+    },
+    {
+      "name": "neg-err_shadow",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_shadow.ceru"
+    },
+    {
+      "name": "neg-err_store_view",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_store_view.ceru"
+    },
+    {
+      "name": "neg-err_take",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_take.ceru"
+    },
+    {
+      "name": "neg-err_unknown_method",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_unknown_method.ceru"
+    },
+    {
+      "name": "neg-err_unused",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_unused.ceru"
+    },
+    {
+      "name": "neg-err_view_assign",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_view_assign.ceru"
+    },
+    {
+      "name": "neg-err_view_borrow",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_view_borrow.ceru"
+    },
+    {
+      "name": "neg-err_view_take",
+      "kind": "check_json",
+      "file": "bootstrap/tests/err_view_take.ceru"
+    },
+    {
+      "name": "explain-E0305",
+      "kind": "cli",
+      "args": [
+        "explain",
+        "E0305",
+        "--json"
+      ]
+    },
+    {
+      "name": "explain-E0112",
+      "kind": "cli",
+      "args": [
+        "explain",
+        "E0112"
+      ]
+    },
+    {
+      "name": "explain-all",
+      "kind": "cli",
+      "args": [
+        "explain"
+      ]
+    },
+    {
+      "name": "explain-unknown",
+      "kind": "cli",
+      "args": [
+        "explain",
+        "E9999"
+      ]
+    },
+    {
+      "name": "caps-hello-json",
+      "kind": "cli",
+      "args": [
+        "caps",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "caps-capabilities",
+      "kind": "cli",
+      "args": [
+        "caps",
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "caps-capabilities-json",
+      "kind": "cli",
+      "args": [
+        "caps",
+        "--json",
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "audit-hello-json",
+      "kind": "cli",
+      "args": [
+        "audit",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "audit-ffi-json",
+      "kind": "cli",
+      "args": [
+        "audit",
+        "--json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "audit-capabilities-json",
+      "kind": "cli",
+      "args": [
+        "audit",
+        "--json",
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "audit-asm-json",
+      "kind": "cli",
+      "args": [
+        "audit",
+        "--json",
+        "examples/inline-asm.ceru"
+      ]
+    },
+    {
+      "name": "audit-ffi-text",
+      "kind": "cli",
+      "args": [
+        "audit",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "fix-dry-unused",
+      "kind": "cli",
+      "args": [
+        "fix",
+        "--dry-run",
+        "--json",
+        "bootstrap/tests/err_unused.ceru"
+      ]
+    },
+    {
+      "name": "impact-hello",
+      "kind": "cli",
+      "args": [
+        "impact",
+        "--since",
+        "HEAD",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "impact-compiler",
+      "kind": "cli",
+      "args": [
+        "impact",
+        "--since",
+        "HEAD",
+        "bootstrap/src/main.ceru"
+      ]
+    },
+    {
+      "name": "context-hello",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "hello.main",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "context-read-name",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "read_name",
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "context-withdraw",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "withdraw",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "context-read-tsc",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "read_tsc",
+        "examples/inline-asm.ceru"
+      ]
+    },
+    {
+      "name": "context-markdown",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "hello.main",
+        "--format",
+        "markdown",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "context-unknown",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "nope",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "context-budget-20",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "withdraw",
+        "--budget",
+        "20",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "context-budget-5",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "withdraw",
+        "--budget",
+        "5",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "context-budget-markdown",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "withdraw",
+        "--budget",
+        "10",
+        "--format",
+        "markdown",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "context-budget-zero",
+      "kind": "cli",
+      "args": [
+        "context",
+        "--for",
+        "withdraw",
+        "--budget",
+        "0",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "prove-proofs",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "examples/proofs.ceru"
+      ]
+    },
+    {
+      "name": "prove-proofs-json",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "--json",
+        "examples/proofs.ceru"
+      ]
+    },
+    {
+      "name": "prove-contracts",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "prove-contracts-json",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "prove-overview",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "examples/overview.ceru"
+      ]
+    },
+    {
+      "name": "prove-overview-json",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "--json",
+        "examples/overview.ceru"
+      ]
+    },
+    {
+      "name": "prove-ffi-c",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "prove-ffi-c-json",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "--json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "prove-ffi-cpp",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "examples/ffi-cpp.ceru"
+      ]
+    },
+    {
+      "name": "prove-ffi-cpp-json",
+      "kind": "cli",
+      "args": [
+        "prove",
+        "--json",
+        "examples/ffi-cpp.ceru"
+      ]
+    },
+    {
+      "name": "identity-hello",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "identity-types",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--json",
+        "examples/types.ceru"
+      ]
+    },
+    {
+      "name": "identity-proofs",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--json",
+        "examples/proofs.ceru"
+      ]
+    },
+    {
+      "name": "identity-all-contracts",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--all",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "identity-all-ffi",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--all",
+        "--json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "identity-for-withdraw",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--for",
+        "withdraw",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "identity-for-account",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--for",
+        "Account",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "identity-for-sqrt",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--for",
+        "sqrt",
+        "--json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "identity-unknown",
+      "kind": "cli",
+      "args": [
+        "identity",
+        "--for",
+        "nope",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "verify-contracts",
+      "kind": "verify",
+      "paths": [
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "verify-capabilities",
+      "kind": "verify",
+      "paths": [
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "verify-types",
+      "kind": "verify",
+      "paths": [
+        "examples/types.ceru"
+      ]
+    },
+    {
+      "name": "checkpoint-contracts",
+      "kind": "cli",
+      "args": [
+        "checkpoint",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "checkpoint-hello",
+      "kind": "cli",
+      "args": [
+        "checkpoint",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "verify-contracts-seed7",
+      "kind": "verify",
+      "paths": [
+        "examples/contracts.ceru"
+      ],
+      "seed": 7
+    },
+    {
+      "name": "checkpoint-contracts-seed7",
+      "kind": "cli",
+      "args": [
+        "checkpoint",
+        "--json",
+        "--seed",
+        "7",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "attest-contracts",
+      "kind": "cli",
+      "args": [
+        "attest",
+        "--json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "attest-hello",
+      "kind": "cli",
+      "args": [
+        "attest",
+        "--json",
+        "examples/hello.ceru"
+      ]
+    },
+    {
+      "name": "attest-ffi-c",
+      "kind": "cli",
+      "args": [
+        "attest",
+        "--json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "attest-capabilities",
+      "kind": "cli",
+      "args": [
+        "attest",
+        "--json",
+        "examples/capabilities.ceru"
+      ]
+    },
+    {
+      "name": "slice-contracts",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "withdraw",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "slice-contracts-tests",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "withdraw",
+        "--tests",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "slice-account",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "Account",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "slice-budget",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "withdraw",
+        "--budget",
+        "40",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "slice-unknown",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "Nope",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "slice-dir-ambiguous",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "withdraw",
+        "examples"
+      ]
+    },
+    {
+      "name": "slice-call-interop",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "main",
+        "examples/call_interop.ceru"
+      ]
+    },
+    {
+      "name": "slice-ffi",
+      "kind": "cli",
+      "args": [
+        "slice",
+        "--json",
+        "--for",
+        "sqrt",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "patch-check-contracts",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-contracts.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-check-ffi",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-ffi.json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "patch-check-caps",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-caps.json",
+        "examples/ffi-c.ceru"
+      ]
+    },
+    {
+      "name": "patch-stale",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-stale.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-nosym",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-nosym.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-unknown-field",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-unknown.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-range",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-range.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-bad-json",
+      "kind": "cli",
+      "args": [
+        "patch",
+        "--json",
+        "--patch",
+        "tests/parity/fixtures/patch-bad.json",
+        "examples/contracts.ceru"
+      ]
+    },
+    {
+      "name": "patch-apply-contracts",
+      "kind": "patch_apply",
+      "file": "examples/contracts.ceru",
+      "patch": "tests/parity/fixtures/patch-contracts.json",
+      "certificate": true
+    },
+    {
+      "name": "patch-apply-ffi",
+      "kind": "patch_apply",
+      "file": "examples/ffi-c.ceru",
+      "patch": "tests/parity/fixtures/patch-ffi.json",
+      "certificate": false
+    },
+    {
+      "name": "check-ex-call_interop",
+      "kind": "check_json",
+      "file": "examples/call_interop.ceru"
+    },
+    {
+      "name": "check-ex-ffi-asm",
+      "kind": "check_json",
+      "file": "examples/ffi-asm.ceru"
+    },
+    {
+      "name": "check-ex-ffi-cpp",
+      "kind": "check_json",
+      "file": "examples/ffi-cpp.ceru"
+    },
+    {
+      "name": "check-ex-ffi-rust",
+      "kind": "check_json",
+      "file": "examples/ffi-rust.ceru"
+    },
+    {
+      "name": "check-ex-gui_studio-src-app",
+      "kind": "check_json",
+      "file": "examples/gui_studio/src/app.ceru"
+    },
+    {
+      "name": "check-ex-gui_studio-src-main",
+      "kind": "check_json",
+      "file": "examples/gui_studio/src/main.ceru"
+    },
+    {
+      "name": "check-ex-gui_studio-src-model",
+      "kind": "check_json",
+      "file": "examples/gui_studio/src/model.ceru"
+    },
+    {
+      "name": "check-ex-inline-asm",
+      "kind": "check_json",
+      "file": "examples/inline-asm.ceru"
+    },
+    {
+      "name": "check-ex-vlc_cerulean-src-vlc_app",
+      "kind": "check_json",
+      "file": "examples/vlc_cerulean/src/vlc_app.ceru"
+    },
+    {
+      "name": "check-ex-vlc_cerulean-src-vlc_main",
+      "kind": "check_json",
+      "file": "examples/vlc_cerulean/src/vlc_main.ceru"
+    },
+    {
+      "name": "check-ex-vlc_cerulean-src-vlc_model",
+      "kind": "check_json",
+      "file": "examples/vlc_cerulean/src/vlc_model.ceru"
+    },
+    {
+      "name": "check-bt-ok_borrow_end",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_borrow_end.ceru"
+    },
+    {
+      "name": "check-bt-ok_bound_method",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_bound_method.ceru"
+    },
+    {
+      "name": "check-bt-ok_casts",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_casts.ceru"
+    },
+    {
+      "name": "check-bt-ok_cfg",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_cfg.ceru"
+    },
+    {
+      "name": "check-bt-ok_deferred",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_deferred.ceru"
+    },
+    {
+      "name": "check-bt-ok_features",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_features.ceru"
+    },
+    {
+      "name": "check-bt-ok_hello",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_hello.ceru"
+    },
+    {
+      "name": "check-bt-ok_interfaces",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_interfaces.ceru"
+    },
+    {
+      "name": "check-bt-ok_narrow",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_narrow.ceru"
+    },
+    {
+      "name": "check-bt-ok_partial_move",
+      "kind": "check_json",
+      "file": "bootstrap/tests/ok_partial_move.ceru"
+    },
+    {
+      "name": "fmt-unformatted-contracts",
+      "kind": "fmt_bytes",
+      "file": "tests/parity/fixtures/unformatted-contracts.ceru"
+    },
+    {
+      "name": "fmt-unformatted-concurrency",
+      "kind": "fmt_bytes",
+      "file": "tests/parity/fixtures/unformatted-concurrency.ceru"
+    },
+    {
+      "name": "fmt-unformatted-hello",
+      "kind": "fmt_bytes",
+      "file": "tests/parity/fixtures/unformatted-hello.ceru"
+    },
+    {
+      "name": "fmt-unformatted-comments",
+      "kind": "fmt_bytes",
+      "file": "tests/parity/fixtures/unformatted-comments.ceru"
+    },
+    {
+      "name": "fmt-canonical-contracts",
+      "kind": "fmt_bytes",
+      "file": "examples/contracts.ceru"
+    },
+    {
+      "name": "fmt-canonical-gui-model",
+      "kind": "fmt_bytes",
+      "file": "examples/gui_studio/src/model.ceru"
+    },
+    {
+      "name": "fmt-bootstrap-diag",
+      "kind": "fmt_bytes",
+      "file": "bootstrap/src/diag.ceru"
+    },
+    {
+      "name": "fmt-bootstrap-main",
+      "kind": "fmt_bytes",
+      "file": "bootstrap/src/main.ceru"
+    },
+    {
+      "name": "fmt-bootstrap-fmtfull",
+      "kind": "fmt_bytes",
+      "file": "bootstrap/src/fmtfull.ceru"
+    },
+    {
+      "name": "fmt-stdlib-json",
+      "kind": "fmt_bytes",
+      "file": "stdlib/src/std/json.ceru"
+    },
+    {
+      "name": "fmt-stdlib-text",
+      "kind": "fmt_bytes",
+      "file": "stdlib/src/std/text.ceru"
+    },
+    {
+      "name": "fmt-unformatted-features",
+      "kind": "fmt_bytes",
+      "file": "tests/parity/fixtures/unformatted-features.ceru"
+    }
+  ],
+  "excluded": []
+}

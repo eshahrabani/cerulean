@@ -33,7 +33,7 @@ from .types import (
     display_type,
 )
 
-_RUNTIME_DIR = Path(__file__).with_name("runtime")
+_RUNTIME_DIR = Path(__file__).resolve().parents[3] / "runtime"
 
 
 class BackendError(Exception):

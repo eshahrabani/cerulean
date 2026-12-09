@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""First-generation (Python) Cerulean compiler entry point.
+
+The product compiler is the self-hosted binary behind ``./ceru``. This entry
+point keeps the retained implementation and its test suite runnable:
+
+    python3 legacy/ceru check examples/hello.ceru
+    python3 -m unittest discover -s legacy/compiler/tests -v
+"""
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "legacy", "compiler"))
+
+from ceru.cli import main  # noqa: E402
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

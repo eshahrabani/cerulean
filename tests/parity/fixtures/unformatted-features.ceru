@@ -1,0 +1,9 @@
+module feat;
+
+pub static mut COUNTER: i64 = 0;
+
+pub async fn work(x: i64) -> i64 { return x; }
+
+impl Area for Circle {
+    fn area(self) -> f64 { return 3.0; }
+}

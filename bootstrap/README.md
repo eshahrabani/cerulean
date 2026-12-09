@@ -3,7 +3,7 @@
 This directory contains a **compiler written in Cerulean**. It parses,
 loads modules, resolves names, performs conservative semantic checks, and
 emits either textual LLVM IR or portable C, both linked against the checked-in
-dynamic runtime in `compiler/ceru/runtime/`. `build`/`run` use the LLVM IR
+dynamic runtime in `runtime/`. `build`/`run` use the LLVM IR
 backend (`llc` + host linker) by default; `--backend c` selects the C emitter,
 which remains the bootstrap fixpoint reference. It also supports native C and
 C++ foreign modules, closures, native test/property harnesses, directory
@@ -37,11 +37,13 @@ to compile and run test programs.
 From the repository root:
 
 ```bash
-# Build the bootstrap compiler with the reference implementation.
-./ceru build bootstrap/src/main.ceru --backend c --out build/bootstrap/ceru-self0
+# Build stage 0 -> stage 1 -> stage 2, verify the fixpoint, and install the
+# self-hosted binary. Stage 0 prefers the installed self-hosted seed; the
+# legacy first-generation compiler is the fallback when no seed exists.
+bootstrap/bootstrap.sh
 
-# Check a program with the bootstrap compiler.
-./build/bootstrap/ceru-self0 check examples/hello.ceru
+# Check a program with the installed self-hosted compiler.
+./ceru check examples/hello.ceru
 
 # Emit C, emit LLVM IR, or build a native executable (LLVM by default).
 ./build/bootstrap/ceru-self0 emit examples/hello.ceru --out build/bootstrap/hello.c
@@ -77,18 +79,15 @@ The installed compiler can be invoked directly:
 ./ceru-self run examples/hello.ceru
 ```
 
-`./ceru` routes compiler core commands `check`, `build`, `run`, `test`, and
-`agent` to the installed self-hosted binary unconditionally; unsupported core
-flags are rejected by the self-hosted compiler rather than falling back to
-Python. `fmt` and `verify` also use the self-hosted implementation for files,
-directories, and their `--check`/`--json` forms. Flags outside the B0 command
-subset fall back to the reference. The Python implementation is the stage-0
-seed, conformance reference, and non-compiler tooling fallback.
+`./ceru` executes the installed self-hosted binary for every command; the
+Python implementation is not on the product path. The legacy compiler remains
+available as the stage-0 seed and parity oracle through
+`python3 legacy/ceru`. `bootstrap/bootstrap.sh` uses it for stage 0 when it is
+present, or the installed self-hosted binary otherwise.
 
 ```bash
-./ceru check examples/hello.ceru          # self-hosted when installed
-CERULEAN_REFERENCE=1 ./ceru check ...     # force the reference
-CERULEAN_SELFHOST=1 ./ceru check ...      # require self-hosted, error if absent
+./ceru check examples/hello.ceru          # self-hosted compiler
+python3 legacy/ceru check examples/hello.ceru  # retained first-generation compiler
 ```
 
 The replacement matrix is in [`REPLACEMENT.md`](REPLACEMENT.md).
@@ -181,7 +180,7 @@ environment, cap virtual memory:
 ## Tests
 
 `bootstrap/tests/` contains positive feature programs and negative checker
-fixtures. `compiler/tests/test_bootstrap.py` builds the compiler, verifies the
+fixtures. `legacy/compiler/tests/test_bootstrap.py` builds the compiler, verifies the
 fixpoint, compiles/runs the feature fixture with stage 2, checks C FFI, and
 asserts the negative fixtures and unsupported foreign ABIs fail with the
 expected catalog codes.

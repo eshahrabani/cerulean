@@ -4,7 +4,7 @@ This document is an informative plan for building a Cerulean compiler and toolch
 
 ## 1. Current state
 
-The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, and a Python reference implementation under `compiler/`.
+The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, a self-hosted compiler under `bootstrap/`, and the retained first-generation Python implementation under `legacy/compiler/`.
 
 The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings. `examples/gui_studio/` is a high-complexity native desktop application written in Cerulean. WASM code generation for the core subset, manifest/lockfile resolution, a linear-arithmetic contract prover, and pthread-backed native task scopes are implemented. Remaining work includes the full agent/LSP surface, WASM coverage for aggregates/foreign modules, and broader solver coverage. See `compiler/README.md` for the supported subset and deviations.
 

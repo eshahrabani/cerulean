@@ -35,8 +35,34 @@ from .llvmbackend import (
     program_source_hash as llvm_program_source_hash,
 )
 from .wasmbackend import WasmBackendError, build_wasm, generate_wasm
-from .format import Formatter
 from .prover import prove_program
+from .attest import (
+    build_attestation,
+    verify_attestation,
+    with_verification,
+)
+from .slice import SliceError, build_slice, write_slice_tree
+from .patch import (
+    PatchError,
+    apply_patch,
+    check_patch,
+    finalize as finalize_patch,
+    load_patch,
+    parse_patch,
+    public_doc as patch_public_doc,
+)
+from .trust import (
+    SymbolError,
+    build_identity,
+    contract_text,
+    display_path,
+    program_source_hash as trust_program_source_hash,
+    relative_diagnostics,
+    source_root,
+    symbol_hash,
+    test_hash,
+    test_symbol,
+)
 from .interp import CeruRuntimeError, Interpreter
 from .source import Source, Span
 
@@ -767,7 +793,7 @@ def cmd_fix(args) -> int:
 
 
 def _catalog() -> dict[str, dict]:
-    root = Path(__file__).resolve().parents[2]
+    root = Path(__file__).resolve().parents[3]
     path = root / "spec" / "diagnostics" / "catalog.md"
     out: dict[str, dict] = {}
     if not path.is_file():
@@ -854,11 +880,308 @@ def cmd_caps(args) -> int:
     return 0
 
 
-def _contract_text(expr: ast.Expr, source_text: str) -> str:
+def cmd_identity(args) -> int:
+    outcome = analyze(_paths(args), _options(args, fmt=False))
+    selector = getattr(args, "symbol", None) or None
+    doc = build_identity(
+        outcome,
+        root=source_root(_paths(args)),
+        selector=selector,
+        include_all=bool(getattr(args, "all", False)),
+    )
+    if args.json:
+        print(json.dumps(doc, indent=2, sort_keys=True))
+    elif doc["ok"]:
+        print(f"program_hash {doc['program_hash']}")
+        print(f"artifact_hash {doc['artifact_hash']}")
+        for name in sorted(doc["symbols"]):
+            print(f"{name} {doc['symbols'][name]}")
+    else:
+        _print_diags(outcome)
+    return 0 if doc["ok"] else 1
+
+
+def _empty_slice(target: str, budget: int | None, diagnostics: list) -> dict:
+    return {
+        "schema": "cerulean.slice.v1",
+        "ok": False,
+        "complete": False,
+        "target": target,
+        "program_hash": None,
+        "interface_hash": None,
+        "slice_hash": None,
+        "over_budget": False,
+        "budget": budget,
+        "files": [],
+        "target_interface": {
+            "signature": "",
+            "requires": [],
+            "ensures": [],
+            "capabilities": [],
+            "tests": [],
+            "test_hashes": {},
+        },
+        "omitted": [],
+        "certificate": {
+            "method": "standalone-recompile",
+            "standalone_ok": False,
+            "target_interface_hash": None,
+            "diagnostics": [],
+        },
+        "diagnostics": diagnostics,
+    }
+
+
+def cmd_slice(args) -> int:
+    paths = _paths(args)
+    root = source_root(paths)
+    outcome = analyze(paths, _options(args, fmt=False))
+    diagnostics: list = []
+    if outcome.sink.ok:
+        try:
+            payload = build_slice(
+                outcome,
+                args.symbol,
+                root=root,
+                budget=args.budget,
+                include_tests=bool(args.tests),
+            )
+        except (SymbolError, SliceError) as exc:
+            outcome.sink.error("E0102" if isinstance(exc, SymbolError) else "E0905", str(exc), _first_span(outcome))
+            payload = _empty_slice(args.symbol, args.budget, relative_diagnostics(outcome, root))
+    else:
+        payload = _empty_slice(args.symbol, args.budget, relative_diagnostics(outcome, root))
+    exit_code = 0 if payload["ok"] else 1
+    if payload["ok"] and args.out:
+        try:
+            write_slice_tree(payload, Path(args.out))
+        except (SliceError, OSError) as exc:
+            outcome.sink.error("E0905", str(exc), _first_span(outcome))
+            payload["ok"] = False
+            payload["diagnostics"] = relative_diagnostics(outcome, root)
+            exit_code = 1
+    if payload["ok"] and args.require_complete and not payload["complete"]:
+        outcome.sink.error(
+            "E0905",
+            f"slice for `{payload['target']}` is not complete: the emitted files do not recompile "
+            "standalone with the target interface preserved",
+            _first_span(outcome),
+        )
+        payload["ok"] = False
+        payload["diagnostics"] = relative_diagnostics(outcome, root)
+        exit_code = 1
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        size = sum(len(item["text"].encode("utf-8")) for item in payload["files"])
+        print(
+            f"slice {payload['target']}: complete={str(payload['complete']).lower()} "
+            f"files={len(payload['files'])} bytes={size}"
+        )
+        if not payload["ok"]:
+            _print_diags(outcome)
+    return exit_code
+
+
+def _patch_failure(args, outcome, root: Path, message: str, exit_code: int) -> int:
+    from .patch import PatchError, empty_doc
+
+    outcome.sink.error("E0904", message, _first_span(outcome))
+    doc = empty_doc(None, target_triple(), relative_diagnostics(outcome, root))
+    if args.json:
+        print(json.dumps(patch_public_doc(doc), indent=2, sort_keys=True))
+    else:
+        _print_diags(outcome)
+    return exit_code
+
+
+def cmd_patch(args) -> int:
+    paths = _paths(args)
+    root = source_root(paths)
+    options = _options(args, fmt=bool(args.apply), test=bool(args.apply), promote=bool(args.apply))
+    outcome = analyze(paths, options)
+    if args.certificate and not args.apply:
+        return _patch_failure(args, outcome, root, "`--certificate` requires `--apply`", 2)
     try:
-        return Formatter(source_text, [])._expr(expr, 0)
-    except Exception:
-        return "<contract>"
+        data = load_patch(Path(args.patch))
+    except PatchError as exc:
+        return _patch_failure(args, outcome, root, exc.message, exc.exit_code)
+    try:
+        parsed = parse_patch(data)
+    except PatchError as exc:
+        return _patch_failure(args, outcome, root, exc.message, exc.exit_code)
+
+    doc = check_patch(
+        outcome,
+        parsed,
+        root=root,
+        options=options,
+        run_tests=bool(args.apply),
+        seed=args.seed,
+        paths=paths,
+    )
+    exit_code = doc.get("_exit", 1 if not doc["ok"] else 0)
+    applied = False
+    if doc.get("ok") and args.apply:
+        try:
+            apply_patch(parsed, doc, root=root)
+            applied = True
+            exit_code = 0
+        except PatchError as exc:
+            outcome.sink.error(exc.code, exc.message, _first_span(outcome))
+            doc["ok"] = False
+            doc["diagnostics"] = relative_diagnostics(outcome, root)
+            exit_code = exc.exit_code
+    finalize_patch(doc, applied)
+    certificate = None
+    if args.certificate:
+        certificate = Path(args.certificate)
+        try:
+            certificate.parent.mkdir(parents=True, exist_ok=True)
+            handle, tmp = tempfile.mkstemp(prefix=certificate.name + ".", dir=str(certificate.parent or Path(".")))
+            with os.fdopen(handle, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(patch_public_doc(doc), indent=2, sort_keys=True) + "\n")
+            os.replace(tmp, certificate)
+        except OSError as exc:
+            print(f"wrote the patched tree but cannot write certificate {certificate}: {exc}", file=sys.stderr)
+            exit_code = 2
+    public = patch_public_doc(doc)
+    if args.json:
+        print(json.dumps(public, indent=2, sort_keys=True))
+    else:
+        state = "applied" if public["applied"] else ("would apply" if public["ok"] else "rejected")
+        print(f"patch {state}: ok={str(public['ok']).lower()} edits={len(public['edits'])}")
+        if public["change_hash"]:
+            print(f"change_hash {public['change_hash']}")
+        if how_many := len(public["authority"]["added"]):
+            print(f"authority added for {how_many} function(s)")
+        if public["trust"]["added"]:
+            print(f"trust added: {', '.join(public['trust']['added'])}")
+        if public["obligations"]["changed"]:
+            print(f"obligations changed: {', '.join(public['obligations']['changed'])}")
+        if certificate is not None:
+            print(f"certificate {certificate}")
+        if not public["ok"]:
+            _print_diags(outcome)
+    return exit_code
+
+
+ATTEST_REQUIRED = (
+    "schema",
+    "ok",
+    "toolchain",
+    "target",
+    "seed",
+    "source_hash",
+    "artifact_hash",
+    "lockfile_hash",
+    "symbols",
+    "capabilities",
+    "policy",
+    "unsafe",
+    "foreign",
+    "contracts",
+    "tests",
+    "checks",
+    "attestation_hash",
+    "diagnostics",
+)
+
+
+def _attest_outcome(paths: list[str], args, seed: int):
+    outcome = analyze(paths, _options(args, fmt=True, test=True, promote=True))
+    results: list[dict] = []
+    if outcome.sink.ok:
+        results = _run_tests(outcome, argparse.Namespace(seed=seed, filter=getattr(args, "filter", None)))
+    return outcome, results
+
+
+def _attest_diagnostic(outcome, root: Path, message: str) -> dict:
+    sink = DiagnosticSink(max_errors=None)
+    sink.error("E0906", message, _first_span(outcome))
+    diag = sink.to_json(outcome.sources)["diagnostics"][0]
+    diag["primary"] = {**diag["primary"], "file": display_path(diag["primary"]["file"], root)}
+    diag.pop("line", None)
+    diag.pop("column", None)
+    return diag
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent or Path(".")))
+    with os.fdopen(handle, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def cmd_attest(args) -> int:
+    paths = _paths(args)
+    root = source_root(paths)
+    if args.out and args.verify:
+        print("`--out` and `--verify` are mutually exclusive", file=sys.stderr)
+        return 2
+
+    record = None
+    seed = args.seed
+    if args.verify:
+        try:
+            record = json.loads(Path(args.verify).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"cannot read attestation {args.verify}: {exc}", file=sys.stderr)
+            return 2
+        missing = [key for key in ATTEST_REQUIRED if not isinstance(record, dict) or key not in record]
+        if missing or record.get("schema") != "cerulean.attest.v1":
+            print(
+                f"malformed attestation {args.verify}: missing or invalid {', '.join(missing) or 'schema'}",
+                file=sys.stderr,
+            )
+            return 2
+        if isinstance(record.get("seed"), int):
+            seed = record["seed"]
+
+    outcome, results = _attest_outcome(paths, args, seed)
+    proofs = prove_program(outcome.program) if outcome.sink.ok else []
+    current = build_attestation(outcome, results, proofs, seed=seed, root=root)
+    doc = current
+    exit_code = 0 if current["ok"] else 1
+    verification = None
+    if args.verify:
+        verification = verify_attestation(record, current)
+        diagnostic = None
+        if not verification["ok"]:
+            names = ", ".join(mismatch["field"] for mismatch in verification["mismatches"])
+            diagnostic = _attest_diagnostic(
+                outcome,
+                root,
+                f"attestation does not match the current tree: {len(verification['mismatches'])} field(s) differ ({names})",
+            )
+        doc = with_verification(current, verification, diagnostic)
+        exit_code = 0 if verification["ok"] else 1
+    elif current["ok"] and args.out:
+        try:
+            _write_atomic(
+                Path(args.out),
+                json.dumps(current, indent=2, sort_keys=True) + "\n",
+            )
+        except OSError as exc:
+            print(f"cannot write attestation {args.out}: {exc}", file=sys.stderr)
+            return 2
+
+    if args.json or (args.out and not args.verify):
+        print(json.dumps(doc, indent=2, sort_keys=True))
+    elif verification is not None:
+        if verification["ok"]:
+            print(f"attestation {doc['attestation_hash']} ok")
+        else:
+            print(f"verification failed: {len(verification['mismatches'])} mismatch(es)")
+            for mismatch in verification["mismatches"]:
+                print(f"  {mismatch['field']}")
+    elif doc["ok"]:
+        print(f"attestation {doc['attestation_hash']} ok")
+    else:
+        print("attestation refused: the tree is not green", file=sys.stderr)
+        _print_diags(outcome)
+    return exit_code
 
 
 def _context_packet(outcome, symbol: str, budget: int | None):
@@ -872,20 +1195,25 @@ def _context_packet(outcome, symbol: str, budget: int | None):
     module = outcome.program.modules.get(target.module)
     source_text = module.source.text if module else ""
     contracts = {
-        "requires": [_contract_text(c.expr, source_text) for c in target.contracts if c.kind == "requires"],
-        "ensures": [_contract_text(c.expr, source_text) for c in target.contracts if c.kind == "ensures"],
+        "requires": [contract_text(c.expr, source_text) for c in target.contracts if c.kind == "requires"],
+        "ensures": [contract_text(c.expr, source_text) for c in target.contracts if c.kind == "ensures"],
     }
-    test_names = []
-    for test in outcome.program.tests:
-        if test.module == target.module and target.name in test.name:
-            test_names.append(test.name)
-    if not test_names:
+    selected_tests = [
+        test for test in outcome.program.tests if test.module == target.module and target.name in test.name
+    ]
+    if not selected_tests:
         for test in outcome.program.tests:
             if test.module == target.module:
                 for node in ast.walk(test.body):
                     if isinstance(node, ast.PathExpr) and node.path and node.path[0] == target.name:
-                        test_names.append(test.name)
+                        selected_tests.append(test)
                         break
+    test_names = [test.name for test in selected_tests]
+    target_symbol_hash = None
+    try:
+        target_symbol_hash = symbol_hash(outcome, target.qualified)
+    except KeyError:
+        target_symbol_hash = None
     packet = {
         "symbol": target.qualified,
         "signature": fn_signature_text(target),
@@ -896,6 +1224,11 @@ def _context_packet(outcome, symbol: str, budget: int | None):
         "callees": sorted(outcome.program.call_graph.get(target.qualified, set())),
         "tests": sorted(set(test_names)),
         "source_hash": "sha256:" + hashlib.sha256(module.source.data).hexdigest() if module else "",
+        "program_hash": trust_program_source_hash(outcome),
+        "symbol_hash": target_symbol_hash,
+        "test_hashes": {
+            test_symbol(test): test_hash(outcome, test) for test in selected_tests
+        },
         "open_diagnostics": [
             d.code
             for d in outcome.sink.diagnostics
@@ -904,6 +1237,9 @@ def _context_packet(outcome, symbol: str, budget: int | None):
     }
     if budget:
         while len(json.dumps(packet)) // 4 > budget:
+            if packet.get("test_hashes"):
+                packet["test_hashes"].popitem()
+                continue
             changed = False
             for key in ("tests", "callers", "callees", "ensures", "requires"):
                 if packet.get(key):
@@ -1048,6 +1384,14 @@ def cmd_audit(args) -> int:
 
 def _span_dict(span: Span) -> dict:
     return {"file": span.file, "start": span.start, "end": span.end}
+
+
+def _first_span(outcome) -> Span:
+    for mod in sorted(outcome.program.modules.values(), key=lambda m: m.name):
+        return Span(mod.path, 0, 0)
+    for path in outcome.sources.sources:
+        return Span(path, 0, 0)
+    return Span(".", 0, 0)
 
 
 def _checkpoint_files(outcome) -> dict[str, str]:
@@ -1431,6 +1775,33 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--budget", type=int)
     p.add_argument("--format", choices=["json", "markdown"], default="json")
 
+    p = sub.add_parser("identity", help="content-addressed semantic identity")
+    common(p)
+    p.add_argument("--for", dest="symbol", default=None)
+    p.add_argument("--all", action="store_true", help="include private items and foreign declarations")
+
+    p = sub.add_parser("slice", help="emit a proven-complete semantic slice")
+    common(p)
+    p.add_argument("--for", dest="symbol", required=True)
+    p.add_argument("--budget", type=int)
+    p.add_argument("--tests", action="store_true", help="include associated test declarations")
+    p.add_argument("--out")
+    p.add_argument("--require-complete", action="store_true")
+
+    p = sub.add_parser("patch", help="check or apply a semantic patch")
+    common(p)
+    p.add_argument("--patch", required=True, help="patch document (JSON)")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--certificate")
+    p.add_argument("--seed", type=int, default=0)
+
+    p = sub.add_parser("attest", help="deterministic whole-program attestation")
+    common(p)
+    p.add_argument("--out")
+    p.add_argument("--verify")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--filter")
+
     p = sub.add_parser("impact", help="semantic impact set")
     p.add_argument("paths", nargs="*")
     p.add_argument("--since", default="HEAD")
@@ -1476,6 +1847,10 @@ def main(argv: list[str] | None = None) -> int:
         "fix": cmd_fix,
         "explain": cmd_explain,
         "caps": cmd_caps,
+        "identity": cmd_identity,
+        "slice": cmd_slice,
+        "patch": cmd_patch,
+        "attest": cmd_attest,
         "context": cmd_context,
         "impact": cmd_impact,
         "audit": cmd_audit,

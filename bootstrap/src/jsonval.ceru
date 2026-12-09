@@ -1,0 +1,493 @@
+module jsonval;
+
+// Minimal JSON value tree used by trust records. Objects keep parallel key and
+// value lists; serialization sorts keys, matching the reference
+// `json.dumps(..., sort_keys=True)` contract.
+
+pub struct Value {
+    pub kind: Text,
+    pub text: Text,
+    pub keys: List[Text],
+    pub vals: List[Value],
+}
+
+struct Parser {
+    source: Text,
+    bytes: Bytes,
+    pos: usize,
+    failed: bool,
+}
+
+pub fn null_value() -> Value {
+    return Value { kind: "null", text: "", keys: List.new(), vals: List.new() };
+}
+
+pub fn bool_value(flag: bool) -> Value {
+    let text = if (flag) { "true" } else { "false" };
+    return Value { kind: "bool", text: text, keys: List.new(), vals: List.new() };
+}
+
+pub fn num_value(text: Text) -> Value {
+    return Value { kind: "num", text: text, keys: List.new(), vals: List.new() };
+}
+
+pub fn str_value(text: Text) -> Value {
+    return Value { kind: "str", text: text, keys: List.new(), vals: List.new() };
+}
+
+pub fn arr(items: List[Value]) -> Value {
+    return Value { kind: "arr", text: "", keys: List.new(), vals: items };
+}
+
+pub fn obj(keys: List[Text], vals: List[Value]) -> Value {
+    return Value { kind: "obj", text: "", keys: keys, vals: vals };
+}
+
+fn new_parser(source: Text) -> Parser {
+    return Parser { source: source, bytes: source.bytes(), pos: 0, failed: false };
+}
+
+fn error(p: inout Parser) {
+    p.failed = true;
+}
+
+fn skip_space(p: inout Parser) {
+    let data = p.bytes;
+    while (p.pos < data.len()) {
+        let byte_value = data.get(p.pos) ?? 0;
+        if (byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13) {
+            p.pos += 1;
+            continue;
+        }
+        break;
+    }
+}
+
+fn hex_value(byte_value: u8) -> u8 {
+    if (byte_value >= 48 && byte_value <= 57) {
+        return byte_value - 48;
+    }
+    if (byte_value >= 97 && byte_value <= 102) {
+        return byte_value - 87;
+    }
+    if (byte_value >= 65 && byte_value <= 70) {
+        return byte_value - 55;
+    }
+    return 0;
+}
+
+fn push_utf8(codepoint: u64, out: inout Bytes) {
+    if (codepoint < 128) {
+        out.push(codepoint as u8);
+    } else if (codepoint < 2048) {
+        out.push((192 + (codepoint / 64)) as u8);
+        out.push((128 + (codepoint % 64)) as u8);
+    } else {
+        out.push((224 + (codepoint / 4096)) as u8);
+        out.push((128 + ((codepoint / 64) % 64)) as u8);
+        out.push((128 + (codepoint % 64)) as u8);
+    }
+}
+
+fn parse_string(p: inout Parser) -> Text {
+    var out = Bytes.new();
+    if ((p.bytes.get(p.pos) ?? 0) == 34) {
+        p.pos += 1;
+    }
+    while (p.pos < p.bytes.len()) {
+        let byte_value = p.bytes.get(p.pos) ?? 0;
+        if (byte_value == 34) {
+            p.pos += 1;
+            return match (Text.from_utf8(out)) {
+                Ok(value) => value,
+                Err(_) => "",
+            };
+        }
+        if (byte_value == 92 && p.pos + 1 < p.bytes.len()) {
+            let esc = p.bytes.get(p.pos + 1) ?? 0;
+            p.pos += 2;
+            if (esc == 110) {
+                out.push(10);
+            } else if (esc == 114) {
+                out.push(13);
+            } else if (esc == 116) {
+                out.push(9);
+            } else if (esc == 98) {
+                out.push(8);
+            } else if (esc == 102) {
+                out.push(12);
+            } else if (esc == 117 && p.pos + 4 <= p.bytes.len()) {
+                var code: u64 = 0;
+                var k: usize = 0;
+                while (k < 4) {
+                    code = code * 16 + (hex_value(p.bytes.get(p.pos + k) ?? 48) as u64);
+                    k += 1;
+                }
+                p.pos += 4;
+                push_utf8(code, inout out);
+            } else {
+                out.push(esc);
+            }
+            continue;
+        }
+        out.push(byte_value);
+        p.pos += 1;
+    }
+    error(inout p);
+    return "";
+}
+
+fn parse_value(p: inout Parser) -> Value {
+    skip_space(inout p);
+    if (p.pos >= p.bytes.len()) {
+        error(inout p);
+        return null_value();
+    }
+    let byte_value = p.bytes.get(p.pos) ?? 0;
+    if (byte_value == 123) {
+        p.pos += 1;
+        var keys: List[Text] = List.new();
+        var vals: List[Value] = List.new();
+        skip_space(inout p);
+        if ((p.bytes.get(p.pos) ?? 0) == 125) {
+            p.pos += 1;
+            return obj(keys, vals);
+        }
+        while (p.pos < p.bytes.len()) {
+            skip_space(inout p);
+            if ((p.bytes.get(p.pos) ?? 0) != 34) {
+                error(inout p);
+                return null_value();
+            }
+            let key = parse_string(inout p);
+            skip_space(inout p);
+            if ((p.bytes.get(p.pos) ?? 0) == 58) {
+                p.pos += 1;
+            } else {
+                error(inout p);
+                return null_value();
+            }
+            let value = parse_value(inout p);
+            if (p.failed) {
+                return null_value();
+            }
+            keys.push(key);
+            vals.push(value);
+            skip_space(inout p);
+            let separator = p.bytes.get(p.pos) ?? 0;
+            if (separator == 44) {
+                p.pos += 1;
+                continue;
+            }
+            if (separator == 125) {
+                p.pos += 1;
+                return obj(keys, vals);
+            }
+            error(inout p);
+            return null_value();
+        }
+        error(inout p);
+        return null_value();
+    }
+    if (byte_value == 91) {
+        p.pos += 1;
+        var items: List[Value] = List.new();
+        skip_space(inout p);
+        if ((p.bytes.get(p.pos) ?? 0) == 93) {
+            p.pos += 1;
+            return arr(items);
+        }
+        while (p.pos < p.bytes.len()) {
+            let value = parse_value(inout p);
+            if (p.failed) {
+                return null_value();
+            }
+            items.push(value);
+            skip_space(inout p);
+            let separator = p.bytes.get(p.pos) ?? 0;
+            if (separator == 44) {
+                p.pos += 1;
+                continue;
+            }
+            if (separator == 93) {
+                p.pos += 1;
+                return arr(items);
+            }
+            error(inout p);
+            return null_value();
+        }
+        error(inout p);
+        return null_value();
+    }
+    if (byte_value == 34) {
+        return str_value(parse_string(inout p));
+    }
+    if (byte_value == 116 && p.pos + 3 < p.bytes.len()) {
+        p.pos += 4;
+        return bool_value(true);
+    }
+    if (byte_value == 102 && p.pos + 4 < p.bytes.len()) {
+        p.pos += 5;
+        return bool_value(false);
+    }
+    if (byte_value == 110 && p.pos + 3 < p.bytes.len()) {
+        p.pos += 4;
+        return null_value();
+    }
+    var number_bytes = Bytes.new();
+    while (p.pos < p.bytes.len()) {
+        let digit = p.bytes.get(p.pos) ?? 0;
+        if ((digit >= 48 && digit <= 57) || digit == 45 || digit == 43 || digit == 46 || digit == 101 || digit == 69) {
+            number_bytes.push(digit);
+            p.pos += 1;
+            continue;
+        }
+        break;
+    }
+    let number = match (Text.from_utf8(number_bytes)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    if (number == "") {
+        error(inout p);
+    }
+    return num_value(number);
+}
+
+pub fn parse(source: Text) -> Result[Value, Text] {
+    var parser = new_parser(source);
+    let value = parse_value(inout parser);
+    skip_space(inout parser);
+    if (parser.failed || parser.pos != parser.bytes.len()) {
+        return Err("invalid JSON");
+    }
+    return Ok(value);
+}
+
+fn quote(text: Text) -> Text {
+    var out = Bytes.new();
+    out.push(34);
+    let data = text.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let byte_value = data.get(i) ?? 0;
+        if (byte_value == 34) {
+            out.push(92);
+            out.push(34);
+        } else if (byte_value == 92) {
+            out.push(92);
+            out.push(92);
+        } else if (byte_value == 10) {
+            out.push(92);
+            out.push(110);
+        } else if (byte_value == 13) {
+            out.push(92);
+            out.push(114);
+        } else if (byte_value == 9) {
+            out.push(92);
+            out.push(116);
+        } else if (byte_value < 32) {
+            out.push(92);
+            out.push(117);
+            out.push(48);
+            out.push(48);
+            let high = byte_value / 16;
+            let low = byte_value % 16;
+            out.push(if (high < 10) { 48 + high } else { 87 + high });
+            out.push(if (low < 10) { 48 + low } else { 87 + low });
+        } else {
+            out.push(byte_value);
+        }
+        i += 1;
+    }
+    out.push(34);
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "\"\"",
+    };
+}
+
+fn sorted_pairs(value: Value, inout keys: List[Text], inout vals: List[Value]) {
+    var i: usize = 0;
+    while (i < value.keys.len()) {
+        let key = value.keys.get(i) ?? "";
+        let item = value.vals.get(i) ?? null_value();
+        var at = keys.len();
+        var j: usize = 0;
+        while (j < keys.len()) {
+            if (key < (keys.get(j) ?? key)) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        keys.insert(at, key);
+        vals.insert(at, item);
+        i += 1;
+    }
+}
+
+pub fn canonical(value: Value) -> Text {
+    if (value.kind == "obj") {
+        var keys: List[Text] = List.new();
+        var vals: List[Value] = List.new();
+        sorted_pairs(value, inout keys, inout vals);
+        var out = "{";
+        var i: usize = 0;
+        while (i < keys.len()) {
+            if (i > 0) {
+                out = f"{out},";
+            }
+            let key_text = quote(keys.get(i) ?? "");
+            let val_text = canonical(vals.get(i) ?? null_value());
+            out = f"{out}{key_text}:{val_text}";
+            i += 1;
+        }
+        return f"{out}}}";
+    }
+    if (value.kind == "arr") {
+        var out = "[";
+        var i: usize = 0;
+        while (i < value.vals.len()) {
+            if (i > 0) {
+                out = f"{out},";
+            }
+            out = f"{out}{canonical(value.vals.get(i) ?? null_value())}";
+            i += 1;
+        }
+        return f"{out}]";
+    }
+    if (value.kind == "str") {
+        return quote(value.text);
+    }
+    if (value.kind == "num" || value.kind == "bool") {
+        return value.text;
+    }
+    return "null";
+}
+
+fn spaces(count: usize) -> Text {
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < count) {
+        out.push(32);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+pub fn pretty(value: Value, level: usize) -> Text {
+    if (value.kind == "obj") {
+        if (value.keys.is_empty()) {
+            return "{}";
+        }
+        var keys: List[Text] = List.new();
+        var vals: List[Value] = List.new();
+        sorted_pairs(value, inout keys, inout vals);
+        var out = "{\n";
+        var i: usize = 0;
+        while (i < keys.len()) {
+            if (i > 0) {
+                out = f"{out},\n";
+            }
+            let key_text = quote(keys.get(i) ?? "");
+            let val_text = pretty(vals.get(i) ?? null_value(), level + 2);
+            out = f"{out}{spaces(level + 2)}{key_text}: {val_text}";
+            i += 1;
+        }
+        return f"{out}\n{spaces(level)}}}";
+    }
+    if (value.kind == "arr") {
+        if (value.vals.is_empty()) {
+            return "[]";
+        }
+        var out = "[\n";
+        var i: usize = 0;
+        while (i < value.vals.len()) {
+            if (i > 0) {
+                out = f"{out},\n";
+            }
+            out = f"{out}{spaces(level + 2)}{pretty(value.vals.get(i) ?? null_value(), level + 2)}";
+            i += 1;
+        }
+        return f"{out}\n{spaces(level)}]";
+    }
+    if (value.kind == "str") {
+        return quote(value.text);
+    }
+    if (value.kind == "num" || value.kind == "bool") {
+        return value.text;
+    }
+    return "null";
+}
+
+pub fn get(value: Value, key: Text) -> Value {
+    if (value.kind != "obj") {
+        return null_value();
+    }
+    var i: usize = 0;
+    while (i < value.keys.len()) {
+        if ((value.keys.get(i) ?? "") == key) {
+            return value.vals.get(i) ?? null_value();
+        }
+        i += 1;
+    }
+    return null_value();
+}
+
+pub fn has(value: Value, key: Text) -> bool {
+    if (value.kind != "obj") {
+        return false;
+    }
+    var i: usize = 0;
+    while (i < value.keys.len()) {
+        if ((value.keys.get(i) ?? "") == key) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+pub fn spaced(value: Value) -> Text {
+    if (value.kind == "obj") {
+        var out = "{";
+        var i: usize = 0;
+        while (i < value.keys.len()) {
+            if (i > 0) {
+                out = f"{out}, ";
+            }
+            let key_text = quote(value.keys.get(i) ?? "");
+            let val_text = spaced(value.vals.get(i) ?? null_value());
+            out = f"{out}{key_text}: {val_text}";
+            i += 1;
+        }
+        return f"{out}}}";
+    }
+    if (value.kind == "arr") {
+        var out = "[";
+        var i: usize = 0;
+        while (i < value.vals.len()) {
+            if (i > 0) {
+                out = f"{out}, ";
+            }
+            out = f"{out}{spaced(value.vals.get(i) ?? null_value())}";
+            i += 1;
+        }
+        return f"{out}]";
+    }
+    if (value.kind == "str") {
+        return quote(value.text);
+    }
+    if (value.kind == "num" || value.kind == "bool") {
+        return value.text;
+    }
+    return "null";
+}
+
+pub fn spaced_bytes(value: Value) -> usize {
+    return spaced(value).len();
+}

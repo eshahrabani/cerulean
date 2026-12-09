@@ -1,90 +1,14 @@
-#!/usr/bin/env python3
-"""Cerulean compiler launcher.
-
-Compiler core commands always use the installed self-hosted binary when it is
-present. The Python implementation is the stage-0 seed, conformance reference,
-and fallback only for non-core tooling.
-"""
-import os
-import sys
-
-ROOT = os.path.dirname(os.path.abspath(__file__))
-SELF = os.path.join(ROOT, "build", "selfhost", "ceru-self")
-
-
-def _flag_value(args, flag):
-    for i, arg in enumerate(args):
-        if arg == flag and i + 1 < len(args):
-            return args[i + 1]
-        if arg.startswith(flag + "="):
-            return arg.split("=", 1)[1]
-    return None
-
-
-def _selfhost_supported(argv):
-    if not argv:
-        return False
-    command = argv[0]
-    if command not in ("check", "build", "run", "test", "agent", "fmt", "verify"):
-        return False
-    allowed = {
-        "check": {"--json", "--deny"},
-        "build": {"--out", "--release", "--cc", "--stdlib", "--runtime", "--backend", "--emit"},
-        "run": {"--out", "--release", "--backend"},
-        "test": {"--out"},
-        "agent": set(),
-        "fmt": {"--check", "--json"},
-        "verify": {"--json"},
-    }[command]
-    i = 1
-    while i < len(argv):
-        arg = argv[i]
-        if arg == "--":
-            break
-        if arg.startswith("--"):
-            name = arg.split("=", 1)[0]
-            if name not in allowed:
-                return False
-            if name in ("--out", "--cc", "--stdlib", "--runtime", "--deny", "--backend", "--emit") and "=" not in arg:
-                i += 2
-                continue
-        i += 1
-    if command == "fmt" or command == "verify":
-        for arg in argv[1:]:
-            if arg.startswith("--"):
-                continue
-            if os.path.isabs(arg) or arg == ".." or arg.startswith("../"):
-                return False
-
-    if command == "build":
-        backend = _flag_value(argv, "--backend")
-        if backend not in (None, "c", "llvm"):
-            return False
-        emit = _flag_value(argv, "--emit")
-        if emit not in (None, "c", "llvm", "exe", "native"):
-            return False
-    return True
-
-
-CORE_COMMANDS = ("check", "build", "run", "test", "agent")
-
-
-def main():
-    argv = sys.argv[1:]
-    if os.environ.get("CERULEAN_REFERENCE") != "1":
-        forced = os.environ.get("CERULEAN_SELFHOST") == "1"
-        core = bool(argv) and argv[0] in CORE_COMMANDS
-        if forced or core or _selfhost_supported(argv):
-            if os.path.isfile(SELF) and os.access(SELF, os.X_OK):
-                os.execv(SELF, [SELF, *argv])
-            if forced and core:
-                print("ceru: self-hosted compiler is not built; run bootstrap/bootstrap.sh", file=sys.stderr)
-                return 2
-    sys.path.insert(0, os.path.join(ROOT, "compiler"))
-    from ceru.cli import main as cli_main  # noqa: E402
-
-    return cli_main(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+#!/bin/sh
+# Cerulean compiler launcher.
+#
+# The self-hosted compiler built from bootstrap/ is the sole compiler. The
+# first-generation Python implementation is retained under legacy/ and is not
+# reachable from this entry point.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SELF="$ROOT/build/selfhost/ceru-self"
+if [ ! -x "$SELF" ]; then
+    echo "ceru: self-hosted compiler is not built; run bootstrap/bootstrap.sh" >&2
+    exit 2
+fi
+exec "$SELF" "$@"

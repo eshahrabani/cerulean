@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/patch-v1.json",
+  "title": "Cerulean patch document and change certificate v1",
+  "description": "Normative schema for `ceru patch --json` (spec chapter 18). One schema covers the check-only document and the applied change certificate; `checks` and `tests` appear only when the patch was applied.",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "applied",
+    "change_hash",
+    "intent",
+    "base",
+    "result",
+    "edits",
+    "authority",
+    "trust",
+    "obligations",
+    "toolchain",
+    "target",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "cerulean.patch.v1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "applied": {
+      "type": "boolean"
+    },
+    "change_hash": {
+      "$ref": "#/$defs/nullable_hash",
+      "description": "Null for a check-only run."
+    },
+    "intent": {
+      "type": "string"
+    },
+    "base": {
+      "$ref": "#/$defs/state"
+    },
+    "result": {
+      "$ref": "#/$defs/state"
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edit"
+      }
+    },
+    "authority": {
+      "$ref": "#/$defs/authority"
+    },
+    "trust": {
+      "$ref": "#/$defs/trust"
+    },
+    "obligations": {
+      "$ref": "#/$defs/obligations"
+    },
+    "checks": {
+      "$ref": "#/$defs/checks"
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    },
+    "toolchain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullable_hash": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "symbol_map": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/hash"
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["program_hash", "symbols"],
+      "additionalProperties": false,
+      "properties": {
+        "program_hash": {
+          "$ref": "#/$defs/nullable_hash"
+        },
+        "symbols": {
+          "$ref": "#/$defs/symbol_map"
+        }
+      }
+    },
+    "edit": {
+      "type": "object",
+      "required": ["file", "start", "end", "replacement"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "type": "string"
+        }
+      }
+    },
+    "caps_map": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "required": ["added", "removed", "declared", "policy_ok"],
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "$ref": "#/$defs/caps_map"
+        },
+        "removed": {
+          "$ref": "#/$defs/caps_map"
+        },
+        "declared": {
+          "$ref": "#/$defs/caps_map"
+        },
+        "policy_ok": {
+          "type": "boolean"
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "required": ["added", "declared"],
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "array",
+          "items": {
+            "enum": ["unsafe", "foreign", "asm"]
+          }
+        },
+        "declared": {
+          "type": "array",
+          "items": {
+            "enum": ["unsafe", "foreign", "asm"]
+          }
+        }
+      }
+    },
+    "obligations": {
+      "type": "object",
+      "required": ["changed", "declared", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "declared": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "required": [
+        "fmt",
+        "parse",
+        "names",
+        "types",
+        "ownership",
+        "caps",
+        "contracts",
+        "policy",
+        "tests"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fmt": {
+          "type": "boolean"
+        },
+        "parse": {
+          "type": "boolean"
+        },
+        "names": {
+          "type": "boolean"
+        },
+        "types": {
+          "type": "boolean"
+        },
+        "ownership": {
+          "type": "boolean"
+        },
+        "caps": {
+          "type": "boolean"
+        },
+        "contracts": {
+          "type": "boolean"
+        },
+        "policy": {
+          "type": "boolean"
+        },
+        "tests": {
+          "type": "boolean"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": ["name", "status", "seed", "test_hash", "witness_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": ["passed", "failed", "skipped"]
+        },
+        "seed": {
+          "type": ["integer", "null"]
+        },
+        "test_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "witness_hash": {
+          "$ref": "#/$defs/nullable_hash"
+        }
+      }
+    }
+  }
+}

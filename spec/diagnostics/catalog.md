@@ -15,6 +15,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E6xxx` | FFI, unsafe, ABI, assembly |
 | `E7xxx` | Concurrency and async |
 | `E8xxx` | Build, packaging, reproducibility |
+| `E9xxx` | Agent trust protocol and verification integrity |
 | `F0xxx` | Foreign toolchain diagnostics |
 | `W0xxx` | Warnings and lints |
 | `R0xxx` | Runtime/test violations |
@@ -171,6 +172,22 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0807` | Foreign source/header changed without cache invalidation | Yes |
 | `E0808` | Policy/feature mismatch across target | No |
 | `E0809` | Construct is not supported by the selected backend | No |
+
+## Agent trust protocol and verification integrity
+
+Codes in this range report a rejected proof-carrying operation from
+[`../18-agent-trust.md`](../18-agent-trust.md). They are not fixable: a fix
+would have to author the change, the declaration, or the base hashes, which is
+the caller's decision, not a mechanical edit.
+
+| Code | Meaning | Fixable |
+|---|---|---|
+| `E0901` | Patch base is stale or missing a required symbol hash | No |
+| `E0902` | Patch changes authority or trust without a matching declaration | No |
+| `E0903` | Patch changes contracts, public API, or tests without a matching declaration; or declares a change that did not occur | No |
+| `E0904` | Patch edit is malformed, overlapping, out of range, non-canonical, or cannot be applied | No |
+| `E0905` | Semantic slice is incomplete or cannot be materialized | No |
+| `E0906` | Attestation does not match the current tree | No |
 
 ## Foreign toolchain diagnostics
 

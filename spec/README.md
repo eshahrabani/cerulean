@@ -30,6 +30,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 | [15 — Risks and roadmap](15-risks-and-roadmap.md) | Risks, open questions, phased plan, kill criteria |
 | [16 — Ecosystem, interop, and media](16-ecosystem-and-media.md) | Source-first standard library, cross-language process interop, media application profile |
 | [17 — Self-hosting bootstrap](17-self-hosting.md) | A compiler written in Cerulean, bootstrap subset, fixpoint evidence, declared deviations |
+| [18 — Agent trust protocol](18-agent-trust.md) | Semantic identity, proven-complete slices, semantic patches, attestations, trust diagnostics |
 | [Appendix A — Grammar](appendix-a-grammar.md) | How to read the normative grammar and precedence |
 | [Appendix B — Diagnostics](appendix-b-diagnostics.md) | Diagnostic schema, code ranges, fixes |
 | [Appendix C — References](appendix-c-references.md) | Research and prior art |
@@ -41,6 +42,10 @@ These files are part of the specification, not generated documentation:
 - [`grammar.ebnf`](grammar.ebnf) — the normative grammar. Expression grammar is Pratt-parsed with the precedence table in Appendix A.
 - [`diagnostics.schema.json`](diagnostics.schema.json) — the normative JSON Schema for `ceru check --json` and diagnostics in `ceru verify --json`.
 - [`verify.schema.json`](verify.schema.json) — the normative outer schema for `ceru verify --json`, `ceru run --json`, and `ceru test --json`.
+- [`identity.schema.json`](identity.schema.json) — the normative schema for `ceru identity --json`.
+- [`slice.schema.json`](slice.schema.json) — the normative schema for `ceru slice --json`.
+- [`patch.schema.json`](patch.schema.json) — the normative schema for `ceru patch --json` and the change certificate.
+- [`attest.schema.json`](attest.schema.json) — the normative schema for `ceru attest --json` and `ceru attest --verify --json`.
 - [`diagnostics/catalog.md`](diagnostics/catalog.md) — stable diagnostic codes and their meanings.
 - [`fixtures/`](fixtures/) — schema and diagnostic fixtures used by conformance tests.
 - [`CONFORMANCE.md`](CONFORMANCE.md) — conformance levels and required test categories.

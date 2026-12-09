@@ -20,7 +20,7 @@ fn area(shape: Shape) -> i64 {
 }
 
 fn sum(values: [i64]) -> i64 {
-    var total = 0;
+    var total: i64 = 0;
     for (value in values) {
         total += value;
     }

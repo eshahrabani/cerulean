@@ -1,0 +1,49 @@
+{
+  "budget": null,
+  "certificate": {
+    "diagnostics": [],
+    "method": "standalone-recompile",
+    "standalone_ok": true,
+    "target_interface_hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "complete": true,
+  "diagnostics": [],
+  "files": [
+    {
+      "path": "contracts.ceru",
+      "symbols": {
+        "contracts.Account": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "text": "module contracts;\n\nstruct Account {\n    balance: u64,\n}\n"
+    }
+  ],
+  "interface_hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "ok": true,
+  "omitted": [
+    {
+      "reason": "not reachable from target",
+      "symbol": "overview.main"
+    }
+  ],
+  "over_budget": false,
+  "program_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema": "cerulean.slice.v1",
+  "slice_hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "target": "contracts.withdraw",
+  "target_interface": {
+    "capabilities": [],
+    "ensures": [
+      "result.is_ok() implies acct.balance == old(acct.balance) - amount"
+    ],
+    "requires": [
+      "amount > 0"
+    ],
+    "signature": "fn withdraw(acct: inout Account, amount: u64) -> Result[(), BankError]",
+    "test_hashes": {
+      "contracts::test::withdraw rejects overdraft": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "tests": [
+      "withdraw rejects overdraft"
+    ]
+  }
+}

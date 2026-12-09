@@ -43,6 +43,16 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | `ceru diff --semantic` | AST-level diff, ignoring formatting. |
 | `ceru agent` | JSON-RPC server; optional MCP wrapper. |
 | `ceru doctor` | Toolchain, foreign compiler, and target status. |
+| `ceru identity` | Content-addressed symbol identity: `program_hash`, `artifact_hash`, and per-symbol hashes bound to exact bytes and resolved effects. |
+| `ceru slice` | Semantic context slice recompiled standalone, with a certificate that the target's interface hash is preserved. |
+| `ceru patch` | Byte-range patch bound to a base hash; rejects stale bases and undeclared authority, contract, API, or test changes; applies atomically or not at all; emits a change certificate. |
+| `ceru attest` | Deterministic whole-program attestation, independently recheckable with `--verify`. |
+
+`ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest` are the
+**proof-carrying operations**. Their documents, rejection rules, and
+guarantees are defined in [`18-agent-trust.md`](18-agent-trust.md); they are
+not a second verification gate but a change protocol built on the same
+checker. Proof-carrying operations: see chapter 18.
 
 ## 11.3 Diagnostics
 
@@ -144,11 +154,22 @@ Normative rules:
   "callees": ["app.config.parse_toml"],
   "tests": ["app.config.test_load_missing", "app.config.test_load_valid"],
   "source_hash": "sha256:...",
+  "program_hash": "sha256:...",
+  "symbol_hash": "sha256:...",
+  "test_hashes": {
+    "app.config::test::test_load_missing": "sha256:...",
+    "app.config::test::test_load_valid": "sha256:..."
+  },
   "open_diagnostics": []
 }
 ```
 
-- `--budget 800` limits tokens; the tool prioritizes signature, contracts, capabilities, callers, and tests.
+- `program_hash` binds the packet to the exact tree it was generated from;
+  `symbol_hash` is the target's semantic identity and `test_hashes` binds each
+  selected test. Chapter [18](18-agent-trust.md) defines all three.
+- `--budget 800` limits tokens; the tool prioritizes signature, contracts,
+  capabilities, callers, and tests. Under budget pressure it trims
+  `test_hashes` before `tests`.
 - `--for <symbol>` selects a symbol; `--task <text>` uses symbol graphs and test impact to select a relevant slice.
 - Output is deterministic and stable across runs.
 - Context packets are generated from compiler metadata, not by an LLM, so they do not hallucinate types or effects.

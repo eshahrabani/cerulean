@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/slice-v1.json",
+  "title": "Cerulean semantic slice v1",
+  "description": "Normative schema for `ceru slice --json` (spec chapter 18).",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "complete",
+    "target",
+    "program_hash",
+    "interface_hash",
+    "slice_hash",
+    "over_budget",
+    "budget",
+    "files",
+    "target_interface",
+    "omitted",
+    "certificate",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "cerulean.slice.v1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "True only when the emitted files recompile standalone and the target interface hash is preserved."
+    },
+    "target": {
+      "type": "string"
+    },
+    "program_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "interface_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "slice_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "over_budget": {
+      "type": "boolean"
+    },
+    "budget": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "target_interface": {
+      "$ref": "#/$defs/target_interface"
+    },
+    "omitted": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/omitted"
+      }
+    },
+    "certificate": {
+      "$ref": "#/$defs/certificate"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullable_hash": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "text", "symbols"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "POSIX path relative to the source root."
+        },
+        "text": {
+          "type": "string"
+        },
+        "symbols": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/hash"
+          }
+        }
+      }
+    },
+    "target_interface": {
+      "type": "object",
+      "required": ["signature", "requires", "ensures", "capabilities", "tests", "test_hashes"],
+      "additionalProperties": false,
+      "properties": {
+        "signature": {
+          "type": "string"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ensures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "test_hashes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/hash"
+          }
+        }
+      }
+    },
+    "omitted": {
+      "type": "object",
+      "required": ["symbol", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "certificate": {
+      "type": "object",
+      "required": ["method", "standalone_ok", "target_interface_hash", "diagnostics"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "const": "standalone-recompile"
+        },
+        "standalone_ok": {
+          "type": "boolean"
+        },
+        "target_interface_hash": {
+          "$ref": "#/$defs/nullable_hash"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+          }
+        }
+      }
+    }
+  }
+}

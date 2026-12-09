@@ -17,6 +17,10 @@ struct Local {
     pub mutable: bool,
     pub moved: bool,
     pub initialized: bool,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub col: usize,
 }
 
 struct Borrow {
@@ -33,12 +37,13 @@ struct State {
     pub unsafe_depth: usize,
     pub ret_ty: Text,
     pub type_params: List[Text],
+    pub literal_ints: List[Text],
     pub moved_places: List[Text],
     pub used: List[Text],
 }
 
 fn new_state(ret_ty: Text, type_params: List[Text]) -> State {
-    return State { locals: List.new(), borrows: List.new(), body: List.new(), loop_depth: 0, unsafe_depth: 0, ret_ty: ret_ty, type_params: type_params, moved_places: List.new(), used: List.new() };
+    return State { locals: List.new(), borrows: List.new(), body: List.new(), loop_depth: 0, unsafe_depth: 0, ret_ty: ret_ty, type_params: type_params, literal_ints: List.new(), moved_places: List.new(), used: List.new() };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -66,7 +71,7 @@ fn local_index(st: State, name: Text) -> usize {
     var i = st.locals.len();
     while (i > 0) {
         i -= 1;
-        let item = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        let item = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
         if (item.name == name) {
             return i;
         }
@@ -77,7 +82,7 @@ fn local_index(st: State, name: Text) -> usize {
 fn local_type(st: State, name: Text) -> Text {
     let at = local_index(st, name);
     if (at < st.locals.len()) {
-        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).ty;
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 }).ty;
     }
     return "";
 }
@@ -85,7 +90,7 @@ fn local_type(st: State, name: Text) -> Text {
 fn local_mutable(st: State, name: Text) -> bool {
     let at = local_index(st, name);
     if (at < st.locals.len()) {
-        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).mutable;
+        return (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 }).mutable;
     }
     return false;
 }
@@ -93,7 +98,7 @@ fn local_mutable(st: State, name: Text) -> bool {
 fn copy_locals(items: List[Local]) -> List[Local] {
     var out: List[Local] = List.new();
     for (item in items) {
-        out.push(Local { name: item.name, ty: item.ty, mutable: item.mutable, moved: item.moved, initialized: item.initialized });
+        out.push(Local { name: item.name, ty: item.ty, mutable: item.mutable, moved: item.moved, initialized: item.initialized, start: item.start, end: item.end, line: item.line, col: item.col });
     }
     return out;
 }
@@ -130,7 +135,7 @@ fn place_moved(st: State, place: Text) -> bool {
 fn merge_locals(st: inout State, left: List[Local], right: List[Local]) {
     var i: usize = 0;
     while (i < st.locals.len() && i < left.len() && i < right.len()) {
-        var local = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        var local = st.locals.get(i) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
         let l = left.get(i) ?? local;
         let r = right.get(i) ?? local;
         local.initialized = l.initialized && r.initialized;
@@ -140,11 +145,11 @@ fn merge_locals(st: inout State, left: List[Local], right: List[Local]) {
     }
 }
 
-fn push_local(st: inout State, name: Text, ty: Text, mutable: bool) {
+fn push_local(st: inout State, name: Text, ty: Text, mutable: bool, start: usize, end: usize, line: usize, col: usize) {
     if (name == "" || name == "_") {
         return;
     }
-    st.locals.push(Local { name: name, ty: ty, mutable: mutable, moved: false, initialized: true });
+    st.locals.push(Local { name: name, ty: ty, mutable: mutable, moved: false, initialized: true, start: start, end: end, line: line, col: col });
 }
 
 fn pop_to(st: inout State, mark: usize) {
@@ -370,16 +375,64 @@ fn compatible(st: State, expected: Text, actual: Text) -> bool {
     return !definitely_bad(expected, actual);
 }
 
-fn check_compatible(st: State, ctx: inout diag.Ctx, expected: Text, actual: Text, file: Text, line: usize, col: usize, what: Text) {
+fn slice_type_text(text: Text, start: usize, end: usize) -> Text {
+    let data = text.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn check_compatible(st: State, ctx: inout diag.Ctx, expected: Text, actual: Text, file: Text, start: usize, end: usize, line: usize, col: usize, what: Text) {
     if (!compatible(st, expected, actual)) {
-        diag.error(inout ctx, "E0201", f"type mismatch in {what}: expected `{expected}`, found `{actual}`", file, line, col);
+        diag.error(inout ctx, "E0201", f"type mismatch in {what}: expected `{expected}`, found `{actual}`", file, start, end, line, col);
     }
 }
 
-fn check_condition(_st: State, ctx: inout diag.Ctx, ty: Text, file: Text, line: usize, col: usize) {
+fn integer_type(ty: Text) -> bool {
+    return ty == "i8" || ty == "i16" || ty == "i32" || ty == "i64" || ty == "isize" || ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize";
+}
+
+fn integer_array_type(ty: Text) -> bool {
+    if (!ty.starts_with("[") || !ty.ends_with("]")) {
+        return false;
+    }
+    let inner = slice_type_text(ty, 1, ty.len() - 1);
+    return integer_type(inner);
+}
+
+fn literal_adapts(expr: ast.Ex, expected: Text) -> bool {
+    if (expr.kind == "int" && integer_type(expected)) {
+        return true;
+    }
+    if (expr.kind == "array" && integer_array_type(expected)) {
+        for (arg in expr.args) {
+            if (arg.kind != "int") {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+fn check_expr_compatible(st: State, ctx: inout diag.Ctx, expected: Text, actual: Text, expr: ast.Ex, file: Text, start: usize, end: usize, line: usize, col: usize, what: Text) {
+    if (literal_adapts(expr, expected)) {
+        return;
+    }
+    check_compatible(st, inout ctx, expected, actual, file, start, end, line, col, what);
+}
+
+fn check_condition(_st: State, ctx: inout diag.Ctx, ty: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
     let k = kind(ty);
     if (k != "bool" && k != "unknown" && k != "other") {
-        diag.error(inout ctx, "E0201", f"condition must be `bool`, found `{ty}`", file, line, col);
+        diag.error(inout ctx, "E0201", f"condition must be `bool`, found `{ty}`", file, start, end, line, col);
     }
 }
 
@@ -459,7 +512,7 @@ fn field_type(prog: ast.Program, idx: index.Index, mod: ast.Module, ty: Text, na
     let sym = find_type(prog, idx, mod, ty, idx.structs);
     if (sym.key != "") {
         let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-        let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+        let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0, 0, 0);
         for (f in decl.fields) {
             if (f.name == name) {
                 return f.ty;
@@ -470,7 +523,7 @@ fn field_type(prog: ast.Program, idx: index.Index, mod: ast.Module, ty: Text, na
     let esym = find_type(prog, idx, mod, ty, idx.enums);
     if (esym.key != "") {
         let target = prog.modules.get(esym.mi) ?? ast.new_module("", "");
-        let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0);
+        let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0, 0, 0);
         for (v in decl.variants) {
             for (f in v.fields) {
                 if (f.name == name) {
@@ -735,9 +788,9 @@ fn bind_pattern(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
     }
     if (pat.kind == "bind") {
         if (pat.text != "" && pat.text != "_" && local_index(st, pat.text) < st.locals.len()) {
-            diag.error(inout ctx, "E0105", f"shadowing `{pat.text}` is forbidden", mod.path, pat.line, pat.col);
+            diag.error(inout ctx, "E0105", f"shadowing `{pat.text}` is forbidden", mod.path, pat.start, pat.end, pat.line, pat.col);
         }
-        push_local(inout st, pat.text, ty, mutable);
+        push_local(inout st, pat.text, ty, mutable, pat.start, pat.end, pat.line, pat.col);
         return;
     }
     if (pat.kind == "tuple") {
@@ -747,7 +800,7 @@ fn bind_pattern(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
         }
         var i: usize = 0;
         while (i < pat.subs.len()) {
-            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
             var sub_ty = "";
             if (i < types.len()) {
                 sub_ty = types.get(i) ?? "";
@@ -771,7 +824,7 @@ fn bind_pattern(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
             let esym = find_type(prog, idx, mod, ty, idx.enums);
             if (esym.key != "") {
                 let target = prog.modules.get(esym.mi) ?? ast.new_module("", "");
-                let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0);
+                let decl = target.enums.get(esym.si) ?? ast.new_enum("", 0, 0, 0, 0);
                 for (v in decl.variants) {
                     if (v.name == (pat.names.get(pat.names.len() - 1) ?? "")) {
                         for (f in v.fields) {
@@ -783,7 +836,7 @@ fn bind_pattern(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
         }
         var i: usize = 0;
         while (i < pat.subs.len()) {
-            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
             var sub_ty = "";
             if (i < field_types.len()) {
                 sub_ty = field_types.get(i) ?? "";
@@ -802,15 +855,15 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     let first = e.names.get(0) ?? "";
     let at = local_index(st, first);
     if (at < st.locals.len()) {
-        let local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        let local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
         if (!list_has(st.used, first)) {
             st.used.push(first);
         }
         if (!local.initialized) {
-            diag.error(inout ctx, "E0302", f"`{first}` is used before initialization", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0302", f"`{first}` is used before initialization", mod.path, e.start, e.end, e.line, e.col);
         }
         if (local.moved) {
-            diag.error(inout ctx, "E0301", f"`{first}` is used after move", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0301", f"`{first}` is used after move", mod.path, e.start, e.end, e.line, e.col);
         }
         var place = first;
         var pi: usize = 1;
@@ -819,7 +872,7 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             pi += 1;
         }
         if (place_moved(st, place)) {
-            diag.error(inout ctx, "E0301", f"`{place}` is used after move", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0301", f"`{place}` is used after move", mod.path, e.start, e.end, e.line, e.col);
         }
         var ty = local_type(st, first);
         var i: usize = 1;
@@ -827,7 +880,7 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             let name = e.names.get(i) ?? "";
             ty = field_type(prog, idx, mod, ty, name);
             if (ty == "!missing") {
-                diag.error(inout ctx, "E0203", f"field `{name}` does not exist on `{local_type(st, first)}`", mod.path, e.line, e.col);
+                diag.error(inout ctx, "E0203", f"field `{name}` does not exist on `{local_type(st, first)}`", mod.path, e.start, e.end, e.line, e.col);
                 return "";
             }
             i += 1;
@@ -851,7 +904,7 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     if (const_pos >= 0) {
         let sym = index.get(idx.consts, const_pos);
         let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-        let decl = target.consts.get(sym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0), 0, 0);
+        let decl = target.consts.get(sym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
         return decl.ty;
     }
     let raw = index.expand(mod, e.names);
@@ -862,20 +915,20 @@ fn infer_path(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     if (variant_pos >= 0) {
         let sym = index.get(idx.variants, variant_pos);
         let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
         return decl.name;
     }
-    diag.error(inout ctx, "E0102", f"unknown name `{raw}`", mod.path, e.line, e.col);
+    diag.error(inout ctx, "E0102", f"unknown name `{raw}`", mod.path, e.start, e.end, e.line, e.col);
     return "";
 }
 
 fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
-    let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+    let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
     if (callee.kind == "field") {
-        let recv = infer(prog, idx, mod, inout st, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let recv = infer(prog, idx, mod, inout st, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         var i: usize = 0;
         while (i < e.args.len()) {
-            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             i += 1;
         }
         let direct = method_type(recv, callee.op);
@@ -885,7 +938,7 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         return bound_method_type(prog, st, recv, callee.op);
     }
     if (callee.kind != "path" || callee.names.is_empty()) {
-        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, e.start, e.end, e.line, e.col);
         return "";
     }
     let first = callee.names.get(0) ?? "";
@@ -900,15 +953,26 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             recv = field_type(prog, idx, mod, recv, callee.names.get(i) ?? "");
             i += 1;
         }
+        var is_param = false;
+        for (param in st.type_params) {
+            if (param == recv || param.starts_with(f"{recv}:")) {
+                is_param = true;
+            }
+        }
+        if (is_param) {
+            let method = callee.names.get(callee.names.len() - 1) ?? "";
+            diag.error(inout ctx, "E0102", f"`{recv}` has no method `{method}`", mod.path, callee.start, callee.end, callee.line, callee.col);
+            return "";
+        }
         var j: usize = 0;
         while (j < e.args.len()) {
-            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(j) ?? ast.new_ex("unit", e.line, e.col));
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(j) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             j += 1;
         }
         let method = callee.names.get(callee.names.len() - 1) ?? "";
         let mutating = method == "push" || method == "set" || method == "insert" || method == "remove" || method == "pop" || method == "clear" || method == "append" || method == "sort" || method == "reverse" || method == "fill";
         if (mutating && active_borrow(st, first, e.line)) {
-            diag.error(inout ctx, "E0305", f"cannot mutate `{first}` while it is borrowed", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0305", f"cannot mutate `{first}` while it is borrowed", mod.path, callee.start, callee.end, callee.line, callee.col);
         }
         let direct = method_type(recv, method);
         if (direct != "") {
@@ -919,14 +983,14 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
             return bound;
         }
         if (recv != "" && kind(recv) != "other") {
-            diag.error(inout ctx, "E0102", f"`{recv}` has no method `{method}`", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0102", f"`{recv}` has no method `{method}`", mod.path, callee.start, callee.end, callee.line, callee.col);
         }
         return "";
     }
     if (first == "result" && callee.names.len() >= 2) {
         var ai: usize = 0;
         while (ai < e.args.len()) {
-            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.line, e.col));
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             ai += 1;
         }
         let method = callee.names.get(callee.names.len() - 1) ?? "";
@@ -947,16 +1011,16 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         if (const_receiver >= 0) {
             let csym = index.get(idx.consts, const_receiver);
             let cmod = prog.modules.get(csym.mi) ?? ast.new_module("", "");
-            let cdecl = cmod.consts.get(csym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", e.line, e.col), 0, 0);
+            let cdecl = cmod.consts.get(csym.si) ?? ast.new_const("", "unknown", ast.new_ex("unit", e.start, e.end, e.line, e.col), 0, 0, 0, 0);
             var ai: usize = 0;
             while (ai < e.args.len()) {
-                let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.line, e.col));
+                let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
                 ai += 1;
             }
             let method = callee.names.get(callee.names.len() - 1) ?? "";
             let result = method_type(cdecl.ty, method);
             if (result == "" && kind(cdecl.ty) != "unknown") {
-                diag.error(inout ctx, "E0102", f"`{cdecl.ty}` has no method `{method}`", mod.path, e.line, e.col);
+                diag.error(inout ctx, "E0102", f"`{cdecl.ty}` has no method `{method}`", mod.path, callee.start, callee.end, callee.line, callee.col);
             }
             return result;
         }
@@ -965,28 +1029,28 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         let known = first == "print" || first == "eprint" || first == "panic" || first == "assert" || first == "assume" || first == "old" || first == "Some" || first == "Ok" || first == "Err" || first == "None" || first == "Bool" || first == "Int" || first == "Float" || first == "Text" || first == "Bytes" || first == "List" || first == "Map" || first == "Set" || first == "Null";
         if (known) {
             if (first == "old") {
-                let arg = e.args.get(0) ?? ast.new_ex("unit", e.line, e.col);
+                let arg = e.args.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
                 return infer(prog, idx, mod, inout st, inout ctx, arg);
             }
             if (first == "assert") {
                 if (e.args.len() < 1 || e.args.len() > 2) {
-                    diag.error(inout ctx, "E0208", f"`assert` expects 1 or 2 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                    diag.error(inout ctx, "E0208", f"`assert` expects 1 or 2 arguments, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
                 }
             } else if (first == "None" || first == "Null") {
                 if (e.args.len() != 0) {
-                    diag.error(inout ctx, "E0208", f"`{first}` expects 0 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                    diag.error(inout ctx, "E0208", f"`{first}` expects 0 arguments, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
                 }
             } else if (first == "print" || first == "eprint") {
                 if (e.args.len() < 0 || e.args.len() > 2) {
-                    diag.error(inout ctx, "E0208", f"`{first}` expects at most 2 arguments, found {e.args.len()}", mod.path, e.line, e.col);
+                    diag.error(inout ctx, "E0208", f"`{first}` expects at most 2 arguments, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
                 }
             } else if (e.args.len() != 1) {
-                diag.error(inout ctx, "E0208", f"`{first}` expects 1 argument, found {e.args.len()}", mod.path, e.line, e.col);
+                diag.error(inout ctx, "E0208", f"`{first}` expects 1 argument, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
             }
             var arg_ty = "";
             var i: usize = 0;
             while (i < e.args.len()) {
-                arg_ty = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                arg_ty = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
                 i += 1;
             }
             if (first == "Some") {
@@ -1011,7 +1075,7 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         if (fn_pos >= 0) {
             return check_user_call(prog, idx, mod, inout st, inout ctx, e, index.get(idx.fns, fn_pos));
         }
-        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, e.start, e.end, e.line, e.col);
         return "";
     }
     let raw = index.expand(mod, callee.names);
@@ -1029,17 +1093,17 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     if (variant_pos >= 0) {
         let sym = index.get(idx.variants, variant_pos);
         let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
         for (v in decl.variants) {
             if (v.name == sym.variant) {
                 if (e.args.len() != v.fields.len()) {
-                    diag.error(inout ctx, "E0208", f"variant `{sym.key}` expects {v.fields.len()} values, found {e.args.len()}", mod.path, e.line, e.col);
+                    diag.error(inout ctx, "E0208", f"variant `{sym.key}` expects {v.fields.len()} values, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
                 }
             }
         }
         var i: usize = 0;
         while (i < e.args.len()) {
-            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             i += 1;
         }
         return decl.name;
@@ -1048,12 +1112,12 @@ fn infer_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     let method = callee.names.get(callee.names.len() - 1) ?? "";
     var i: usize = 0;
     while (i < e.args.len()) {
-        let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+        let _arg = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         i += 1;
     }
     let result = static_type(type_name, method);
     if (result == "") {
-        diag.error(inout ctx, "E0102", f"unknown static `{type_name}.{method}`", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0102", f"unknown static `{type_name}.{method}`", mod.path, e.start, e.end, e.line, e.col);
     }
     return result;
 }
@@ -1068,7 +1132,7 @@ fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: ino
     var found: i64 = -1;
     var fi: usize = 0;
     while (fi < target.fns.len()) {
-        let item = target.fns.get(fi) ?? ast.new_fn("", 0, 0);
+        let item = target.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
         if (item.name == short_name) {
             found = fi as? i64 ?? -1;
         }
@@ -1077,19 +1141,19 @@ fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: ino
     if (found < 0) {
         return "unknown";
     }
-    let decl = target.fns.get(found as? usize ?? 0) ?? ast.new_fn("", 0, 0);
+    let decl = target.fns.get(found as? usize ?? 0) ?? ast.new_fn("", 0, 0, 0, 0);
     if (target.name != mod.name && !decl.pub_visibility) {
-        diag.error(inout ctx, "E0111", f"function `{decl.name}` is private to module `{target.name}`", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0111", f"function `{decl.name}` is private to module `{target.name}`", mod.path, e.start, e.end, e.line, e.col);
     }
     if (decl.params.len() != e.args.len()) {
-        diag.error(inout ctx, "E0208", f"`{sym.key}` expects {decl.params.len()} arguments, found {e.args.len()}", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0208", f"`{sym.key}` expects {decl.params.len()} arguments, found {e.args.len()}", mod.path, e.start, e.end, e.line, e.col);
         return decl.ret;
     }
     var i: usize = 0;
     while (i < e.args.len()) {
-        let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+        let arg = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         let actual = infer(prog, idx, mod, inout st, inout ctx, arg);
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.line, e.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", e.start, e.end, e.line, e.col);
         var mode = param.mode;
         if (i < e.modes.len() && (e.modes.get(i) ?? "") != "") {
             mode = e.modes.get(i) ?? mode;
@@ -1097,16 +1161,23 @@ fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: ino
         let root = root_name(arg);
         if (mode == "take") {
             if (root != "" && is_view(st, root)) {
-                diag.error(inout ctx, "E0309", "a view cannot be passed by take", mod.path, arg.line, arg.col);
+                var head_start = arg.start;
+                var head_col = arg.col;
+                if (arg.head_start > 0 && arg.head_start <= arg.start) {
+                    head_start = arg.head_start;
+                    head_col = arg.col - (arg.start - arg.head_start);
+                }
+                diag.error(inout ctx, "E0309", "a view cannot be passed by inout or take", mod.path, head_start, arg.end, arg.line, head_col);
+                diag.error(inout ctx, "E0309", "a view cannot be moved or rebound", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             if (arg.kind == "index") {
-                diag.error(inout ctx, "E0313", "cannot move out of an index", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0313", "cannot move out of an index", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             if (root != "" && active_borrow(st, root, arg.line)) {
-                diag.error(inout ctx, "E0303", f"cannot move `{root}` while it is borrowed", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0303", f"cannot move `{root}` while it is borrowed", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             if (root == "" || local_index(st, root) >= st.locals.len()) {
-                diag.error(inout ctx, "E0307", f"`take` argument {i + 1} of `{sym.key}` must be an owned place", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0307", f"`take` argument {i + 1} of `{sym.key}` must be an owned place", mod.path, arg.start, arg.end, arg.line, arg.col);
             } else {
                 var place = root;
                 var pj: usize = 1;
@@ -1125,24 +1196,28 @@ fn check_user_call(prog: ast.Program, idx: index.Index, mod: ast.Module, st: ino
         }
         if (mode == "inout") {
             if (root != "" && is_view(st, root)) {
-                diag.error(inout ctx, "E0309", "a view cannot be passed by inout", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0309", "a view cannot be passed by inout", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             if (root != "" && active_borrow(st, root, arg.line)) {
-                diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             if (root == "" || local_index(st, root) >= st.locals.len()) {
-                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` must be a local place", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` must be a local place", mod.path, arg.start, arg.end, arg.line, arg.col);
             } else if (!local_mutable(st, root)) {
-                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` requires a mutable binding", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0308", f"`inout` argument {i + 1} of `{sym.key}` requires a mutable binding", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
         }
-        check_compatible(st, inout ctx, param.ty, actual, mod.path, arg.line, arg.col, f"argument {i + 1} of `{sym.key}`");
+        if (arg.kind == "path" && arg.names.len() == 1 && list_has(st.literal_ints, arg.names.get(0) ?? "") && integer_type(param.ty) && param.ty != "i32") {
+            diag.error(inout ctx, "E0201", f"type mismatch in argument {i + 1} of `{sym.key}`: expected `{param.ty}`, found `i32`", mod.path, arg.start, arg.end, arg.line, arg.col);
+        } else {
+            check_expr_compatible(st, inout ctx, param.ty, actual, arg, mod.path, arg.start, arg.end, arg.line, arg.col, f"argument {i + 1} of `{sym.key}`");
+        }
         i += 1;
     }
     if (is_type_var(decl.ret) && decl.params.len() > 0) {
-        let param = decl.params.get(0) ?? ast.new_param("", "", "", 0, 0);
+        let param = decl.params.get(0) ?? ast.new_param("", "", "", 0, 0, 0, 0);
         if (param.ty == decl.ret && e.args.len() > 0) {
-            let arg = e.args.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            let arg = e.args.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             return infer(prog, idx, mod, inout st, inout ctx, arg);
         }
     }
@@ -1178,7 +1253,7 @@ fn infer_block(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout S
     var result = "()";
     var i: usize = 0;
     while (i < stmts.len()) {
-        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0, 0, 0);
         if (stmt.kind == "tail") {
             result = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
         } else {
@@ -1201,7 +1276,7 @@ fn pattern_wild(pat: ast.Pat) -> bool {
 }
 
 fn check_match(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
-    let scrut_ty = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    let scrut_ty = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     var result = "";
     var covered: List[Text] = List.new();
     var has_wild = false;
@@ -1209,12 +1284,12 @@ fn check_match(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout S
     var bool_false = false;
     var i: usize = 0;
     while (i < e.arms.len()) {
-        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.line, e.col), guard: ast.new_ex("unit", e.line, e.col), body: ast.new_ex("unit", e.line, e.col) };
+        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.start, e.end, e.line, e.col), guard: ast.new_ex("unit", e.start, e.end, e.line, e.col), body: ast.new_ex("unit", e.start, e.end, e.line, e.col) };
         let mark = st.locals.len();
         bind_pattern(prog, idx, mod, inout st, inout ctx, arm.pat, scrut_ty, false);
         if (arm.guard.kind != "unit") {
             let guard_ty = infer(prog, idx, mod, inout st, inout ctx, arm.guard);
-            check_condition(st, inout ctx, guard_ty, mod.path, arm.guard.line, arm.guard.col);
+            check_condition(st, inout ctx, guard_ty, mod.path, arm.guard.start, arm.guard.end, arm.guard.line, arm.guard.col);
         }
         let body_ty = infer(prog, idx, mod, inout st, inout ctx, arm.body);
         result = unify(result, body_ty);
@@ -1255,7 +1330,7 @@ fn check_match(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout S
             let sym = find_type(prog, idx, mod, scrut_ty, idx.enums);
             if (sym.key != "") {
                 let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-                let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+                let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
                 for (v in decl.variants) {
                     names.push(v.name);
                 }
@@ -1282,7 +1357,7 @@ fn check_match(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout S
                     text = f"{text}, {name}";
                 }
             }
-            diag.error(inout ctx, "E0204", f"non-exhaustive match: missing {text}", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0204", f"non-exhaustive match: missing {text}", mod.path, e.start, e.end, e.line, e.col);
         }
     }
     return result;
@@ -1310,7 +1385,7 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
     if (e.kind == "fstring") {
         var i: usize = 0;
         while (i < e.holes.len()) {
-            let _value = infer(prog, idx, mod, inout st, inout ctx, e.holes.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            let _value = infer(prog, idx, mod, inout st, inout ctx, e.holes.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             i += 1;
         }
         return "Text";
@@ -1319,10 +1394,10 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         return infer_path(prog, idx, mod, inout st, inout ctx, e);
     }
     if (e.kind == "field") {
-        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         let ty = field_type(prog, idx, mod, base, e.op);
         if (ty == "!missing" && e.aux != "optional") {
-            diag.error(inout ctx, "E0203", f"`{base}` has no field `{e.op}`", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0203", f"`{base}` has no field `{e.op}`", mod.path, e.start, e.end, e.line, e.col);
             return "";
         }
         if (ty == "!missing") {
@@ -1331,8 +1406,8 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         return ty;
     }
     if (e.kind == "index") {
-        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let _pos = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let base = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let _pos = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         let elem = list_elem(base);
         return elem;
     }
@@ -1348,14 +1423,14 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         if (variant_pos >= 0) {
             let sym = index.get(idx.variants, variant_pos);
             let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-            let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+            let decl = target.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
             for (v in decl.variants) {
                 if (v.name == sym.variant) {
                     var i: usize = 0;
                     while (i < e.args.len()) {
-                        let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+                        let arg = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
                         if (arg.kind == "unary" && arg.op == "&") {
-                            diag.error(inout ctx, "E0310", "a borrowed view cannot be stored in an aggregate", mod.path, arg.line, arg.col);
+                            diag.error(inout ctx, "E0310", "a borrowed view cannot be stored in an aggregate", mod.path, arg.start, arg.end, arg.line, arg.col);
                         }
                         let _value = infer(prog, idx, mod, inout st, inout ctx, arg);
                         i += 1;
@@ -1370,7 +1445,7 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
                             }
                         }
                         if (!found) {
-                            diag.error(inout ctx, "E0203", f"enum variant `{sym.key}` has no field `{field_name}`", mod.path, e.line, e.col);
+                            diag.error(inout ctx, "E0203", f"enum variant `{sym.key}` has no field `{field_name}`", mod.path, e.start, e.end, e.line, e.col);
                         }
                         j += 1;
                     }
@@ -1391,10 +1466,10 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         if (struct_pos >= 0) {
             let sym = index.get(idx.structs, struct_pos);
             let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-            let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+            let decl = target.structs.get(sym.si) ?? ast.new_struct("", 0, 0, 0, 0);
             var i: usize = 0;
             while (i < e.args.len()) {
-                let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+                let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
                 i += 1;
             }
             var j: usize = 0;
@@ -1407,7 +1482,7 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
                     }
                 }
                 if (!found) {
-                    diag.error(inout ctx, "E0203", f"struct `{sym.key}` has no field `{field_name}`", mod.path, e.line, e.col);
+                    diag.error(inout ctx, "E0203", f"struct `{sym.key}` has no field `{field_name}`", mod.path, e.start, e.end, e.line, e.col);
                 }
                 j += 1;
             }
@@ -1415,36 +1490,37 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         }
         var i: usize = 0;
         while (i < e.args.len()) {
-            let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            let _value = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             i += 1;
         }
         return raw;
     }
     if (e.kind == "cast") {
-        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         if (e.op == "as!" && st.unsafe_depth == 0) {
-            diag.error(inout ctx, "E0601", "unchecked cast `as!` requires an `unsafe` block", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0601", "unchecked cast `as!` requires an `unsafe` block", mod.path, e.start, e.end, e.line, e.col);
         }
         return e.text;
     }
     if (e.kind == "is") {
-        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let _value = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return "bool";
     }
     if (e.kind == "unary") {
-        let inner = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let inner_ex = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        let inner = infer(prog, idx, mod, inout st, inout ctx, inner_ex);
         if (e.op == "!") {
-            check_condition(st, inout ctx, inner, mod.path, e.line, e.col);
+            check_condition(st, inout ctx, inner, mod.path, inner_ex.start, inner_ex.end, inner_ex.line, inner_ex.col);
             return "bool";
         }
         if (e.op == "-") {
             return inner;
         }
         if (e.op == "&") {
-            let operand = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            let operand = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             let root = root_name(operand);
             if (root != "" && is_view(st, root)) {
-                diag.error(inout ctx, "E0309", "cannot borrow a view again", mod.path, e.line, e.col);
+                diag.error(inout ctx, "E0309", "cannot borrow a view again", mod.path, e.start, e.end, e.line, e.col);
             }
             return "";
         }
@@ -1455,11 +1531,13 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         return inner;
     }
     if (e.kind == "binary") {
-        let left = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let right = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let left_ex = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        let right_ex = e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        let left = infer(prog, idx, mod, inout st, inout ctx, left_ex);
+        let right = infer(prog, idx, mod, inout st, inout ctx, right_ex);
         if (e.op == "&&" || e.op == "||" || e.op == "implies") {
-            check_condition(st, inout ctx, left, mod.path, e.line, e.col);
-            check_condition(st, inout ctx, right, mod.path, e.line, e.col);
+            check_condition(st, inout ctx, left, mod.path, left_ex.start, left_ex.end, left_ex.line, left_ex.col);
+            check_condition(st, inout ctx, right, mod.path, right_ex.start, right_ex.end, right_ex.line, right_ex.col);
             return "bool";
         }
         if (e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=") {
@@ -1487,18 +1565,18 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         return "unknown";
     }
     if (e.kind == "range") {
-        let _left = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let _right = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let _left = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let _right = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return "";
     }
     if (e.kind == "if") {
-        let cond_expr = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let cond_expr = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         let cond = infer(prog, idx, mod, inout st, inout ctx, cond_expr);
-        check_condition(st, inout ctx, cond, mod.path, e.line, e.col);
+        check_condition(st, inout ctx, cond, mod.path, cond_expr.start, cond_expr.end, cond_expr.line, cond_expr.col);
         var narrow_name = "";
         var narrow_ty = "";
         if (cond_expr.kind == "is") {
-            let left = cond_expr.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            let left = cond_expr.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             if (left.kind == "path" && left.names.len() == 1) {
                 narrow_name = left.names.get(0) ?? "";
                 narrow_ty = cond_expr.text;
@@ -1508,14 +1586,14 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         if (narrow_name != "" && narrow_ty != "") {
             let at = local_index(st, narrow_name);
             if (at < st.locals.len()) {
-                var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+                var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
                 local.ty = narrow_ty;
                 st.locals.set(at, local);
             }
         }
         let before_places = copy_texts(st.moved_places);
         let mark = st.locals.len();
-        let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.line, e.col);
+        let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.start, e.end, e.line, e.col);
         let then_ty = infer_block(prog, idx, mod, inout st, inout ctx, then_ex.stmts);
         let then_locals = copy_locals(st.locals);
         let then_places = copy_texts(st.moved_places);
@@ -1527,7 +1605,7 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         if (e.kids.len() > 2) {
             st.locals = copy_locals(before);
             st.moved_places = copy_texts(before_places);
-            other = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.line, e.col));
+            other = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             else_locals = copy_locals(st.locals);
             else_places = copy_texts(st.moved_places);
             pop_to(inout st, mark);
@@ -1564,14 +1642,14 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
             if (i < e.modes.len()) {
                 ty = e.modes.get(i) ?? "";
             }
-            push_local(inout st, name, ty, true);
+            push_local(inout st, name, ty, true, e.start, e.end, e.line, e.col);
             i += 1;
         }
         var result = "unknown";
         if (e.stmts.len() > 0) {
             result = infer_block(prog, idx, mod, inout st, inout ctx, e.stmts);
         } else if (e.kids.len() > 0) {
-            result = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+            result = infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         }
         st.ret_ty = saved_ret;
         st.loop_depth = saved_loop;
@@ -1582,15 +1660,15 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         return "unknown";
     }
     if (e.kind == "paren") {
-        return infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return infer(prog, idx, mod, inout st, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     }
     if (e.kind == "array") {
         var elem = "";
         var i: usize = 0;
         while (i < e.args.len()) {
-            let arg = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            let arg = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             if (arg.kind == "unary" && arg.op == "&") {
-                diag.error(inout ctx, "E0310", "a borrowed view cannot be stored in an aggregate", mod.path, arg.line, arg.col);
+                diag.error(inout ctx, "E0310", "a borrowed view cannot be stored in an aggregate", mod.path, arg.start, arg.end, arg.line, arg.col);
             }
             elem = unify(elem, infer(prog, idx, mod, inout st, inout ctx, arg));
             i += 1;
@@ -1601,7 +1679,7 @@ fn infer(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, 
         var out = "(";
         var i: usize = 0;
         while (i < e.args.len()) {
-            let item = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.line, e.col));
+            let item = infer(prog, idx, mod, inout st, inout ctx, e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             if (i == 0) {
                 out = f"{out}{item}";
             } else {
@@ -1631,7 +1709,7 @@ fn root_name(e: ast.Ex) -> Text {
         return e.names.get(0) ?? "";
     }
     if (e.kind == "field" || e.kind == "index") {
-        return root_name(e.kids.get(0) ?? ast.new_ex("unit", 0, 0));
+        return root_name(e.kids.get(0) ?? ast.new_ex("unit", 0, 0, 0, 0));
     }
     return "";
 }
@@ -1640,7 +1718,7 @@ fn mark_pattern_uninit(st: inout State, pat: ast.Pat) {
     if (pat.kind == "bind") {
         let at = local_index(st, pat.text);
         if (at < st.locals.len()) {
-            var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+            var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
             local.initialized = false;
             st.locals.set(at, local);
         }
@@ -1653,7 +1731,7 @@ fn mark_pattern_uninit(st: inout State, pat: ast.Pat) {
 fn set_local_state(st: inout State, name: Text, moved: bool, initialized: bool) {
     let at = local_index(st, name);
     if (at < st.locals.len()) {
-        var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true };
+        var local = st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 };
         local.moved = moved;
         local.initialized = initialized;
         st.locals.set(at, local);
@@ -1727,26 +1805,30 @@ fn last_use_line(body: List[ast.St], name: Text) -> usize {
 fn check_assign(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
     let root = root_name(stmt.target);
     if (root == "") {
-        diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, stmt.line, stmt.col);
+        diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, stmt.target.start, stmt.target.end, stmt.target.line, stmt.target.col);
         return;
     }
     let at = local_index(st, root);
     if (at >= st.locals.len()) {
-        diag.error(inout ctx, "E0102", f"assignment target `{root}` is not a local variable", mod.path, stmt.line, stmt.col);
-    } else if (!local_mutable(st, root) && (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).initialized) {
-        diag.error(inout ctx, "E0308", f"cannot assign to immutable binding `{root}`", mod.path, stmt.line, stmt.col);
+        diag.error(inout ctx, "E0102", f"assignment target `{root}` is not a local variable", mod.path, stmt.target.start, stmt.target.end, stmt.target.line, stmt.target.col);
+    } else if (!local_mutable(st, root) && (st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 }).initialized) {
+        diag.error(inout ctx, "E0308", f"cannot assign to immutable binding `{root}`", mod.path, stmt.target.start, stmt.target.end, stmt.target.line, stmt.target.col);
     } else if (active_borrow(st, root, stmt.line)) {
-        diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, stmt.line, stmt.col);
+        diag.error(inout ctx, "E0305", f"cannot mutate `{root}` while it is borrowed", mod.path, stmt.target.start, stmt.target.end, stmt.target.line, stmt.target.col);
     }
-    if (stmt.op == "=" && at < st.locals.len() && !(st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true }).initialized) {
+    if (stmt.op == "=" && at < st.locals.len() && !(st.locals.get(at) ?? Local { name: "", ty: "", mutable: false, moved: false, initialized: true, start: 0, end: 0, line: 0, col: 0 }).initialized) {
         set_local_state(inout st, root, false, true);
     }
     let value_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.value);
     let target_ty = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
     if (stmt.op == "=") {
-        check_compatible(st, inout ctx, target_ty, value_ty, mod.path, stmt.line, stmt.col, "assignment");
+        check_expr_compatible(st, inout ctx, target_ty, value_ty, stmt.value, mod.path, stmt.start, stmt.end, stmt.line, stmt.col, "assignment");
         if (at < st.locals.len()) {
             set_local_state(inout st, root, false, true);
+        }
+    } else {
+        if (list_has(st.literal_ints, root) && integer_type(value_ty) && value_ty != "i32" && !literal_adapts(stmt.value, "i32")) {
+            diag.error(inout ctx, "E0201", f"type mismatch in assignment: expected `i32`, found `{value_ty}`", mod.path, stmt.value.start, stmt.value.end, stmt.value.line, stmt.value.col);
         }
     }
 }
@@ -1754,26 +1836,32 @@ fn check_assign(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout 
 fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout State, ctx: inout diag.Ctx, stmt: ast.St) {
     if (stmt.kind == "let") {
         if (stmt.init.kind == "path" && stmt.init.names.len() == 1 && is_view(st, stmt.init.names.get(0) ?? "")) {
-            diag.error(inout ctx, "E0309", "a borrowed view cannot be rebound", mod.path, stmt.line, stmt.col);
+            diag.error(inout ctx, "E0309", "a borrowed view cannot be rebound", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
         }
         var ty = stmt.ty;
         if (stmt.init.kind != "unit") {
             if (ty == "") {
                 ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+                if (stmt.init.kind == "int") {
+                    ty = "i32";
+                }
             } else {
                 let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-                check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "let binding");
+                check_expr_compatible(st, inout ctx, ty, actual, stmt.init, mod.path, stmt.start, stmt.end, stmt.line, stmt.col, "let binding");
             }
         }
         bind_pattern(prog, idx, mod, inout st, inout ctx, stmt.pat, ty, false);
+        if (stmt.ty == "" && stmt.init.kind == "int" && stmt.pat.kind == "bind") {
+            st.literal_ints.push(stmt.pat.text);
+        }
         if (stmt.init.kind == "unit") {
             mark_pattern_uninit(inout st, stmt.pat);
         }
         if (stmt.init.kind == "unary" && stmt.init.op == "&") {
-            let operand = stmt.init.kids.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col);
+            let operand = stmt.init.kids.get(0) ?? ast.new_ex("unit", stmt.start, stmt.end, stmt.line, stmt.col);
             let root = root_name(operand);
             if (root == "" || local_index(st, root) >= st.locals.len()) {
-                diag.error(inout ctx, "E0314", "a borrow must name a place", mod.path, stmt.line, stmt.col);
+                diag.error(inout ctx, "E0314", "a borrow must name a place", mod.path, stmt.init.start, stmt.init.end, stmt.init.line, stmt.init.col);
             } else {
                 var view = "";
                 if (stmt.pat.kind == "bind") {
@@ -1793,18 +1881,24 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     }
     if (stmt.kind == "var") {
         if (stmt.init.kind == "path" && stmt.init.names.len() == 1 && is_view(st, stmt.init.names.get(0) ?? "")) {
-            diag.error(inout ctx, "E0309", "a borrowed view cannot be rebound", mod.path, stmt.line, stmt.col);
+            diag.error(inout ctx, "E0309", "a borrowed view cannot be rebound", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
         }
         var ty = stmt.ty;
         if (stmt.init.kind != "unit") {
             if (ty == "") {
                 ty = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
+                if (stmt.init.kind == "int") {
+                    ty = "i32";
+                }
             } else {
                 let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.init);
-                check_compatible(st, inout ctx, ty, actual, mod.path, stmt.line, stmt.col, "var binding");
+                check_expr_compatible(st, inout ctx, ty, actual, stmt.init, mod.path, stmt.start, stmt.end, stmt.line, stmt.col, "var binding");
             }
         }
-        push_local(inout st, stmt.name, ty, true);
+        push_local(inout st, stmt.name, ty, true, stmt.start, stmt.end, stmt.line, stmt.col);
+        if (stmt.ty == "" && stmt.init.kind == "int") {
+            st.literal_ints.push(stmt.name);
+        }
         if (stmt.init.kind == "unit") {
             set_local_state(inout st, stmt.name, false, false);
         }
@@ -1812,7 +1906,7 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     }
     if (stmt.kind == "assign") {
         if (stmt.value.kind == "unary" && stmt.value.op == "&") {
-            diag.error(inout ctx, "E0310", "a view cannot be stored", mod.path, stmt.line, stmt.col);
+            diag.error(inout ctx, "E0310", "a view cannot be stored", mod.path, stmt.value.start, stmt.value.end, stmt.value.line, stmt.value.col);
         }
         check_assign(prog, idx, mod, inout st, inout ctx, stmt);
         return;
@@ -1820,15 +1914,15 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     if (stmt.kind == "expr") {
         let _value = infer(prog, idx, mod, inout st, inout ctx, stmt.target);
         if (stmt.target.kind == "call") {
-            let callee = stmt.target.kids.get(0) ?? ast.new_ex("unit", stmt.line, stmt.col);
+            let callee = stmt.target.kids.get(0) ?? ast.new_ex("unit", stmt.start, stmt.end, stmt.line, stmt.col);
             let key = impure_callee_key(mod, idx, callee);
             let at = index.find(idx.fns, key);
             if (at >= 0) {
                 let sym = index.get(idx.fns, at);
                 let target_mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-                let decl = target_mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0);
+                let decl = target_mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0, 0, 0);
                 if (attr_has(decl, "must_use")) {
-                    diag.warn(inout ctx, "W0102", f"ignored `@must_use` result of `{decl.name}`", mod.path, stmt.line, stmt.col);
+                    diag.warn(inout ctx, "W0102", f"ignored `@must_use` result of `{decl.name}`", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
                 }
             }
         }
@@ -1836,12 +1930,12 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     }
     if (stmt.kind == "while") {
         let cond = infer(prog, idx, mod, inout st, inout ctx, stmt.cond);
-        check_condition(st, inout ctx, cond, mod.path, stmt.line, stmt.col);
+        check_condition(st, inout ctx, cond, mod.path, stmt.cond.start, stmt.cond.end, stmt.cond.line, stmt.cond.col);
         let mark = st.locals.len();
         st.loop_depth += 1;
         var i: usize = 0;
         while (i < stmt.body.len()) {
-            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0, 0, 0));
             i += 1;
         }
         st.loop_depth -= 1;
@@ -1859,7 +1953,7 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         st.loop_depth += 1;
         var i: usize = 0;
         while (i < stmt.body.len()) {
-            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0, 0, 0));
             i += 1;
         }
         st.loop_depth -= 1;
@@ -1871,7 +1965,7 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
         st.loop_depth += 1;
         var i: usize = 0;
         while (i < stmt.body.len()) {
-            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0));
+            check_stmt(prog, idx, mod, inout st, inout ctx, stmt.body.get(i) ?? ast.new_st("expr", 0, 0, 0, 0));
             i += 1;
         }
         st.loop_depth -= 1;
@@ -1880,27 +1974,27 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
     }
     if (stmt.kind == "return") {
         if (stmt.value.kind == "unary" && stmt.value.op == "&") {
-            diag.error(inout ctx, "E0304", "a borrowed view cannot be returned", mod.path, stmt.line, stmt.col);
+            diag.error(inout ctx, "E0304", "a borrowed view cannot be returned", mod.path, stmt.value.start, stmt.value.end, stmt.value.line, stmt.value.col);
         }
         if (stmt.value.kind == "unit") {
             if (st.ret_ty != "()" && st.ret_ty != "Result[(), dyn Error]") {
-                diag.error(inout ctx, "E0201", f"return without a value in a function returning `{st.ret_ty}`", mod.path, stmt.line, stmt.col);
+                diag.error(inout ctx, "E0201", f"return without a value in a function returning `{st.ret_ty}`", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
             }
         } else {
             let actual = infer(prog, idx, mod, inout st, inout ctx, stmt.value);
-            check_compatible(st, inout ctx, st.ret_ty, actual, mod.path, stmt.line, stmt.col, "return");
+            check_expr_compatible(st, inout ctx, st.ret_ty, actual, stmt.value, mod.path, stmt.start, stmt.end, stmt.line, stmt.col, "return");
         }
         return;
     }
     if (stmt.kind == "break" || stmt.kind == "continue") {
         if (st.loop_depth == 0) {
-            diag.error(inout ctx, "E0001", f"`{stmt.kind}` outside a loop", mod.path, stmt.line, stmt.col);
+            diag.error(inout ctx, "E0001", f"`{stmt.kind}` outside a loop", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
         }
         return;
     }
     if (stmt.kind == "assume") {
         let cond = infer(prog, idx, mod, inout st, inout ctx, stmt.cond);
-        check_condition(st, inout ctx, cond, mod.path, stmt.line, stmt.col);
+        check_condition(st, inout ctx, cond, mod.path, stmt.cond.start, stmt.cond.end, stmt.cond.line, stmt.cond.col);
         return;
     }
     if (stmt.kind == "tail") {
@@ -1911,7 +2005,7 @@ fn check_stmt(prog: ast.Program, idx: index.Index, mod: ast.Module, st: inout St
 
 fn expr_has_old(e: ast.Ex) -> bool {
     if (e.kind == "call") {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && callee.names.len() == 1 && (callee.names.get(0) ?? "") == "old") {
             return true;
         }
@@ -1942,6 +2036,154 @@ fn expr_has_old(e: ast.Ex) -> bool {
         }
     }
     return false;
+}
+
+fn find_old_site(e: ast.Ex) -> ast.Ex {
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        if (callee.kind == "path" && callee.names.len() == 1 && (callee.names.get(0) ?? "") == "old") {
+            return ast.new_ex("call", e.start, e.end, e.line, e.col);
+        }
+    }
+    for (kid in e.kids) {
+        let found = find_old_site(kid);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (arg in e.args) {
+        let found = find_old_site(arg);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (hole in e.holes) {
+        let found = find_old_site(hole);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (arm in e.arms) {
+        let guard = find_old_site(arm.guard);
+        if (guard.kind != "none") {
+            return guard;
+        }
+        let body = find_old_site(arm.body);
+        if (body.kind != "none") {
+            return body;
+        }
+    }
+    for (stmt in e.stmts) {
+        let found = find_old_stmt_site(stmt);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    return ast.new_ex("none", 0, 0, 0, 0);
+}
+
+fn find_old_stmt_site(stmt: ast.St) -> ast.Ex {
+    var heads: List[ast.Ex] = List.new();
+    heads.push(stmt.expr);
+    heads.push(stmt.init);
+    heads.push(stmt.target);
+    heads.push(stmt.value);
+    heads.push(stmt.iter);
+    heads.push(stmt.cond);
+    heads.push(stmt.tail);
+    for (item in heads) {
+        let found = find_old_site(item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (item in stmt.body) {
+        let found = find_old_stmt_site(item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (item in stmt.other) {
+        let found = find_old_stmt_site(item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    return ast.new_ex("none", 0, 0, 0, 0);
+}
+
+fn find_call_site(mod: ast.Module, idx: index.Index, target: Text, e: ast.Ex) -> ast.Ex {
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        if (impure_callee_key(mod, idx, callee) == target) {
+            return ast.new_ex("call", e.start, e.end, e.line, e.col);
+        }
+    }
+    for (kid in e.kids) {
+        let found = find_call_site(mod, idx, target, kid);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (arg in e.args) {
+        let found = find_call_site(mod, idx, target, arg);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (hole in e.holes) {
+        let found = find_call_site(mod, idx, target, hole);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (arm in e.arms) {
+        let guard = find_call_site(mod, idx, target, arm.guard);
+        if (guard.kind != "none") {
+            return guard;
+        }
+        let body = find_call_site(mod, idx, target, arm.body);
+        if (body.kind != "none") {
+            return body;
+        }
+    }
+    for (stmt in e.stmts) {
+        let found = find_call_stmt_site(mod, idx, target, stmt);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    return ast.new_ex("none", 0, 0, 0, 0);
+}
+
+fn find_call_stmt_site(mod: ast.Module, idx: index.Index, target: Text, stmt: ast.St) -> ast.Ex {
+    var heads: List[ast.Ex] = List.new();
+    heads.push(stmt.expr);
+    heads.push(stmt.init);
+    heads.push(stmt.target);
+    heads.push(stmt.value);
+    heads.push(stmt.iter);
+    heads.push(stmt.cond);
+    heads.push(stmt.tail);
+    for (item in heads) {
+        let found = find_call_site(mod, idx, target, item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (item in stmt.body) {
+        let found = find_call_stmt_site(mod, idx, target, item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    for (item in stmt.other) {
+        let found = find_call_stmt_site(mod, idx, target, item);
+        if (found.kind != "none") {
+            return found;
+        }
+    }
+    return ast.new_ex("none", 0, 0, 0, 0);
 }
 
 fn expr_has_return(e: ast.Ex) -> bool {
@@ -2007,32 +2249,37 @@ fn check_fn(prog: ast.Program, idx: index.Index, mod: ast.Module, decl: ast.FnDe
     }
     var i: usize = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
-        push_local(inout st, param.name, param.ty, param.mode == "inout");
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
+        push_local(inout st, param.name, param.ty, param.mode == "inout", param.start, param.end, param.line, param.col);
         i += 1;
     }
     i = 0;
     while (i < decl.body.len()) {
-        check_stmt(prog, idx, mod, inout st, inout ctx, decl.body.get(i) ?? ast.new_st("expr", 0, 0));
+        check_stmt(prog, idx, mod, inout st, inout ctx, decl.body.get(i) ?? ast.new_st("expr", 0, 0, 0, 0));
         i += 1;
     }
     for (expr in decl.requires_exprs) {
         if (expr_has_old(expr)) {
-            diag.error(inout ctx, "E0410", "`old` is only valid in an `ensures` clause", mod.path, decl.line, decl.col);
+            let site = find_old_site(expr);
+            if (site.kind != "none") {
+                diag.error(inout ctx, "E0410", "`old` is only valid in an `ensures` clause", mod.path, site.start, site.end, site.line, site.col);
+            } else {
+                diag.error(inout ctx, "E0410", "`old` is only valid in an `ensures` clause", mod.path, expr.start, expr.end, expr.line, expr.col);
+            }
         }
         let ty = infer(prog, idx, mod, inout st, inout ctx, expr);
         if (ty != "bool" && ty != "unknown" && ty != "") {
-            diag.error(inout ctx, "E0401", f"`requires` must be bool, found `{ty}`", mod.path, decl.line, decl.col);
+            diag.error(inout ctx, "E0401", f"`requires` must be bool, found `{ty}`", mod.path, expr.start, expr.end, expr.line, expr.col);
         }
     }
     for (expr in decl.ensures_exprs) {
         let ty = infer(prog, idx, mod, inout st, inout ctx, expr);
         if (ty != "bool" && ty != "unknown" && ty != "") {
-            diag.error(inout ctx, "E0401", f"`ensures` must be bool, found `{ty}`", mod.path, decl.line, decl.col);
+            diag.error(inout ctx, "E0401", f"`ensures` must be bool, found `{ty}`", mod.path, expr.start, expr.end, expr.line, expr.col);
         }
     }
     if (decl.ret != "()" && decl.ret != "Result[(), dyn Error]" && !fn_has_return(decl)) {
-        diag.error(inout ctx, "E0209", "function must return a value", mod.path, decl.line, decl.col);
+        diag.error(inout ctx, "E0209", "function must return a value", mod.path, decl.start, decl.end, decl.line, decl.col);
     }
     for (local in st.locals) {
         var is_param = false;
@@ -2042,7 +2289,12 @@ fn check_fn(prog: ast.Program, idx: index.Index, mod: ast.Module, decl: ast.FnDe
             }
         }
         if (!is_param && local.name != "" && !local.name.starts_with("_") && !list_has(st.used, local.name)) {
-            diag.error(inout ctx, "E0112", f"unused local `{local.name}`", mod.path, decl.line, decl.col);
+            diag.error_fix(inout ctx, "E0112", f"unused local `{local.name}`", mod.path, local.start, local.end, local.line, local.col, "prefix with `_`", local.start, local.start, "_");
+        }
+    }
+    for (param in decl.params) {
+        if (param.name != "" && !param.name.starts_with("_") && !list_has(st.used, param.name)) {
+            diag.error_fix(inout ctx, "E0112", f"unused parameter `{param.name}`", mod.path, param.start, param.end, param.line, param.col, "prefix with `_`", param.start, param.start, "_");
         }
     }
 }
@@ -2053,19 +2305,19 @@ fn check_test(prog: ast.Program, idx: index.Index, mod: ast.Module, tdecl: ast.T
         st.body.push(stmt);
     }
     for (param in tdecl.params) {
-        push_local(inout st, param.name, param.ty, false);
+        push_local(inout st, param.name, param.ty, false, param.start, param.end, param.line, param.col);
     }
     var i: usize = 0;
     while (i < tdecl.body.len()) {
-        check_stmt(prog, idx, mod, inout st, inout ctx, tdecl.body.get(i) ?? ast.new_st("expr", 0, 0));
+        check_stmt(prog, idx, mod, inout st, inout ctx, tdecl.body.get(i) ?? ast.new_st("expr", 0, 0, 0, 0));
         i += 1;
     }
 }
 
-fn declare_unique(items: inout List[Text], name: Text, ctx: inout diag.Ctx, file: Text, line: usize, col: usize) {
+fn declare_unique(items: inout List[Text], name: Text, ctx: inout diag.Ctx, file: Text, start: usize, end: usize, line: usize, col: usize) {
     for (item in items) {
         if (item == name) {
-            diag.error(inout ctx, "E0108", f"duplicate definition `{name}`", file, line, col);
+            diag.error(inout ctx, "E0108", f"duplicate definition `{name}`", file, start, end, line, col);
             return;
         }
     }
@@ -2085,42 +2337,45 @@ pub fn program(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx) {
         var import_names: List[Text] = List.new();
         var vi: usize = 0;
         while (vi < mod.fns.len()) {
-            let decl = mod.fns.get(vi) ?? ast.new_fn("", 0, 0);
-            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            let decl = mod.fns.get(vi) ?? ast.new_fn("", 0, 0, 0, 0);
+            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.start, decl.end, decl.line, decl.col);
             vi += 1;
         }
         vi = 0;
         while (vi < mod.consts.len()) {
-            let decl = mod.consts.get(vi) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0), 0, 0);
-            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            let decl = mod.consts.get(vi) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+            declare_unique(inout value_names, decl.name, inout ctx, mod.path, decl.start, decl.end, decl.line, decl.col);
             vi += 1;
         }
         vi = 0;
         while (vi < mod.structs.len()) {
-            let decl = mod.structs.get(vi) ?? ast.new_struct("", 0, 0);
-            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            let decl = mod.structs.get(vi) ?? ast.new_struct("", 0, 0, 0, 0);
+            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.start, decl.end, decl.line, decl.col);
+            if (!starts_upper(decl.name)) {
+                diag.error(inout ctx, "E0113", f"struct `{decl.name}` must be UpperCamelCase", mod.path, decl.start, decl.end, decl.line, decl.col);
+            }
             for (field in decl.fields) {
                 if (starts_upper(field.name)) {
-                    diag.error(inout ctx, "E0113", f"field `{field.name}` must be snake_case", mod.path, field.line, field.col);
+                    diag.error(inout ctx, "E0113", f"field `{field.name}` must be snake_case", mod.path, field.start, field.end, field.line, field.col);
                 }
             }
             vi += 1;
         }
         vi = 0;
         while (vi < mod.enums.len()) {
-            let decl = mod.enums.get(vi) ?? ast.new_enum("", 0, 0);
-            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.line, decl.col);
+            let decl = mod.enums.get(vi) ?? ast.new_enum("", 0, 0, 0, 0);
+            declare_unique(inout type_names, decl.name, inout ctx, mod.path, decl.start, decl.end, decl.line, decl.col);
             vi += 1;
         }
         vi = 0;
         while (vi < mod.imports.len()) {
-            let imp = mod.imports.get(vi) ?? ast.new_import("", 0, 0);
-            declare_unique(inout import_names, imp.alias, inout ctx, mod.path, imp.line, imp.col);
+            let imp = mod.imports.get(vi) ?? ast.new_import("", 0, 0, 0, 0);
+            declare_unique(inout import_names, imp.alias, inout ctx, mod.path, imp.start, imp.end, imp.line, imp.col);
             vi += 1;
         }
         var fi: usize = 0;
         while (fi < mod.fns.len()) {
-            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
             if (fn_cfg_active(decl)) {
                 check_fn(prog, idx, mod, decl, inout ctx);
             }
@@ -2128,7 +2383,7 @@ pub fn program(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx) {
         }
         var ti: usize = 0;
         while (ti < mod.tests.len()) {
-            check_test(prog, idx, mod, mod.tests.get(ti) ?? ast.new_test("", 0, 0), inout ctx);
+            check_test(prog, idx, mod, mod.tests.get(ti) ?? ast.new_test("", 0, 0, 0, 0), inout ctx);
             ti += 1;
         }
         mi += 1;
@@ -2156,6 +2411,12 @@ fn cap_name(field: Text) -> Text {
     }
     if (field == "spawn") {
         return "Spawn";
+    }
+    if (field == "stdin") {
+        return "Stdin";
+    }
+    if (field == "args") {
+        return "Args";
     }
     return "";
 }
@@ -2199,7 +2460,7 @@ pub fn policy(prog: ast.Program, idx: index.Index, denied: Text, ctx: inout diag
         for (decl in mod.fns) {
             let key = f"{mod.name}.{decl.name}";
             if (list_has(marked, key)) {
-                diag.error(inout ctx, "E0502", f"capability {cap_name(denied)} denied by policy", mod.path, decl.line, decl.col);
+                diag.error(inout ctx, "E0502", f"capability {cap_name(denied)} denied by policy", mod.path, decl.start, decl.end, decl.line, decl.col);
             }
         }
     }
@@ -2270,7 +2531,7 @@ fn find_method(methods: List[ast.FnDecl], name: Text) -> ast.FnDecl {
             return meth;
         }
     }
-    return ast.new_fn("", 0, 0);
+    return ast.new_fn("", 0, 0, 0, 0);
 }
 
 fn signatures_match(left: ast.FnDecl, right: ast.FnDecl) -> bool {
@@ -2279,8 +2540,8 @@ fn signatures_match(left: ast.FnDecl, right: ast.FnDecl) -> bool {
     }
     var i: usize = 0;
     while (i < left.params.len()) {
-        let a = left.params.get(i) ?? ast.new_param("", "", "", 0, 0);
-        let b = right.params.get(i) ?? ast.new_param("", "", "", 0, 0);
+        let a = left.params.get(i) ?? ast.new_param("", "", "", 0, 0, 0, 0);
+        let b = right.params.get(i) ?? ast.new_param("", "", "", 0, 0, 0, 0);
         if (a.ty != b.ty || a.mode != b.mode) {
             return false;
         }
@@ -2306,7 +2567,7 @@ fn find_interface(prog: ast.Program, name: Text) -> ast.InterfaceDecl {
             }
         }
     }
-    return ast.new_interface("", 0, 0);
+    return ast.new_interface("", 0, 0, 0, 0);
 }
 
 fn type_param_bounds(st: State, name: Text) -> List[Text] {
@@ -2347,16 +2608,16 @@ fn check_interfaces(prog: ast.Program, ctx: inout diag.Ctx) {
             }
             let iface = find_interface(prog, implementation.interface_name);
             if (iface.name == "") {
-                diag.error(inout ctx, "E0202", f"unknown interface `{implementation.interface_name}`", mod.path, implementation.line, implementation.col);
+                diag.error(inout ctx, "E0202", f"unknown interface `{implementation.interface_name}`", mod.path, implementation.start, implementation.end, implementation.line, implementation.col);
                 continue;
             }
             for (meth in implementation.methods) {
                 if (!method_named(iface.methods, meth.name)) {
-                    diag.error(inout ctx, "E0110", f"interface `{iface.name}` has no method `{meth.name}`", mod.path, meth.line, meth.col);
+                    diag.error(inout ctx, "E0110", f"interface `{iface.name}` has no method `{meth.name}`", mod.path, meth.start, meth.end, meth.line, meth.col);
                 } else {
                     let expected = find_method(iface.methods, meth.name);
                     if (!signatures_match(expected, meth)) {
-                        diag.error(inout ctx, "E0110", f"method `{meth.name}` does not match interface `{iface.name}`", mod.path, meth.line, meth.col);
+                        diag.error(inout ctx, "E0201", f"method `{meth.name}` does not match interface `{iface.name}`", mod.path, meth.start, meth.end, meth.line, meth.col);
                     }
                 }
             }
@@ -2371,7 +2632,7 @@ fn check_interfaces(prog: ast.Program, ctx: inout diag.Ctx) {
                     }
                 }
                 if (!takes_self) {
-                    diag.error(inout ctx, "E0110", f"missing implementation of `{sig.name}` for `{iface.name}`", mod.path, implementation.line, implementation.col);
+                    diag.error(inout ctx, "E0110", f"missing implementation of `{sig.name}` for `{iface.name}`", mod.path, implementation.start, implementation.end, implementation.line, implementation.col);
                 }
             }
         }
@@ -2404,7 +2665,7 @@ fn expr_impure_direct(mod: ast.Module, idx: index.Index, e: ast.Ex) -> bool {
         }
     }
     if (e.kind == "call") {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && callee.names.len() >= 1) {
             let first = callee.names.get(0) ?? "";
             if (first == "print" || first == "eprint" || first == "panic") {
@@ -2465,7 +2726,7 @@ fn stmt_impure_direct(mod: ast.Module, idx: index.Index, stmt: ast.St) -> bool {
 
 fn collect_call_keys(mod: ast.Module, idx: index.Index, e: ast.Ex, out: inout List[Text]) {
     if (e.kind == "call") {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         let key = impure_callee_key(mod, idx, callee);
         if (key != "" && !list_has(out, key)) {
             out.push(key);
@@ -2505,7 +2766,7 @@ fn collect_call_stmt_keys(mod: ast.Module, idx: index.Index, stmt: ast.St, out: 
     }
 }
 
-fn fn_calls(mod: ast.Module, idx: index.Index, decl: ast.FnDecl, out: inout List[Text]) {
+pub fn fn_calls(mod: ast.Module, idx: index.Index, decl: ast.FnDecl, out: inout List[Text]) {
     for (stmt in decl.body) {
         collect_call_stmt_keys(mod, idx, stmt, inout out);
     }
@@ -2541,16 +2802,32 @@ pub fn contract_purity(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx)
     }
     for (mod in prog.modules) {
         for (decl in mod.fns) {
-            var calls: List[Text] = List.new();
             for (expr in decl.requires_exprs) {
+                var calls: List[Text] = List.new();
                 collect_call_keys(mod, idx, expr, inout calls);
+                for (callee in calls) {
+                    if (list_has(impure, callee)) {
+                        let site = find_call_site(mod, idx, callee, expr);
+                        if (site.kind != "none") {
+                            diag.error(inout ctx, "E0402", f"contract calls impure function `{callee}`", mod.path, site.start, site.end, site.line, site.col);
+                        } else {
+                            diag.error(inout ctx, "E0402", f"contract calls impure function `{callee}`", mod.path, decl.start, decl.end, decl.line, decl.col);
+                        }
+                    }
+                }
             }
             for (expr in decl.ensures_exprs) {
+                var calls: List[Text] = List.new();
                 collect_call_keys(mod, idx, expr, inout calls);
-            }
-            for (callee in calls) {
-                if (list_has(impure, callee)) {
-                    diag.error(inout ctx, "E0402", f"contract calls impure function `{callee}`", mod.path, decl.line, decl.col);
+                for (callee in calls) {
+                    if (list_has(impure, callee)) {
+                        let site = find_call_site(mod, idx, callee, expr);
+                        if (site.kind != "none") {
+                            diag.error(inout ctx, "E0402", f"contract calls impure function `{callee}`", mod.path, site.start, site.end, site.line, site.col);
+                        } else {
+                            diag.error(inout ctx, "E0402", f"contract calls impure function `{callee}`", mod.path, decl.start, decl.end, decl.line, decl.col);
+                        }
+                    }
                 }
             }
         }
@@ -2583,7 +2860,7 @@ fn expr_alloc_direct(mod: ast.Module, idx: index.Index, e: ast.Ex) -> bool {
         return true;
     }
     if (e.kind == "call") {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && callee.names.len() >= 1) {
             let first = callee.names.get(0) ?? "";
             if (first == "List" || first == "Map" || first == "Set" || first == "Bytes") {
@@ -2641,7 +2918,7 @@ fn expr_panic_direct(e: ast.Ex) -> bool {
         return true;
     }
     if (e.kind == "call") {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && callee.names.len() >= 1) {
             let first = callee.names.get(0) ?? "";
             if (first == "panic" || first == "assert") {
@@ -2783,13 +3060,13 @@ pub fn check_attributes(prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx
         for (decl in mod.fns) {
             let key = f"{mod.name}.{decl.name}";
             if (attr_has(decl, "pure") && (list_has(impure, key) || list_has(allocating, key) || list_has(panicking, key))) {
-                diag.error(inout ctx, "E0408", "@pure function performs an impure operation", mod.path, decl.line, decl.col);
+                diag.error(inout ctx, "E0408", "@pure function performs an impure operation", mod.path, decl.start, decl.end, decl.line, decl.col);
             }
             if (attr_has(decl, "no_alloc") && list_has(allocating, key)) {
-                diag.error(inout ctx, "E0406", "@no_alloc function may allocate", mod.path, decl.line, decl.col);
+                diag.error(inout ctx, "E0406", "@no_alloc function may allocate", mod.path, decl.start, decl.end, decl.line, decl.col);
             }
             if (attr_has(decl, "no_panic") && list_has(panicking, key)) {
-                diag.error(inout ctx, "E0407", "@no_panic function may panic", mod.path, decl.line, decl.col);
+                diag.error(inout ctx, "E0407", "@no_panic function may panic", mod.path, decl.start, decl.end, decl.line, decl.col);
             }
         }
     }
@@ -2877,6 +3154,401 @@ fn caps_array(values: List[Text]) -> Text {
     return out;
 }
 
+
+
+pub struct CapsRow {
+    pub symbol: Text,
+    pub caps: List[Text],
+    pub broad: bool,
+}
+
+fn caps_join(values: List[Text]) -> Text {
+    var out = "";
+    for (value in values) {
+        if (value != "") {
+            if (out != "") {
+                out = f"{out},";
+            }
+            out = f"{out}{value}";
+        }
+    }
+    return out;
+}
+
+fn caps_split(value: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (part in value.split(",")) {
+        if (part != "" && !list_has(out, part)) {
+            out.push(part);
+        }
+    }
+    return out;
+}
+
+fn caps_add(target: Text, extra: Text) -> Text {
+    var current = caps_split(target);
+    var changed = false;
+    for (part in caps_split(extra)) {
+        if (!list_has(current, part)) {
+            current.push(part);
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return target;
+    }
+    return caps_join(current);
+}
+
+fn caps_sort(values: List[Text]) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (value in values) {
+        var at = out.len();
+        var i: usize = 0;
+        while (i < out.len()) {
+            if (value < (out.get(i) ?? "")) {
+                at = i;
+                break;
+            }
+            i += 1;
+        }
+        out.insert(at, value);
+    }
+    return out;
+}
+
+fn symbol_at(symbols: List[Text], key: Text) -> usize {
+    var i: usize = 0;
+    while (i < symbols.len()) {
+        if ((symbols.get(i) ?? "") == key) {
+            return i;
+        }
+        i += 1;
+    }
+    return symbols.len();
+}
+
+pub fn caps_rows(prog: ast.Program, idx: index.Index) -> List[CapsRow] {
+    var symbols: List[Text] = List.new();
+    var sets: List[Text] = List.new();
+    var broads: List[bool] = List.new();
+    var publics: List[bool] = List.new();
+    var edges: List[Text] = List.new();
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            let key = f"{mod.name}.{decl.name}";
+            var direct: List[Text] = List.new();
+            for (param in decl.params) {
+                let cap = cap_type_name(param.ty);
+                if (cap != "" && !list_has(direct, cap)) {
+                    direct.push(cap);
+                }
+            }
+            for (stmt in decl.body) {
+                collect_caps_stmt(stmt, inout direct);
+            }
+            symbols.push(key);
+            sets.push(caps_join(direct));
+            var broad = false;
+            for (param in decl.params) {
+                if (param.ty == "Caps") {
+                    broad = true;
+                }
+            }
+            broads.push(broad);
+            publics.push(decl.pub_visibility || decl.name == "main");
+            var calls: List[Text] = List.new();
+            fn_calls(mod, idx, decl, inout calls);
+            for (callee in calls) {
+                if (callee != "" && !list_has(edges, f"{key}|{callee}")) {
+                    edges.push(f"{key}|{callee}");
+                }
+            }
+        }
+    }
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (edge in edges) {
+            let parts = edge.split("|");
+            let caller = symbol_at(symbols, parts.get(0) ?? "");
+            let callee = symbol_at(symbols, parts.get(1) ?? "");
+            if (caller < symbols.len() && callee < symbols.len()) {
+                let merged = caps_add(sets.get(caller) ?? "", sets.get(callee) ?? "");
+                if (merged != (sets.get(caller) ?? "")) {
+                    sets.set(caller, merged);
+                    changed = true;
+                }
+            }
+        }
+    }
+    var rows: List[CapsRow] = List.new();
+    var i: usize = 0;
+    while (i < symbols.len()) {
+        if (publics.get(i) ?? false) {
+            rows.push(CapsRow { symbol: symbols.get(i) ?? "", caps: caps_sort(caps_split(sets.get(i) ?? "")), broad: broads.get(i) ?? false });
+        }
+        i += 1;
+    }
+    var sorted: List[CapsRow] = List.new();
+    for (row in rows) {
+        var at = sorted.len();
+        var j: usize = 0;
+        while (j < sorted.len()) {
+            if (row.symbol < (sorted.get(j) ?? row).symbol) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        sorted.insert(at, row);
+    }
+    return sorted;
+}
+
+
+
+pub struct UnsafeSite {
+    pub function: Text,
+    pub reason: Text,
+    pub file: Text,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub col: usize,
+}
+
+fn walk_unsafe_ex(e: ast.Ex, function: Text, file: Text, out: inout List[UnsafeSite]) {
+    if (e.aux == "unsafe") {
+        out.push(UnsafeSite { function: function, reason: e.text, file: file, start: e.start, end: e.end, line: e.line, col: e.col });
+    }
+    for (kid in e.kids) {
+        walk_unsafe_ex(kid, function, file, inout out);
+    }
+    for (arg in e.args) {
+        walk_unsafe_ex(arg, function, file, inout out);
+    }
+    for (hole in e.holes) {
+        walk_unsafe_ex(hole, function, file, inout out);
+    }
+    for (arm in e.arms) {
+        walk_unsafe_ex(arm.guard, function, file, inout out);
+        walk_unsafe_ex(arm.body, function, file, inout out);
+    }
+    for (stmt in e.stmts) {
+        walk_unsafe_stmt(stmt, function, file, inout out);
+    }
+}
+
+fn walk_unsafe_stmt(stmt: ast.St, function: Text, file: Text, out: inout List[UnsafeSite]) {
+    walk_unsafe_ex(stmt.expr, function, file, inout out);
+    walk_unsafe_ex(stmt.init, function, file, inout out);
+    walk_unsafe_ex(stmt.target, function, file, inout out);
+    walk_unsafe_ex(stmt.value, function, file, inout out);
+    walk_unsafe_ex(stmt.iter, function, file, inout out);
+    walk_unsafe_ex(stmt.cond, function, file, inout out);
+    walk_unsafe_ex(stmt.tail, function, file, inout out);
+    for (item in stmt.body) {
+        walk_unsafe_stmt(item, function, file, inout out);
+    }
+    for (item in stmt.other) {
+        walk_unsafe_stmt(item, function, file, inout out);
+    }
+}
+
+pub fn audit_unsafe(prog: ast.Program) -> List[UnsafeSite] {
+    var out: List[UnsafeSite] = List.new();
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            let key = f"{mod.name}.{decl.name}";
+            for (stmt in decl.body) {
+                walk_unsafe_stmt(stmt, key, mod.path, inout out);
+            }
+        }
+    }
+    return out;
+}
+
+pub struct CapsEntry {
+    pub symbol: Text,
+    pub caps: List[Text],
+}
+
+fn cap_type_name(ty: Text) -> Text {
+    if (ty == "Fs" || ty == "Net" || ty == "Proc" || ty == "Env" || ty == "Clock" || ty == "Rng" || ty == "Spawn" || ty == "Stdin" || ty == "Args") {
+        return ty;
+    }
+    return "";
+}
+
+fn foreign_symbol(mod: ast.Module, decl: ast.FnDecl) -> Text {
+    if (!decl.is_foreign) {
+        return f"{mod.name}.{decl.name}";
+    }
+    for (fdecl in mod.foreigns) {
+        for (item in fdecl.fns) {
+            if (item.name == decl.name) {
+                return f"{mod.name}.{fdecl.name}.{decl.name}";
+            }
+        }
+    }
+    return f"{mod.name}.{decl.name}";
+}
+
+pub fn caps_map(prog: ast.Program, idx: index.Index) -> List[CapsEntry] {
+    var symbols: List[Text] = List.new();
+    var sets: List[Text] = List.new();
+    var edges: List[Text] = List.new();
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            let key = foreign_symbol(mod, decl);
+            var direct: List[Text] = List.new();
+            for (param in decl.params) {
+                let cap = cap_type_name(param.ty);
+                if (cap != "" && !list_has(direct, cap)) {
+                    direct.push(cap);
+                }
+            }
+            for (stmt in decl.body) {
+                collect_caps_stmt(stmt, inout direct);
+            }
+            symbols.push(key);
+            sets.push(caps_join(direct));
+            var calls: List[Text] = List.new();
+            fn_calls(mod, idx, decl, inout calls);
+            for (callee in calls) {
+                if (callee != "" && !list_has(edges, f"{key}|{callee}")) {
+                    edges.push(f"{key}|{callee}");
+                }
+            }
+        }
+        for (tdecl in mod.tests) {
+            let key = f"{mod.name}.test.{tdecl.name}";
+            var direct: List[Text] = List.new();
+            for (param in tdecl.params) {
+                let cap = cap_type_name(param.ty);
+                if (cap != "" && !list_has(direct, cap)) {
+                    direct.push(cap);
+                }
+            }
+            for (stmt in tdecl.body) {
+                collect_caps_stmt(stmt, inout direct);
+            }
+            symbols.push(key);
+            sets.push(caps_join(direct));
+            var calls: List[Text] = List.new();
+            for (stmt in tdecl.body) {
+                collect_call_stmt_keys(mod, idx, stmt, inout calls);
+            }
+            for (callee in calls) {
+                if (callee != "" && !list_has(edges, f"{key}|{callee}")) {
+                    edges.push(f"{key}|{callee}");
+                }
+            }
+        }
+    }
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (edge in edges) {
+            let parts = edge.split("|");
+            let caller = symbol_at(symbols, parts.get(0) ?? "");
+            let callee = symbol_at(symbols, parts.get(1) ?? "");
+            if (caller < symbols.len() && callee < symbols.len()) {
+                let merged = caps_add(sets.get(caller) ?? "", sets.get(callee) ?? "");
+                if (merged != (sets.get(caller) ?? "")) {
+                    sets.set(caller, merged);
+                    changed = true;
+                }
+            }
+        }
+    }
+    var out: List[CapsEntry] = List.new();
+    var i: usize = 0;
+    while (i < symbols.len()) {
+        out.push(CapsEntry { symbol: symbols.get(i) ?? "", caps: caps_sort(caps_split(sets.get(i) ?? "")) });
+        i += 1;
+    }
+    return out;
+}
+
+
+
+pub fn module_symbols(mod: ast.Module) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (decl in mod.fns) {
+        if (!decl.is_foreign) {
+            out.push(f"{mod.name}.{decl.name}");
+        }
+    }
+    for (decl in mod.consts) {
+        out.push(f"{mod.name}.{decl.name}");
+    }
+    for (decl in mod.statics) {
+        out.push(f"{mod.name}.{decl.name}");
+    }
+    return out;
+}
+
+pub fn function_calls(mod: ast.Module, idx: index.Index, decl: ast.FnDecl, out: inout List[Text]) {
+    fn_calls(mod, idx, decl, inout out);
+}
+
+fn collect_path_first_ex(e: ast.Ex, out: inout List[Text]) {
+    if (e.kind == "path" && e.names.len() >= 1) {
+        let first = e.names.get(0) ?? "";
+        if (first != "" && !list_has(out, first)) {
+            out.push(first);
+        }
+    }
+    for (kid in e.kids) {
+        collect_path_first_ex(kid, inout out);
+    }
+    for (arg in e.args) {
+        collect_path_first_ex(arg, inout out);
+    }
+    for (hole in e.holes) {
+        collect_path_first_ex(hole, inout out);
+    }
+    for (arm in e.arms) {
+        collect_path_first_ex(arm.guard, inout out);
+        collect_path_first_ex(arm.body, inout out);
+    }
+    for (stmt in e.stmts) {
+        collect_path_first_stmt(stmt, inout out);
+    }
+}
+
+fn collect_path_first_stmt(stmt: ast.St, out: inout List[Text]) {
+    collect_path_first_ex(stmt.expr, inout out);
+    collect_path_first_ex(stmt.init, inout out);
+    collect_path_first_ex(stmt.target, inout out);
+    collect_path_first_ex(stmt.value, inout out);
+    collect_path_first_ex(stmt.iter, inout out);
+    collect_path_first_ex(stmt.cond, inout out);
+    collect_path_first_ex(stmt.tail, inout out);
+    for (item in stmt.body) {
+        collect_path_first_stmt(item, inout out);
+    }
+    for (item in stmt.other) {
+        collect_path_first_stmt(item, inout out);
+    }
+}
+
+pub fn test_calls(mod: ast.Module, idx: index.Index, tdecl: ast.TestDecl, out: inout List[Text]) {
+    for (stmt in tdecl.body) {
+        collect_call_stmt_keys(mod, idx, stmt, inout out);
+    }
+}
+
+pub fn test_path_names(tdecl: ast.TestDecl) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (stmt in tdecl.body) {
+        collect_path_first_stmt(stmt, inout out);
+    }
+    return out;
+}
+
 pub fn capabilities_payload(prog: ast.Program) -> Text {
     var out = "[";
     var first = true;
@@ -2921,13 +3593,42 @@ fn bound_parts(encoded: Text) -> List[Text] {
     return out;
 }
 
+fn text_usize(value: Text) -> usize {
+    let bytes = value.bytes();
+    var out: usize = 0;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let digit = bytes.get(i) ?? 0;
+        if (digit < 48 || digit > 57) {
+            return out;
+        }
+        out = out * 10 + ((digit as? usize) ?? 0) - 48;
+        i += 1;
+    }
+    return out;
+}
+
 pub fn check_bounds(prog: ast.Program, ctx: inout diag.Ctx) {
     for (mod in prog.modules) {
         for (decl in mod.fns) {
+            if (!decl.bound_spans.is_empty()) {
+                for (entry in decl.bound_spans) {
+                    let parts = entry.split("|");
+                    let bound = parts.get(0) ?? "";
+                    if (bound != "" && find_interface(prog, bound).name == "") {
+                        let start = text_usize(parts.get(1) ?? "0");
+                        let end = text_usize(parts.get(2) ?? "0");
+                        let line = text_usize(parts.get(3) ?? "1");
+                        let col = text_usize(parts.get(4) ?? "1");
+                        diag.error(inout ctx, "E0202", f"unknown type `{bound}`", mod.path, start, end, line, col);
+                    }
+                }
+                continue;
+            }
             for (param in decl.type_params) {
                 for (bound in bound_parts(param)) {
                     if (bound != "" && find_interface(prog, bound).name == "") {
-                        diag.error(inout ctx, "E0207", f"unknown bound `{bound}`", mod.path, decl.line, decl.col);
+                        diag.error(inout ctx, "E0202", f"unknown type `{bound}`", mod.path, decl.start, decl.end, decl.line, decl.col);
                     }
                 }
             }

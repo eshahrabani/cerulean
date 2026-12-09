@@ -184,6 +184,7 @@ class Checker:
         self.scopes: list[dict[str, Local]] = []
         self.state: dict[str, list[bool]] = {}  # name -> [initialized, moved]
         self.borrows: list[Borrow] = []
+        self.moved_paths: set[tuple[str, tuple[str, ...]]] = set()
         self.used: set[str] = set()
         self.locals_declared: list[Local] = []
         self.last_use: dict[str, int] = {}
@@ -1228,6 +1229,7 @@ class Checker:
         self.scopes = [{}]
         self.state = {}
         self.borrows = []
+        self.moved_paths = set()
         self.used = set()
         self.locals_declared = []
         ty = self.check_expr(info.value, info.ty)
@@ -1249,6 +1251,7 @@ class Checker:
         self.scopes = [{}]
         self.state = {}
         self.borrows = []
+        self.moved_paths = set()
         self.used = set()
         self.locals_declared = []
         self.last_use = self._compute_last_use(decl.body)
@@ -1369,6 +1372,7 @@ class Checker:
         self.scopes = [{}]
         self.state = {}
         self.borrows = []
+        self.moved_paths = set()
         self.locals_declared = []
         self.used = set()
         for p in fn.params:
@@ -1396,6 +1400,7 @@ class Checker:
         self.scopes = [scope]
         self.state = {n: [True, False] for n in scope}
         self.borrows = []
+        self.moved_paths = set()
         self.used = set()
         self.locals_declared = []
         ty = self.check_expr(td.invariant)
@@ -1437,6 +1442,7 @@ class Checker:
             self.scopes = [{}]
             self.state = {}
             self.borrows = []
+            self.moved_paths = set()
             self.used = set()
             self.locals_declared = []
             for p in item.params:
@@ -1453,6 +1459,7 @@ class Checker:
         self.scopes = [{}]
         self.state = {}
         self.borrows = []
+        self.moved_paths = set()
         self.used = set()
         self.locals_declared = []
         self.check_block(block, None, new_scope=False)
@@ -1580,7 +1587,9 @@ class Checker:
                     expected={"borrow": "none"},
                     found={"borrow": b.mode},
                 )
-            if not self._copy_type(place.ty) and local is not None and not local.is_view:
+            if place.projections:
+                self.moved_paths.add((place.root, tuple(place.projections)))
+            elif not self._copy_type(place.ty) and local is not None and not local.is_view:
                 state[1] = True
             return
         if mode in ("mutate", "borrow_exclusive"):
@@ -1879,6 +1888,14 @@ class Checker:
         if isinstance(expr, ast.ArrayLit):
             return self._check_array_lit(expr, expected)
         if isinstance(expr, ast.PathExpr):
+            if expr.path and self.lookup_local(expr.path[0]) is not None:
+                self._mark_used(expr.path[0])
+                if len(expr.path) > 1:
+                    focus = (expr.path[0], tuple(expr.path[1:]))
+                    for moved_root, moved_proj in self.moved_paths:
+                        if moved_root == focus[0] and focus[1][: len(moved_proj)] == moved_proj:
+                            self.error("E0301", f"`{'.'.join(expr.path)}` is used after move", expr.span)
+                            break
             res = self.resolve_path(expr)
             if res.kind == "local" and res.local is not None:
                 state = self._local_state(res.local.name)
@@ -1908,6 +1925,8 @@ class Checker:
             elem = self.index_type(base, expr.index, expr.span)
             return elem or ERROR_TYPE
         if isinstance(expr, ast.FieldExpr):
+            if isinstance(expr.base, ast.PathExpr) and expr.base.path:
+                self._mark_used(expr.base.path[0])
             base = self.check_expr(expr.base)
             if expr.optional:
                 inner = base
@@ -2058,12 +2077,17 @@ class Checker:
     def _check_unary(self, expr: ast.UnaryExpr, expected: Type | None) -> Type:
         op = expr.op
         if op == "&":
+            if isinstance(expr.expr, ast.PathExpr) and len(expr.expr.path) == 1:
+                inner_local = self.lookup_local(expr.expr.path[0])
+                if inner_local is not None and (inner_local.is_view or inner_local.ty.kind == "view"):
+                    self.error("E0309", "cannot borrow a view again", expr.span)
             place = self.place_of(expr.expr)
             if place is None:
                 self.error("E0314", "cannot borrow a temporary; `&` requires a place", expr.span)
                 self.check_expr(expr.expr)
                 return ERROR_TYPE
-            if place.local is not None and place.local.is_view:
+            borrow_local = place.local or self.lookup_local(place.root)
+            if borrow_local is not None and (borrow_local.is_view or borrow_local.ty.kind == "view"):
                 self.error("E0309", "cannot borrow a view again", expr.span)
             self._check_place(place, "borrow_shared", expr.span)
             return view_type(place.ty)
@@ -2781,6 +2805,9 @@ class Checker:
             if isinstance(stmt.init, ast.UnaryExpr) and stmt.init.op == "&":
                 place = self.place_of(stmt.init.expr)
                 if place is not None:
+                    borrow_local = place.local or self.lookup_local(place.root)
+                    if borrow_local is not None and (borrow_local.is_view or borrow_local.ty.kind == "view"):
+                        self.error("E0309", "cannot borrow a view again", stmt.init.span)
                     view_info = (stmt.init.expr, place)
                     self._check_place(place, "borrow_shared", stmt.init.span)
                     init_ty = view_type(place.ty)
@@ -3407,6 +3434,8 @@ class Checker:
     def check_call(self, call: ast.CallExpr, expected: Type | None) -> Type:
         callee = call.callee
         if isinstance(callee, ast.PathExpr):
+            if callee.path and self.lookup_local(callee.path[0]) is not None:
+                self._mark_used(callee.path[0])
             path = callee.path
             if self.in_contract and path and path[0] == "result" and len(path) >= 2:
                 if self.contract_kind != "ensures":
@@ -3489,6 +3518,8 @@ class Checker:
                 return ERROR_TYPE
             return ERROR_TYPE
         if isinstance(callee, ast.FieldExpr) and not callee.optional:
+            if isinstance(callee.base, ast.PathExpr) and callee.base.path:
+                self._mark_used(callee.base.path[0])
             recv_ty = self.check_expr(callee.base)
             found = self.lookup_method(recv_ty, callee.name)
             if found is None:

@@ -5,9 +5,17 @@ pub struct Diag {
     pub code: Text,
     pub message: Text,
     pub file: Text,
+    pub start: usize,
+    pub end: usize,
     pub line: usize,
     pub col: usize,
     pub severity: Text,
+    pub fixes: Text,
+    pub fixable: bool,
+    pub fix_title: Text,
+    pub fix_start: usize,
+    pub fix_end: usize,
+    pub fix_replacement: Text,
 }
 
 pub struct Ctx {
@@ -19,28 +27,38 @@ pub fn new_ctx() -> Ctx {
     return Ctx { diags: List.new(), failed: false };
 }
 
-pub fn emit(ctx: inout Ctx, code: Text, message: Text, file: Text, line: usize, col: usize) {
+pub fn emit(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
     if (ctx.diags.len() >= 200) {
         ctx.failed = true;
         return;
     }
-    ctx.diags.push(Diag { code: code, message: message, file: file, line: line, col: col, severity: "error" });
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
     ctx.failed = true;
 }
 
-pub fn error(ctx: inout Ctx, code: Text, message: Text, file: Text, line: usize, col: usize) {
-    emit(inout ctx, code, message, file, line, col);
+pub fn error(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
+    emit(inout ctx, code, message, file, start, end, line, col);
 }
 
-pub fn warn(ctx: inout Ctx, code: Text, message: Text, file: Text, line: usize, col: usize) {
+pub fn error_fix(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize, title: Text, edit_start: usize, edit_end: usize, replacement: Text) {
+    if (ctx.diags.len() >= 200) {
+        ctx.failed = true;
+        return;
+    }
+    let fixes = f"[{{\"title\": \"{json_escape(title)}\", \"confidence\": 0.9, \"semantics_preserving\": true, \"edits\": [{{\"file\": \"{json_escape(file)}\", \"start\": {edit_start}, \"end\": {edit_end}, \"replacement\": \"{json_escape(replacement)}\"}}]}}]";
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "error", fixes: fixes, fixable: true, fix_title: title, fix_start: edit_start, fix_end: edit_end, fix_replacement: replacement });
+    ctx.failed = true;
+}
+
+pub fn warn(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
     if (ctx.diags.len() >= 200) {
         return;
     }
-    ctx.diags.push(Diag { code: code, message: message, file: file, line: line, col: col, severity: "warning" });
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "warning", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
 }
 
-pub fn note(ctx: inout Ctx, message: Text, file: Text, line: usize, col: usize) {
-    ctx.diags.push(Diag { code: "N0001", message: message, file: file, line: line, col: col, severity: "note" });
+pub fn note(ctx: inout Ctx, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
+    ctx.diags.push(Diag { code: "N0001", message: message, file: file, start: start, end: end, line: line, col: col, severity: "note", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
 }
 
 pub fn render(ctx: Ctx) -> Text {
@@ -117,11 +135,11 @@ pub fn render_json(ctx: Ctx) -> Text {
     out = f"{out}\n  \"ok\": {ok},\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"diagnostics\": [";
     var i: usize = 0;
     while (i < ctx.diags.len()) {
-        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", line: 0, col: 0, severity: "error" };
+        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" };
         if (i > 0) {
             out = f"{out},";
         }
-        out = f"{out}\n    {{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": 0, \"end\": 0, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": [], \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
+        out = f"{out}\n    {{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": {item.start}, \"end\": {item.end}, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": {item.fixes}, \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
         i += 1;
     }
     out = f"{out}\n  ],\n  \"summary\": {{\"errors\": {error_count(ctx)}, \"warnings\": {warning_count(ctx)}, \"notes\": 0}}\n}}";
@@ -132,11 +150,11 @@ pub fn render_json_array(ctx: Ctx) -> Text {
     var out = "[";
     var i: usize = 0;
     while (i < ctx.diags.len()) {
-        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", line: 0, col: 0, severity: "error" };
+        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" };
         if (i > 0) {
             out = f"{out},";
         }
-        out = f"{out}{{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": 0, \"end\": 0, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": [], \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
+        out = f"{out}{{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": {item.start}, \"end\": {item.end}, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": {item.fixes}, \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
         i += 1;
     }
     out = f"{out}]";

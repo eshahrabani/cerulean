@@ -252,6 +252,8 @@ CrValue cr_cast_checked(CrValue value, const char *target);
 CrValue cr_cast_force(CrValue value, const char *target);
 CrValue cr_is(CrValue value, const char *target);
 int cr_is_variant(CrValue value, const char *variant);
+int cr_is_builtin(CrValue value, const char *name);
+CrValue cr_builtin_payload(CrValue value);
 CrValue cr_unknown_payload(CrValue value);
 CrValue cr_coalesce(CrValue value, CrValue fallback);
 

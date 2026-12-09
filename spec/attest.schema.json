@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cerulean.dev/schemas/attest-v1.json",
+  "title": "Cerulean attestation v1",
+  "description": "Normative schema for `ceru attest --json` and `ceru attest --verify --json` (spec chapter 18).",
+  "type": "object",
+  "required": [
+    "schema",
+    "ok",
+    "toolchain",
+    "target",
+    "seed",
+    "source_hash",
+    "artifact_hash",
+    "lockfile_hash",
+    "symbols",
+    "capabilities",
+    "policy",
+    "unsafe",
+    "foreign",
+    "contracts",
+    "tests",
+    "checks",
+    "attestation_hash",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "cerulean.attest.v1"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "toolchain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "source_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "artifact_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "lockfile_hash": {
+      "type": "string"
+    },
+    "symbols": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/hash"
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "policy": {
+      "$ref": "#/$defs/policy"
+    },
+    "unsafe": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unsafe_site"
+      }
+    },
+    "foreign": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/foreign"
+      }
+    },
+    "contracts": {
+      "$ref": "#/$defs/contracts"
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    },
+    "checks": {
+      "$ref": "#/$defs/checks"
+    },
+    "attestation_hash": {
+      "$ref": "#/$defs/nullable_hash"
+    },
+    "verify": {
+      "$ref": "#/$defs/verify"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://cerulean.dev/schemas/diagnostics-v1.json#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "nullable_hash": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "required": ["ok", "deny", "least_authority"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "least_authority": {
+          "type": "boolean"
+        }
+      }
+    },
+    "unsafe_site": {
+      "type": "object",
+      "required": ["function", "reason", "file", "start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "foreign": {
+      "type": "object",
+      "required": ["symbol", "abi", "functions"],
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "abi": {
+          "type": "string"
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "contract_result": {
+      "type": "object",
+      "required": ["function", "clause", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "type": "string"
+        },
+        "clause": {
+          "type": "string"
+        },
+        "status": {
+          "enum": ["proved", "counterexample", "unknown"]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "required": ["proved", "unknown", "counterexamples", "results"],
+      "additionalProperties": false,
+      "properties": {
+        "proved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counterexamples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contract_result"
+          }
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": ["name", "status", "seed", "test_hash", "witness_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": ["passed", "failed", "skipped"]
+        },
+        "seed": {
+          "type": ["integer", "null"]
+        },
+        "test_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "witness_hash": {
+          "$ref": "#/$defs/nullable_hash"
+        }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "required": [
+        "fmt",
+        "parse",
+        "names",
+        "types",
+        "ownership",
+        "caps",
+        "contracts",
+        "policy",
+        "tests"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fmt": {
+          "type": "boolean"
+        },
+        "parse": {
+          "type": "boolean"
+        },
+        "names": {
+          "type": "boolean"
+        },
+        "types": {
+          "type": "boolean"
+        },
+        "ownership": {
+          "type": "boolean"
+        },
+        "caps": {
+          "type": "boolean"
+        },
+        "contracts": {
+          "type": "boolean"
+        },
+        "policy": {
+          "type": "boolean"
+        },
+        "tests": {
+          "type": "boolean"
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "required": ["ok", "mismatches"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "mismatches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mismatch"
+          }
+        }
+      }
+    },
+    "mismatch": {
+      "type": "object",
+      "required": ["field", "expected", "actual"],
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {},
+        "actual": {}
+      }
+    }
+  }
+}

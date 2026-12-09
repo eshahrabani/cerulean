@@ -1,0 +1,276 @@
+module catalog;
+
+// Diagnostic category/rule mapping and catalog.md lookup.
+import std.text;
+
+pub struct Entry {
+    pub code: Text,
+    pub meaning: Text,
+    pub fixable: bool,
+    pub category: Text,
+    pub rule: Text,
+}
+
+fn rules() -> List[Text] {
+    var out: List[Text] = List.new();
+    out.push("E0001|parse.unexpected|parse.unexpected");
+    out.push("E0002|parse.semicolon|parse.semicolon");
+    out.push("E0003|parse.delimiter|parse.delimiter");
+    out.push("E0004|parse.literal|parse.literal");
+    out.push("E0005|parse.foreign_terminator|parse.foreign_terminator");
+    out.push("E0006|parse.encoding|parse.encoding");
+    out.push("E0007|parse.keyword|parse.keyword");
+    out.push("E0101|names.module|names.module");
+    out.push("E0102|names.symbol|names.symbol");
+    out.push("E0103|names.import_duplicate|names.import_duplicate");
+    out.push("E0104|names.import_cycle|names.import_cycle");
+    out.push("E0105|names.shadowing|names.shadowing");
+    out.push("E0106|names.module_path|names.module_path");
+    out.push("E0107|names.import_unused|names.import_unused");
+    out.push("E0108|names.duplicate|names.duplicate");
+    out.push("E0109|names.orphan_impl|names.orphan_impl");
+    out.push("E0110|names.impl_coherence|names.impl_coherence");
+    out.push("E0111|names.private|names.private");
+    out.push("E0112|names.unused|names.unused");
+    out.push("E0113|names.convention|names.convention");
+    out.push("E0114|names.self|names.self");
+    out.push("E0115|names.unreachable|names.unreachable");
+    out.push("E0116|names.dead|names.dead");
+    out.push("E0201|types.mismatch|types.mismatch");
+    out.push("E0202|types.unknown|types.unknown");
+    out.push("E0203|types.field|types.field");
+    out.push("E0204|types.match_exhaustive|types.match_exhaustive");
+    out.push("E0205|types.inference|types.inference");
+    out.push("E0206|types.cast|types.cast");
+    out.push("E0207|types.bound|types.bound");
+    out.push("E0208|types.arguments|types.arguments");
+    out.push("E0209|types.return|types.return");
+    out.push("E0210|types.optional_chain|types.optional_chain");
+    out.push("E0211|types.pattern|types.pattern");
+    out.push("E0212|types.object_safety|types.object_safety");
+    out.push("E0213|types.generic_termination|types.generic_termination");
+    out.push("E0214|types.arity|types.arity");
+    out.push("E0215|types.never|types.never");
+    out.push("E0216|types.optional_suffix|types.optional_suffix");
+    out.push("E0301|ownership.move|ownership.move");
+    out.push("E0302|ownership.initialization|ownership.initialization");
+    out.push("E0303|ownership.move_borrowed|ownership.move_borrowed");
+    out.push("E0304|ownership.return_view|ownership.return_view");
+    out.push("E0305|ownership.exclusive|ownership.exclusive");
+    out.push("E0306|ownership.exclusive|ownership.conflict");
+    out.push("E0307|ownership.take|ownership.take");
+    out.push("E0308|ownership.inout|ownership.inout");
+    out.push("E0309|ownership.escape|ownership.escape");
+    out.push("E0310|ownership.store_view|ownership.store_view");
+    out.push("E0311|ownership.drop|ownership.drop");
+    out.push("E0312|ownership.definite_init|ownership.definite_init");
+    out.push("E0313|ownership.index_move|ownership.index_move");
+    out.push("E0314|ownership.temporary|ownership.temporary");
+    out.push("E0401|contracts.type|contracts.type");
+    out.push("E0402|contracts.purity|contracts.purity");
+    out.push("E0403|contracts.resources|contracts.resources");
+    out.push("E0404|contracts.unchecked|contracts.unchecked");
+    out.push("E0405|contracts.invariant|contracts.invariant");
+    out.push("E0406|contracts.no_alloc|contracts.no_alloc");
+    out.push("E0407|contracts.no_panic|contracts.no_panic");
+    out.push("E0408|contracts.pure|contracts.pure");
+    out.push("E0409|contracts.assume|contracts.assume");
+    out.push("E0410|contracts.old|contracts.old");
+    out.push("E0411|contracts.result|contracts.result");
+    out.push("E0412|contracts.position|contracts.position");
+    out.push("E0501|caps.missing|caps.missing");
+    out.push("E0502|caps.policy|caps.policy");
+    out.push("E0503|caps.widen|caps.widen");
+    out.push("E0504|caps.broad|caps.broad");
+    out.push("E0505|caps.pure|caps.pure");
+    out.push("E0506|caps.escape|caps.escape");
+    out.push("E0507|caps.construct|caps.construct");
+    out.push("E0508|caps.generic|caps.generic");
+    out.push("E0601|ffi.unsafe|ffi.unsafe");
+    out.push("E0602|ffi.reason|ffi.reason");
+    out.push("E0603|ffi.repr|ffi.repr");
+    out.push("E0604|ffi.abi|ffi.abi");
+    out.push("E0605|ffi.unwind|ffi.unwind");
+    out.push("E0606|ffi.asm_target|ffi.asm_target");
+    out.push("E0607|ffi.asm_operand|ffi.asm_operand");
+    out.push("E0608|ffi.signature|ffi.signature");
+    out.push("E0609|ffi.unsupported|ffi.unsupported");
+    out.push("E0610|ffi.pointer|ffi.pointer");
+    out.push("E0611|ffi.call|ffi.call");
+    out.push("E0612|ffi.asm|ffi.asm");
+    out.push("E0701|concurrency.send|concurrency.send");
+    out.push("E0702|concurrency.sync|concurrency.sync");
+    out.push("E0703|concurrency.await|concurrency.await");
+    out.push("E0704|concurrency.detach|concurrency.detach");
+    out.push("E0705|concurrency.scope|concurrency.scope");
+    out.push("E0706|concurrency.blocking|concurrency.blocking");
+    out.push("E0707|concurrency.join|concurrency.join");
+    out.push("E0801|build.reproducible|build.reproducible");
+    out.push("E0802|build.hash|build.hash");
+    out.push("E0803|build.toolchain|build.toolchain");
+    out.push("E0804|build.cycle|build.cycle");
+    out.push("E0805|build.feature|build.feature");
+    out.push("E0806|build.manifest|build.manifest");
+    out.push("E0807|build.cache|build.cache");
+    out.push("E0808|build.policy|build.policy");
+    out.push("E0809|build.unsupported|build.unsupported");
+    out.push("E0901|trust.stale_base|trust.stale_base");
+    out.push("E0902|trust.authority|trust.authority");
+    out.push("E0903|trust.obligation|trust.obligation");
+    out.push("E0904|trust.malformed|trust.malformed");
+    out.push("E0905|trust.slice|trust.slice");
+    out.push("E0906|trust.attestation|trust.attestation");
+    out.push("W0101|warnings.deprecated|warnings.deprecated");
+    out.push("W0102|warnings.must_use|warnings.must_use");
+    out.push("W0103|warnings.panic|warnings.panic");
+    out.push("W0201|warnings.authority|warnings.authority");
+    out.push("W0202|warnings.unused_capability|warnings.unused_capability");
+    out.push("W0203|warnings.unsafe|warnings.unsafe");
+    out.push("W0301|warnings.contract|warnings.contract");
+    out.push("W0302|warnings.large_foreign|warnings.large_foreign");
+    out.push("R0001|runtime.contract|runtime.contract");
+    out.push("R0002|runtime.panic|runtime.panic");
+    out.push("R0003|runtime.overflow|runtime.overflow");
+    out.push("R0004|runtime.bounds|runtime.bounds");
+    out.push("R0005|runtime.allocation|runtime.allocation");
+    out.push("R0006|runtime.task|runtime.task");
+    out.push("R0007|runtime.ffi|runtime.ffi");
+    out.push("R0008|runtime.assertion|runtime.assertion");
+    out.push("R0009|runtime.timeout|runtime.timeout");
+    out.push("R0010|runtime.property|runtime.property");
+    return out;
+}
+
+fn ascii_lower(value: Text) -> Text {
+    let bytes = value.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let c = bytes.get(i) ?? 0;
+        if (c >= 65 && c <= 90) {
+            out.push(c + 32);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+pub fn ascii_upper(value: Text) -> Text {
+    let bytes = value.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let c = bytes.get(i) ?? 0;
+        if (c >= 97 && c <= 122) {
+            out.push(c - 32);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+pub fn category_rule(code: Text) -> Text {
+    for (entry in rules()) {
+        let parts = entry.split("|");
+        if ((parts.get(0) ?? "") == code) {
+            return f"{parts.get(1) ?? ""}|{parts.get(2) ?? ""}";
+        }
+    }
+    var area = "diagnostic";
+    if (code.starts_with("E")) {
+        area = "error";
+    } else if (code.starts_with("W")) {
+        area = "warning";
+    } else if (code.starts_with("R")) {
+        area = "runtime";
+    } else if (code.starts_with("F")) {
+        area = "foreign";
+    }
+    return f"{area}|{ascii_lower(code)}";
+}
+
+fn valid_code(code: Text) -> bool {
+    if (code.len() != 5) {
+        return false;
+    }
+    let bytes = code.bytes();
+    let first = bytes.get(0) ?? 0;
+    if (first != 69 && first != 87 && first != 82 && first != 70) {
+        return false;
+    }
+    var i: usize = 1;
+    while (i < 5) {
+        let digit = bytes.get(i) ?? 0;
+        if (digit < 48 || digit > 57) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+pub fn parse_rows(source: Text) -> List[Entry] {
+    var out: List[Entry] = List.new();
+    for (line in source.split("\n")) {
+        let row = text.trim(line);
+        if (!row.starts_with("| `")) {
+            continue;
+        }
+        let parts = row.split("|");
+        if (parts.len() < 3) {
+            continue;
+        }
+        let code = text.replace(text.trim(parts.get(1) ?? ""), "`", "");
+        if (!valid_code(code)) {
+            continue;
+        }
+        let meaning = text.trim(parts.get(2) ?? "");
+        var fixable = false;
+        if (parts.len() > 3) {
+            let flag = ascii_lower(text.trim(parts.get(3) ?? ""));
+            if (flag.starts_with("yes")) {
+                fixable = true;
+            }
+        }
+        let catrule = category_rule(code).split("|");
+        out.push(Entry { code: code, meaning: meaning, fixable: fixable, category: catrule.get(0) ?? "diagnostic", rule: catrule.get(1) ?? ascii_lower(code) });
+    }
+    return out;
+}
+
+pub fn find(entries: List[Entry], code: Text) -> Entry {
+    for (entry in entries) {
+        if (entry.code == code) {
+            return entry;
+        }
+    }
+    return Entry { code: "", meaning: "", fixable: false, category: "", rule: "" };
+}
+
+pub fn sorted(entries: List[Entry]) -> List[Entry] {
+    var out: List[Entry] = List.new();
+    for (entry in entries) {
+        var at = out.len();
+        var i: usize = 0;
+        while (i < out.len()) {
+            let current = out.get(i) ?? entry;
+            if (entry.code < current.code) {
+                at = i;
+                break;
+            }
+            i += 1;
+        }
+        out.insert(at, entry);
+    }
+    return out;
+}

@@ -1,7 +1,7 @@
 module cgen;
 
 // Bootstrap C emitter.  Values use the checked-in Cerulean C runtime
-// (compiler/ceru/runtime); generated functions are direct C functions over
+// (runtime); generated functions are direct C functions over
 // CrValue, so generic functions are erased and interfaces dispatch through
 // the runtime.
 import ast;
@@ -139,7 +139,7 @@ fn symbol_short_name(key: Text) -> Text {
 fn find_fn_decl(decls: List[ast.FnDecl], name: Text) -> i64 {
     var i: usize = 0;
     while (i < decls.len()) {
-        let decl = decls.get(i) ?? ast.new_fn("", 0, 0);
+        let decl = decls.get(i) ?? ast.new_fn("", 0, 0, 0, 0);
         if (decl.name == name) {
             return i as? i64 ?? -1;
         }
@@ -403,16 +403,16 @@ fn resolve_key(_prog: ast.Program, _idx: index.Index, mod: ast.Module, names: Li
 fn sym_type_name(prog: ast.Program, sym: index.Sym, is_variant: bool) -> Text {
     let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
     if (is_variant) {
-        let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+        let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
         return f"{mod.name}.{decl.name}";
     }
-    let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0);
+    let decl = mod.enums.get(sym.si) ?? ast.new_enum("", 0, 0, 0, 0);
     return f"{mod.name}.{decl.name}";
 }
 
 fn struct_type_name(prog: ast.Program, sym: index.Sym) -> Text {
     let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-    let decl = mod.structs.get(sym.si) ?? ast.new_struct("", 0, 0);
+    let decl = mod.structs.get(sym.si) ?? ast.new_struct("", 0, 0, 0, 0);
     return f"{mod.name}.{decl.name}";
 }
 
@@ -455,12 +455,12 @@ fn names_array(values: List[Text]) -> Text {
 fn emit_const(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, sym: index.Sym) -> Text {
     for (key in g.const_stack) {
         if (key == sym.key) {
-            diag.error(inout ctx, "E0809", f"constant cycle involving `{sym.key}`", mod.path, 0, 0);
+            diag.error(inout ctx, "E0809", f"constant cycle involving `{sym.key}`", mod.path, 0, 0, 0, 0);
             return "cr_unit()";
         }
     }
     let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
-    let decl = target.consts.get(sym.si) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0), 0, 0);
+    let decl = target.consts.get(sym.si) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
     g.const_stack.push(sym.key);
     let value = emit_expr(inout g, target, prog, idx, inout ctx, decl.value);
     g.const_stack.pop();
@@ -503,23 +503,23 @@ fn emit_path(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, 0, NULL, NULL)";
     }
     let joined = index.expand(mod, e.names);
-    diag.error(inout ctx, "E0102", f"unknown name `{joined}`", mod.path, e.line, e.col);
+    diag.error(inout ctx, "E0102", f"unknown name `{joined}`", mod.path, e.start, e.end, e.line, e.col);
     return "cr_unit()";
 }
 
 fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
     if (e.kind == "paren" && e.kids.len() > 0) {
-        return lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     }
     if (e.kind == "path") {
         if (e.names.is_empty()) {
-            diag.error(inout ctx, "E0308", "assignment target is empty", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0308", "assignment target is empty", mod.path, e.start, e.end, e.line, e.col);
             return "NULL";
         }
         let first = e.names.get(0) ?? "";
         let local = lookup_binding(g, first);
         if (local >= g.bindings.len()) {
-            diag.error(inout ctx, "E0308", f"assignment target `{first}` is not a local variable", mod.path, e.line, e.col);
+            diag.error(inout ctx, "E0308", f"assignment target `{first}` is not a local variable", mod.path, e.start, e.end, e.line, e.col);
             return "NULL";
         }
         let item = g.bindings.get(local) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
@@ -538,15 +538,15 @@ fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
         return ptr;
     }
     if (e.kind == "field") {
-        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return f"cr_field_ptr({base}, {quote(e.op)})";
     }
     if (e.kind == "index") {
-        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return f"cr_index_ptr({base}, {pos})";
     }
-    diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, e.line, e.col);
+    diag.error(inout ctx, "E0308", "assignment target is not a supported place", mod.path, e.start, e.end, e.line, e.col);
     return "NULL";
 }
 
@@ -570,19 +570,19 @@ fn emit_user_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: ind
     let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
     let at = find_fn_decl(target.fns, symbol_short_name(sym.key));
     if (at < 0) {
-        diag.error(inout ctx, "E0102", f"unknown function `{sym.key}`", mod.path, call.line, call.col);
+        diag.error(inout ctx, "E0102", f"unknown function `{sym.key}`", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
-    let decl = target.fns.get(at as? usize ?? 0) ?? ast.new_fn("", 0, 0);
+    let decl = target.fns.get(at as? usize ?? 0) ?? ast.new_fn("", 0, 0, 0, 0);
     if (decl.params.len() != call.args.len()) {
-        diag.error(inout ctx, "E0208", f"function `{sym.key}` expects {decl.params.len()} arguments, found {call.args.len()}", mod.path, call.line, call.col);
+        diag.error(inout ctx, "E0208", f"function `{sym.key}` expects {decl.params.len()} arguments, found {call.args.len()}", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     var values: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
-        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", call.line, call.col);
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", call.start, call.end, call.line, call.col);
         if (param.mode == "inout") {
             values.push(lvalue_ptr(inout g, mod, prog, idx, inout ctx, arg));
         } else {
@@ -615,7 +615,7 @@ fn args_values(values: List[Text]) -> Text {
 fn emit_method_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, callee: ast.Ex) -> Text {
     let receiver = emit_method_receiver(inout g, mod, prog, idx, inout ctx, callee);
     if (receiver == "") {
-        diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call.line, call.col);
+        diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     let method = callee.names.get(callee.names.len() - 1) ?? "";
@@ -623,7 +623,7 @@ fn emit_method_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     var modes: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
-        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
         values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
         modes.push("");
         i += 1;
@@ -639,7 +639,7 @@ fn emit_builtin_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: 
     var values: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
-        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
         values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
         i += 1;
     }
@@ -647,13 +647,13 @@ fn emit_builtin_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: 
 }
 
 fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex) -> Text {
-    let callee = call.kids.get(0) ?? ast.new_ex("unit", call.line, call.col);
+    let callee = call.kids.get(0) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
     if (callee.kind == "field") {
-        let base = emit_expr(inout g, mod, prog, idx, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", call.line, call.col));
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col));
         var values: List[Text] = List.new();
         var i: usize = 0;
         while (i < call.args.len()) {
-            let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+            let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
             values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
             i += 1;
         }
@@ -663,7 +663,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return f"cr_call_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
     }
     if (callee.kind != "path" || callee.names.is_empty()) {
-        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, call.line, call.col);
+        diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     let first = callee.names.get(0) ?? "";
@@ -677,7 +677,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         var values: List[Text] = List.new();
         var ai: usize = 0;
         while (ai < call.args.len()) {
-            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, call.args.get(ai) ?? ast.new_ex("unit", call.line, call.col)));
+            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, call.args.get(ai) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col)));
             ai += 1;
         }
         return f"cr_call_method({recv}, {quote(callee.names.get(callee.names.len() - 1) ?? "")}, {args_array(values)}, {values.len()})";
@@ -695,7 +695,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             var values: List[Text] = List.new();
             var ai: usize = 0;
             while (ai < call.args.len()) {
-                values.push(emit_expr(inout g, mod, prog, idx, inout ctx, call.args.get(ai) ?? ast.new_ex("unit", call.line, call.col)));
+                values.push(emit_expr(inout g, mod, prog, idx, inout ctx, call.args.get(ai) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col)));
                 ai += 1;
             }
             return f"cr_call_method({receiver}, {quote(callee.names.get(callee.names.len() - 1) ?? "")}, {args_array(values)}, {values.len()})";
@@ -712,7 +712,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         if (sym_at >= 0) {
             return emit_user_call(inout g, mod, prog, idx, inout ctx, index.get(idx.fns, sym_at), call);
         }
-        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, call.line, call.col);
+        diag.error(inout ctx, "E0102", f"unknown function `{first}`", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     let fn_at = resolve_key(prog, idx, mod, callee.names, idx.fns);
@@ -726,7 +726,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         var values: List[Text] = List.new();
         var i: usize = 0;
         while (i < call.args.len()) {
-            let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+            let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
             values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
             i += 1;
         }
@@ -737,7 +737,7 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     var values: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
-        let arg = call.args.get(i) ?? ast.new_ex("unit", call.line, call.col);
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
         values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
         i += 1;
     }
@@ -748,7 +748,7 @@ fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     var values: List[Text] = List.new();
     var i: usize = 0;
     while (i < e.args.len()) {
-        let value = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+        let value = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         values.push(emit_expr(inout g, mod, prog, idx, inout ctx, value));
         i += 1;
     }
@@ -779,6 +779,10 @@ fn pattern_variant(pat: ast.Pat) -> Text {
     return "";
 }
 
+fn is_builtin_pattern(variant: Text) -> bool {
+    return variant == "Bool" || variant == "Int" || variant == "Float" || variant == "Text" || variant == "Bytes" || variant == "Unit";
+}
+
 fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text) -> Text {
     if (pat.kind == "wild" || pat.kind == "bind") {
         return "1";
@@ -792,11 +796,14 @@ fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     }
     if (pat.kind == "path") {
         let variant = pattern_variant(pat);
-        if (variant == "" || variant == "None" && pat.fields.is_empty() && pat.subs.is_empty()) {
+        if (variant == "None" && pat.fields.is_empty() && pat.subs.is_empty()) {
             if (variant == "None") {
                 return f"cr_is_variant({value}, \"None\")";
             }
             return "1";
+        }
+        if (is_builtin_pattern(variant)) {
+            return f"cr_is_builtin({value}, {quote(variant)})";
         }
         return f"cr_is_variant({value}, {quote(variant)})";
     }
@@ -819,19 +826,26 @@ fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
         push(inout g, f"CrValue {tmp} = {value};");
         var i: usize = 0;
         while (i < pat.subs.len()) {
-            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.line, pat.col);
+            let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
             bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {i})");
             i += 1;
         }
         return;
     }
     if (pat.kind == "path") {
+        let variant = pattern_variant(pat);
+        if (is_builtin_pattern(variant)) {
+            if (!pat.subs.is_empty()) {
+                bind_pattern(inout g, mod, prog, idx, inout ctx, pat.subs.get(0) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col), f"cr_builtin_payload({value})");
+            }
+            return;
+        }
         let tmp = fresh(inout g, "pat");
         push(inout g, f"CrValue {tmp} = {value};");
         var i: usize = 0;
         while (i < pat.fields.len()) {
             let field = pat.fields.get(i) ?? "";
-            let sub = pat.subs.get(i) ?? ast.new_pat("bind", pat.line, pat.col);
+            let sub = pat.subs.get(i) ?? ast.new_pat("bind", pat.start, pat.end, pat.line, pat.col);
             bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_field({tmp}, {quote(field)})");
             i += 1;
         }
@@ -841,7 +855,7 @@ fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
         }
         var j: usize = base;
         while (j < pat.subs.len()) {
-            let sub = pat.subs.get(j) ?? ast.new_pat("wild", pat.line, pat.col);
+            let sub = pat.subs.get(j) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
             bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {j - base})");
             j += 1;
         }
@@ -855,7 +869,7 @@ fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     push(inout g, f"CrValue {out} = cr_unit();");
     var i: usize = 0;
     while (i < stmts.len()) {
-        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0, 0, 0);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"{out} = {value};");
@@ -869,13 +883,13 @@ fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
 }
 
 fn emit_if(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
-    let cond = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-    let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.line, e.col);
+    let cond = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+    let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.start, e.end, e.line, e.col);
     let then_value = emit_block_value(inout g, mod, prog, idx, inout ctx, then_ex.stmts);
     var other = "cr_unit()";
     if (e.kids.len() > 2) {
         let else_saved = capture_start(g);
-        let else_value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.line, e.col));
+        let else_value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(2) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         let else_body = capture_end(inout g, else_saved);
         other = f"({{ {else_body}\n{else_value}; }})";
     }
@@ -887,13 +901,13 @@ fn emit_match(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
     let scrut = fresh(inout g, "scrut");
     let out = fresh(inout g, "matchv");
     let done = fresh_label(inout g, "match_done_");
-    let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+    let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     let saved = capture_start(g);
     push(inout g, f"CrValue {scrut} = {value};");
     push(inout g, f"CrValue {out} = cr_unit();");
     var i: usize = 0;
     while (i < e.arms.len()) {
-        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.line, e.col), guard: ast.new_ex("unit", e.line, e.col), body: ast.new_ex("unit", e.line, e.col) };
+        let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.start, e.end, e.line, e.col), guard: ast.new_ex("unit", e.start, e.end, e.line, e.col), body: ast.new_ex("unit", e.start, e.end, e.line, e.col) };
         let mark = g.bindings.len();
         let cond = pattern_cond(inout g, mod, prog, idx, inout ctx, arm.pat, scrut);
         let arm_saved = capture_start(g);
@@ -1032,7 +1046,7 @@ fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     if (e.stmts.len() > 0) {
         i = 0;
         while (i < e.stmts.len()) {
-            let stmt = e.stmts.get(i) ?? ast.new_st("expr", e.line, e.col);
+            let stmt = e.stmts.get(i) ?? ast.new_st("expr", e.start, e.end, e.line, e.col);
             if (stmt.kind == "tail") {
                 let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
                 push(inout g, f"  cr_ret = {value};");
@@ -1043,7 +1057,7 @@ fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
             i += 1;
         }
     } else if (e.kids.len() > 0) {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         push(inout g, f"  cr_ret = {value};");
     }
     push(inout g, f"  {g.end_label}: ;");
@@ -1102,7 +1116,7 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             if (part != "") {
                 push(inout g, f"{out} = cr_concat({out}, {text_literal(part)});");
             }
-            let hole = e.holes.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            let hole = e.holes.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, hole);
             push(inout g, f"{out} = cr_concat({out}, {value});");
             i += 1;
@@ -1119,21 +1133,21 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return emit_path(inout g, mod, prog, idx, inout ctx, e);
     }
     if (e.kind == "field") {
-        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         if (e.aux == "optional") {
             return f"cr_optional_field({base}, {quote(e.op)})";
         }
         return f"cr_field({base}, {quote(e.op)})";
     }
     if (e.kind == "index") {
-        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let pos = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return f"cr_index({base}, {pos})";
     }
     if (e.kind == "call") {
-        let callee0 = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee0 = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee0.kind == "path" && callee0.names.len() == 1 && (callee0.names.get(0) ?? "") == "old" && e.args.len() == 1) {
-            let arg0 = e.args.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            let arg0 = e.args.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             let saved = old_name(g, arg0);
             if (saved != "") {
                 return saved;
@@ -1145,7 +1159,7 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return emit_struct_init(inout g, mod, prog, idx, inout ctx, e);
     }
     if (e.kind == "cast") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         if (e.op == "as?") {
             return f"cr_cast_checked({value}, {quote(e.text)})";
         }
@@ -1155,11 +1169,11 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return f"cr_cast({value}, {quote(e.text)})";
     }
     if (e.kind == "is") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         return f"cr_is({value}, {quote(e.text)})";
     }
     if (e.kind == "unary") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         if (e.op == "!") {
             return f"cr_not({value})";
         }
@@ -1167,7 +1181,7 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             return f"cr_neg({value})";
         }
         if (e.op == "&") {
-            let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+            let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             return f"(*{ptr})";
         }
         if (e.op == "try") {
@@ -1175,23 +1189,23 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             let end = g.end_label;
             return f"({{ CrValue {tmp} = {value}; if ({tmp}.tag == CR_OBJ && strcmp({tmp}.u.obj->type, \"Result\") == 0 && strcmp({tmp}.u.obj->variant, \"Err\") == 0) {{ {g.ret_var} = {tmp}; goto {end}; }} {tmp}.u.obj->fields[0]; }})";
         }
-        diag.error(inout ctx, "E0809", f"unsupported unary operator `{e.op}`", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0809", f"unsupported unary operator `{e.op}`", mod.path, e.start, e.end, e.line, e.col);
         return "cr_unit()";
     }
     if (e.kind == "binary") {
-        let left_ex = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
-        let right_ex = e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col);
+        let left_ex = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        let right_ex = e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (e.op == "??" && !g.user_get && left_ex.kind == "call" && left_ex.args.len() == 1) {
-            let callee = left_ex.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+            let callee = left_ex.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             if (callee.kind == "path" && callee.names.len() >= 2 && (callee.names.get(callee.names.len() - 1) ?? "") == "get") {
-                var recv_ex = ast.new_ex("path", e.line, e.col);
+                var recv_ex = ast.new_ex("path", e.start, e.end, e.line, e.col);
                 var ri: usize = 0;
                 while (ri + 1 < callee.names.len()) {
                     recv_ex.names.push(callee.names.get(ri) ?? "");
                     ri += 1;
                 }
                 let recv = emit_expr(inout g, mod, prog, idx, inout ctx, recv_ex);
-                let idxv = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex.args.get(0) ?? ast.new_ex("unit", e.line, e.col));
+                let idxv = emit_expr(inout g, mod, prog, idx, inout ctx, left_ex.args.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
                 let fallback = emit_expr(inout g, mod, prog, idx, inout ctx, right_ex);
                 let rv = fresh(inout g, "coal_r");
                 let iv = fresh(inout g, "coal_i");
@@ -1224,8 +1238,8 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return f"cr_binary({quote(e.op)}, {left}, {right})";
     }
     if (e.kind == "range") {
-        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
-        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.line, e.col));
+        let left = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let right = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
         let inclusive = if (e.op == "..=") {
             1
         } else {
@@ -1243,20 +1257,20 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return emit_block_value(inout g, mod, prog, idx, inout ctx, e.stmts);
     }
     if (e.kind == "asm") {
-        diag.error(inout ctx, "E0809", "inline assembly is not supported by the native C backend", mod.path, e.line, e.col);
+        diag.error(inout ctx, "E0809", "inline assembly is not supported by the native C backend", mod.path, e.start, e.end, e.line, e.col);
         return "cr_unit()";
     }
     if (e.kind == "closure") {
         return emit_closure(inout g, mod, prog, idx, inout ctx, e);
     }
     if (e.kind == "paren") {
-        return emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col));
+        return emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     }
     if (e.kind == "array") {
         var values: List[Text] = List.new();
         var i: usize = 0;
         while (i < e.args.len()) {
-            let item = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            let item = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             values.push(emit_expr(inout g, mod, prog, idx, inout ctx, item));
             i += 1;
         }
@@ -1266,13 +1280,13 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         var values: List[Text] = List.new();
         var i: usize = 0;
         while (i < e.args.len()) {
-            let item = e.args.get(i) ?? ast.new_ex("unit", e.line, e.col);
+            let item = e.args.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             values.push(emit_expr(inout g, mod, prog, idx, inout ctx, item));
             i += 1;
         }
         return f"cr_tuple_new({values.len()}, {args_array(values)})";
     }
-    diag.error(inout ctx, "E0809", f"unsupported expression kind `{e.kind}`", mod.path, e.line, e.col);
+    diag.error(inout ctx, "E0809", f"unsupported expression kind `{e.kind}`", mod.path, e.start, e.end, e.line, e.col);
     return "cr_unit()";
 }
 
@@ -1387,13 +1401,13 @@ fn emit_stmt(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     if (stmt.kind == "tail") {
         return;
     }
-    diag.error(inout ctx, "E0809", f"unsupported statement kind `{stmt.kind}`", mod.path, stmt.line, stmt.col);
+    diag.error(inout ctx, "E0809", f"unsupported statement kind `{stmt.kind}`", mod.path, stmt.start, stmt.end, stmt.line, stmt.col);
 }
 
 fn emit_stmts(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St]) {
     var i: usize = 0;
     while (i < stmts.len()) {
-        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0);
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0, 0, 0);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"{value};");
@@ -1546,7 +1560,7 @@ fn emit_foreign_wrapper(g: inout Emitter, _mod: ast.Module, key: Text, decl: ast
     var params = "";
     var i: usize = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
         let pname = f"p{i}_{sanitize(param.name)}";
         if (i > 0) {
             params = f"{params}, ";
@@ -1564,7 +1578,7 @@ fn emit_foreign_wrapper(g: inout Emitter, _mod: ast.Module, key: Text, decl: ast
     push(inout g, f"static CrValue {fn_cname(key)}({params}) {{");
     i = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
         let pname = f"p{i}_{sanitize(param.name)}";
         let ctype = ffi_ctype(param.ty);
         push(inout g, f"  {ctype} a{i} = {ffi_arg_value(param.ty, pname)};");
@@ -1597,7 +1611,7 @@ fn emit_fdecl_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx) 
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         for (fdecl in mod.foreigns) {
             if (fdecl.abi != "c" && fdecl.abi != "C") {
-                diag.error(inout ctx, "E0809", f"native backend supports C foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.line, fdecl.col);
+                diag.error(inout ctx, "E0809", f"native backend supports C foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                 continue;
             }
             for (include in fdecl.includes) {
@@ -1605,7 +1619,7 @@ fn emit_fdecl_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx) 
             }
             for (raw in fdecl.code) {
                 if (raw_code_lang(raw) != "C") {
-                    diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` fdecl code", mod.path, fdecl.line, fdecl.col);
+                    diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` fdecl code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                     continue;
                 }
                 push(inout g, raw_code_body(raw));
@@ -1614,7 +1628,7 @@ fn emit_fdecl_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx) 
                 var params = "";
                 var i: usize = 0;
                 while (i < decl.params.len()) {
-                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
                     if (i > 0) {
                         params = f"{params}, ";
                     }
@@ -1639,7 +1653,7 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
         for (fdecl in mod.foreigns) {
             let abi = fdecl.abi;
             if (abi != "c" && abi != "C" && abi != "c++" && abi != "C++") {
-                diag.error(inout ctx, "E0809", f"native backend supports C and C++ foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.line, fdecl.col);
+                diag.error(inout ctx, "E0809", f"native backend supports C and C++ foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                 continue;
             }
             for (lib in fdecl.links) {
@@ -1653,7 +1667,7 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
                 for (raw in fdecl.code) {
                     let lang = raw_code_lang(raw);
                     if (lang != "C++" && lang != "C") {
-                        diag.error(inout ctx, "E0809", f"C++ foreign module `{fdecl.name}` contains `{lang}` code", mod.path, fdecl.line, fdecl.col);
+                        diag.error(inout ctx, "E0809", f"C++ foreign module `{fdecl.name}` contains `{lang}` code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                         continue;
                     }
                     cxx_source = f"{cxx_source}{raw_code_body(raw)}\n";
@@ -1665,7 +1679,7 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
                 }
                 for (raw in fdecl.code) {
                     if (raw_code_lang(raw) != "C") {
-                        diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` foreign code", mod.path, fdecl.line, fdecl.col);
+                        diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                         continue;
                     }
                     push(inout g, raw_code_body(raw));
@@ -1675,7 +1689,7 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
                 var params = "";
                 var i: usize = 0;
                 while (i < decl.params.len()) {
-                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
                     if (i > 0) {
                         params = f"{params}, ";
                     }
@@ -1699,7 +1713,7 @@ fn expr_key(e: ast.Ex) -> Text {
 
 fn collect_old_calls(e: ast.Ex, out: inout List[ast.Ex]) {
     if (e.kind == "call" && e.kids.len() > 0) {
-        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.line, e.col);
+        let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && callee.names.len() == 1 && (callee.names.get(0) ?? "") == "old") {
             for (arg in e.args) {
                 out.push(arg);
@@ -1788,7 +1802,7 @@ fn emit_impl_method(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     var i: usize = 0;
     var arg_index: usize = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.line, decl.col);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
         if (param.name == "self") {
             push_binding(inout g, "self", "recv", false, param.ty);
         } else {
@@ -1801,7 +1815,7 @@ fn emit_impl_method(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     }
     i = 0;
     while (i < decl.body.len()) {
-        let stmt = decl.body.get(i) ?? ast.new_st("expr", decl.line, decl.col);
+        let stmt = decl.body.get(i) ?? ast.new_st("expr", decl.start, decl.end, decl.line, decl.col);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"  cr_ret = {value};");
@@ -1830,7 +1844,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     var params = "";
     var i: usize = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
         let pname = f"p{i}_{sanitize(param.name)}";
         if (param.mode == "inout") {
             params = f"{params}CrValue *{pname}";
@@ -1849,7 +1863,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     push(inout g, "  CrValue cr_ret = cr_unit();");
     i = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
         let pname = f"p{i}_{sanitize(param.name)}";
         push(inout g, f"  (void){pname};");
         push_binding(inout g, param.name, pname, param.mode == "inout", param.ty);
@@ -1858,7 +1872,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     let old_mark = g.old_keys.len();
     i = 0;
     while (i < decl.ensures_exprs.len()) {
-        let clause = decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0);
+        let clause = decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0);
         var olds: List[ast.Ex] = List.new();
         collect_old_calls(clause, inout olds);
         for (arg in olds) {
@@ -1875,13 +1889,13 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     }
     i = 0;
     while (i < decl.requires_exprs.len()) {
-        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.requires_exprs.get(i) ?? ast.new_ex("unit", 0, 0));
+        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.requires_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0));
         push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: requires in {sanitize(key)}\");");
         i += 1;
     }
     var j: usize = 0;
     while (j < decl.body.len()) {
-        let stmt = decl.body.get(j) ?? ast.new_st("expr", 0, 0);
+        let stmt = decl.body.get(j) ?? ast.new_st("expr", 0, 0, 0, 0);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"  cr_ret = {value};");
@@ -1894,7 +1908,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     push(inout g, f"  {g.end_label}: ;");
     i = 0;
     while (i < decl.ensures_exprs.len()) {
-        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0));
+        let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0));
         push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: ensures in {sanitize(key)}\");");
         i += 1;
     }
@@ -1917,7 +1931,7 @@ fn param_types(decl: ast.FnDecl) -> Text {
     var out = "";
     var i: usize = 0;
     while (i < decl.params.len()) {
-        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
         if (i > 0) {
             out = f"{out}, ";
         }
@@ -1947,7 +1961,7 @@ fn read_runtime(caps: Caps, runtime_dir: Text, name: Text, ctx: inout diag.Ctx) 
     return match (caps.fs.read_text(path)) {
         Ok(value) => value,
         Err(error) => {
-            diag.error(inout ctx, "E0803", f"cannot read runtime `{path}`: {error.message}", path, 0, 0);
+            diag.error(inout ctx, "E0803", f"cannot read runtime `{path}`: {error.message}", path, 0, 0, 0, 0);
             return "";
         },
     };
@@ -2001,7 +2015,7 @@ fn emit_test(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     }
     var i: usize = 0;
     while (i < tdecl.params.len()) {
-        let param = tdecl.params.get(i) ?? ast.new_param("", "unknown", "", tdecl.line, tdecl.col);
+        let param = tdecl.params.get(i) ?? ast.new_param("", "unknown", "", tdecl.start, tdecl.end, tdecl.line, tdecl.col);
         let pname = f"p{i}_{sanitize(param.name)}";
         let sample_text = if (looped) {
             "ceru_sample"
@@ -2023,7 +2037,7 @@ fn emit_test(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     }
     i = 0;
     while (i < tdecl.body.len()) {
-        let stmt = tdecl.body.get(i) ?? ast.new_st("expr", tdecl.line, tdecl.col);
+        let stmt = tdecl.body.get(i) ?? ast.new_st("expr", tdecl.start, tdecl.end, tdecl.line, tdecl.col);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"  cr_ret = {value};");
@@ -2054,7 +2068,7 @@ fn emit_test_main(g: inout Emitter, prog: ast.Program) {
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         for (tdecl in mod.tests) {
-            push(inout g, f"    printf(\"test: %s\\n\", {quote(tdecl.name)});");
+            push(inout g, f"    printf(\"passed: %s\\n\", {quote(tdecl.name)});");
             push(inout g, f"    ceru_test_{number}();");
             number += 1;
         }
@@ -2105,7 +2119,7 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         var fi: usize = 0;
         while (fi < mod.fns.len()) {
-            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
             let key = f"{mod.name}.{decl.name}";
             push(inout g, f"static CrValue {fn_cname(key)}({param_types(decl)});");
             fi += 1;
@@ -2123,7 +2137,7 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         var fi: usize = 0;
         while (fi < mod.fns.len()) {
-            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0);
+            let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
             if (decl.is_foreign) {
                 emit_foreign_wrapper(inout g, mod, f"{mod.name}.{decl.name}", decl, inout ctx);
             } else {
@@ -2170,20 +2184,20 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
     }
     let entry_at = index.module_at(prog, prog.entry);
     if (entry_at < 0) {
-        diag.error(inout ctx, "E0101", f"entry module `{prog.entry}` is missing", prog.entry, 0, 0);
+        diag.error(inout ctx, "E0101", f"entry module `{prog.entry}` is missing", prog.entry, 0, 0, 0, 0);
         return Generated { source: "", libs: List.new(), cxx: List.new() };
     }
     let entry_mod = prog.modules.get(entry_at as? usize ?? 0) ?? ast.new_module(prog.entry, "");
     let main_at = find_fn_decl(entry_mod.fns, "main");
     if (main_at < 0) {
-        diag.error(inout ctx, "E0101", "no `main` function in the entry module", entry_mod.path, 0, 0);
+        diag.error(inout ctx, "E0101", "no `main` function in the entry module", entry_mod.path, 0, 0, 0, 0);
         return Generated { source: "", libs: List.new(), cxx: List.new() };
     }
-    let main_decl = entry_mod.fns.get(main_at as? usize ?? 0) ?? ast.new_fn("main", 0, 0);
+    let main_decl = entry_mod.fns.get(main_at as? usize ?? 0) ?? ast.new_fn("main", 0, 0, 0, 0);
     var call_args = "";
     var i: usize = 0;
     while (i < main_decl.params.len()) {
-        let param = main_decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0);
+        let param = main_decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
         if (i > 0) {
             call_args = f"{call_args}, ";
         }

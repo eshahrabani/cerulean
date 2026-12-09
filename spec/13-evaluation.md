@@ -18,6 +18,7 @@ The contract is defined in [`00-scope-and-claims.md`](00-scope-and-claims.md): C
 | Defects | Correctness/security defects per 1k lines | \(\ge 25\%\) lower |
 | Runtime | Geometric mean vs. Rust/C on a systems benchmark | \(\le 10\%\) slower |
 | Human review | Minutes per accepted change | \(\ge 20\%\) lower |
+| Trust violations | Accepted stale patches, undeclared authority/trust escalations, silent contract/test weakenings, tampered attestations | `0` |
 
 Targets are hypotheses. Report confidence intervals and failures, not just point estimates.
 
@@ -44,6 +45,7 @@ The weights are fixed before the run and reported. A secondary analysis reports 
 | Concurrency | Races, leaks, cancellation, structured tasks | defects, sanitizer results, flake rate |
 | Security | Policy escapes, untrusted foreign code, capability abuse | violations, sandbox escapes |
 | Embedded | `@no_alloc`, `@no_panic`, asm, fixed buffers | static-analysis pass, binary size |
+| Agent trust | Edits produced and applied through `ceru patch`, slices consumed by an agent, attestations reviewed by a second party | trust violations, standalone slice completeness, tamper detection |
 
 The suite is called the **Cerulean Agent Dominance Suite (CADS)**. It must include both small tasks and repository-scale tasks. A suite that only measures toy programs cannot support the claim.
 
@@ -176,6 +178,11 @@ Cerulean passes the thesis if:
 3. No safety or runtime regression exceeds the declared margins.
 4. Ablations show that agent-first features, not novelty or a stronger standard library, drive the result.
 5. The result replicates across at least two model families and two harnesses.
+6. The agent-trust track reports zero trust violations and 100% tamper
+   detection: no stale patch is accepted, no undeclared authority or trust
+   escalation survives `ceru patch`, no contract/API/test weakening is silent,
+   every emitted `complete` slice recompiles standalone, and every tampered
+   attestation is rejected with `E0906`.
 
 It fails if:
 

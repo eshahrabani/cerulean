@@ -1,0 +1,24 @@
+// header comment
+module cmt;
+
+struct P {  // struct trailing
+        // field leading
+    x: i64, // field trailing
+}
+
+// item leading
+fn f(n: i64) -> i64 {
+   var total: i64 = 0;
+      // while leading
+   while (total < n) {
+       // body leading
+       total += 1;   // trailing
+   }
+   if (total > 0) {
+      // if body
+      return total;
+   } else {
+        // else body
+      return 0;
+   }
+}

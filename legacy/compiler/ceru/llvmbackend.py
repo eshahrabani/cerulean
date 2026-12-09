@@ -27,7 +27,7 @@ from .model import ConstInfo, FnInfo, ForeignInfo, ProgramInfo, TypeDef
 from .source import Span
 from .types import FLOAT_TYPES, INTEGER_TYPES, SIGNED, Type, display_type
 
-_RUNTIME_DIR = Path(__file__).with_name("runtime")
+_RUNTIME_DIR = Path(__file__).resolve().parents[3] / "runtime"
 
 
 class BackendError(Exception):

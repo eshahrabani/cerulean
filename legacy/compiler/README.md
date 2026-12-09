@@ -1,5 +1,10 @@
 # Cerulean reference implementation
 
+> This is the retained **first-generation Python compiler**. It is not the
+> product compiler: `./ceru` executes the self-hosted compiler under
+> `bootstrap/`. The Python implementation is kept as the historical reference,
+> optional stage-0 seed, and differential parity oracle.
+
 This directory contains the v0.1 reference implementation of Cerulean: a
 complete lexer, parser, canonical formatter, name resolver, type checker,
 ownership/borrow checker, capability checker, contract checker, test/property
@@ -92,6 +97,17 @@ compiler/
 | `ceru checkpoint` / `ceru restore` | implemented over `.ceru/checkpoints` |
 | `ceru agent` | JSON-RPC subset: check, verify, context, type_at, borrow_state, valid_next, capabilities, explain, fix, impact |
 | `ceru doctor` | toolchain/status report |
+| `ceru identity [paths] [--for SYMBOL] [--all] [--json]` | reference-tooling command: `program_hash`, `artifact_hash`, and per-symbol semantic hashes (`cerulean.identity.v1`) |
+| `ceru slice [paths] --for SYMBOL [--budget N] [--tests] [--out DIR] [--require-complete] [--json]` | reference-tooling command: a semantic slice that is recompiled standalone and certified (`cerulean.slice.v1`) |
+| `ceru patch --patch FILE [paths] [--apply] [--certificate FILE] [--seed N] [--json]` | reference-tooling command: stale-base/authority/trust/obligation gated patch application with a change certificate (`cerulean.patch.v1`) |
+| `ceru attest [paths] [--out FILE] [--verify FILE] [--seed N] [--json]` | reference-tooling command: deterministic whole-program attestation and recheck (`cerulean.attest.v1`) |
+
+`ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest` are
+**reference-tooling commands, not part of the self-hosted subset**. They are not
+in the launcher's `CORE_COMMANDS` and are not methods of the self-hosted
+`ceru agent` loop; `./ceru` falls back to this Python implementation for them.
+Their documents are normative in
+[`spec/18-agent-trust.md`](../spec/18-agent-trust.md).
 
 `ceru verify` performs format, parse, name, type, ownership, capability,
 contract, test, and policy checks. `ceru run` and `ceru test` run the same
@@ -111,7 +127,7 @@ following observed support, not full conformance:
 | 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. `ceru prove` covers straight-line linear arithmetic; unsupported clauses return `unknown`; attenuation widening is not statically checked. |
 | 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
 | 5 — build/determinism | Partial: LLVM IR/C/WASM generation, deterministic generated artifacts, source/artifact/runtime hashes, manifests, manifest/lockfile dependency graphs, and reproducible `build --repro` comparisons. The WASM backend supports the checked core subset; the manifest resolver is local/content-addressed with no registry fetching or incremental cache. |
-| 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic. |
+| 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, the proof-carrying trust commands, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic; the trust commands are reference-only and are not in the self-hosted agent loop. |
 | 7 — ecosystem/media | Partial: source-first stdlib, ten-language process interop tests, media bindings, and a checked-in LLVM/C VLC-style app. Requires libvlc for playback; external toolchains are host prerequisites. |
 
 Other known deviations:
@@ -122,6 +138,11 @@ Other known deviations:
   equality and `Copy` eligibility are recognized.
 - `Drop` and resource cleanup are checked statically but not executed by the
   interpreter.
+- `cerulean.lock` pins `package_hash` of the root package, which covers the
+  project's own sources, so any source edit makes the lock stale until
+  `ceru lock` runs. `ceru patch` therefore stages a patched manifest project
+  without validating root-package lockfile freshness; its change certificate
+  makes no claim about lockfile freshness.
 - Native task scopes use pthread workers and join before the scope returns;
   the interpreter remains sequential. Cancellation is cooperative and no
   detach API is exposed. Data-race checking remains based on the explicit
