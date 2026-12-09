@@ -192,9 +192,11 @@ class Parity:
 
     def compare_run(self, case: dict) -> list[str]:
         mine_out = self.work_path(case["name"], "-self")
-        mine = self.self_run(
-            ["run", case["file"], "--backend", "c", "--out", mine_out]
-        )
+        mine_args = ["run", case["file"], "--backend", "c"]
+        if case.get("link_c"):
+            mine_args.append("--link-c")
+        mine_args.extend(["--out", mine_out])
+        mine = self.self_run(mine_args)
         theirs = self.oracle(["run", case["file"], "--backend", "c"])
         problems = []
         if mine.returncode != theirs.returncode:

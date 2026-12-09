@@ -282,8 +282,10 @@ python3 benchmark/native/run_native_benchmarks.py --validate-only
 python3 benchmark/native/run_native_benchmarks.py
 ```
 
-`ceru build` uses the LLVM IR backend by default and links the checked-in
-runtime; `--backend c` selects the portable C backend. The GUI example uses
+`ceru build` uses the LLVM IR backend by default and links a freestanding
+runtime (no libc or crt0, Cerulean-owned startup and raw syscalls); `--link-c`
+opts into the host C runtime for foreign libraries, pthreads, and sockets.
+`--backend c` selects the portable C backend. The GUI example uses
 GTK4 through the standard library's `std.gui` native bindings and supports
 `--self-test` for headless verification. The VLC-style example uses
 `std.media`/libvlc for decoding while its playlist, transport, state machine,

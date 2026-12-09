@@ -25,26 +25,40 @@ fi
 echo "[bootstrap] stage 0 self-check"
 "$OUT/ceru-self0" check bootstrap/src/main.ceru
 
-echo "[bootstrap] stage 1 (self-built)"
-"$OUT/ceru-self0" build bootstrap/src/main.ceru --backend c --out "$OUT/stage1"
+# The installed seed is always the previous compiler generation.  It may or
+# may not understand --link-c; probe once so stage 1 builds with the seed's
+# supported behavior (the compiler itself needs host services).
+STAGE1_FLAGS=""
+if "$OUT/ceru-self0" build bootstrap/tests/ok_hello.ceru --backend c --link-c --out "$OUT/link-probe" >/dev/null 2>&1; then
+    STAGE1_FLAGS="--link-c"
+fi
+
+echo "[bootstrap] stage 1 (seed builds the compiler)"
+"$OUT/ceru-self0" build bootstrap/src/main.ceru --backend c $STAGE1_FLAGS --out "$OUT/stage1"
 
 echo "[bootstrap] stage 1 self-check"
 "$OUT/stage1" check bootstrap/src/main.ceru
 
 echo "[bootstrap] stage 2 (stage 1 builds itself)"
-"$OUT/stage1" build bootstrap/src/main.ceru --backend c --out "$OUT/stage2"
+"$OUT/stage1" build bootstrap/src/main.ceru --backend c --link-c --out "$OUT/stage2"
 
-echo "[bootstrap] fixpoint: stage1.c == stage2.c"
-cmp "$OUT/stage1.c" "$OUT/stage2.c"
+echo "[bootstrap] stage 2 self-check"
+"$OUT/stage2" check bootstrap/src/main.ceru
 
-echo "[bootstrap] fixpoint: stage1 binary == stage2 binary"
+echo "[bootstrap] stage 3 (stage 2 rebuilds; fixpoint)"
+"$OUT/stage2" build bootstrap/src/main.ceru --backend c --link-c --out "$OUT/stage3"
+
+echo "[bootstrap] fixpoint: stage2.c == stage3.c"
+cmp "$OUT/stage2.c" "$OUT/stage3.c"
+
+echo "[bootstrap] fixpoint: stage2 binary == stage3 binary"
 if command -v strip >/dev/null 2>&1; then
-    strip -s "$OUT/stage1" "$OUT/stage2"
+    strip -s "$OUT/stage2" "$OUT/stage3"
 fi
-cmp "$OUT/stage1" "$OUT/stage2"
+cmp "$OUT/stage2" "$OUT/stage3"
 
-echo "[bootstrap] stage 2 compiles and runs the feature fixture"
-"$OUT/stage2" build bootstrap/tests/ok_features.ceru --backend c --out "$OUT/ok_features"
+echo "[bootstrap] stage 3 compiles and runs the feature fixture (freestanding)"
+"$OUT/stage3" build bootstrap/tests/ok_features.ceru --backend c --out "$OUT/ok_features"
 ACTUAL=$("$OUT/ok_features")
 EXPECTED=$'3,4;1,2; total=10 area=15 a=1\npositive'
 if [ "$ACTUAL" != "$EXPECTED" ]; then
@@ -55,7 +69,7 @@ fi
 
 echo "[bootstrap] negative checker fixtures"
 for f in bootstrap/tests/err_*.ceru; do
-    if "$OUT/stage2" check "$f" >"$OUT/negative.log" 2>&1; then
+    if "$OUT/stage3" check "$f" >"$OUT/negative.log" 2>&1; then
         echo "expected failure: $f" >&2
         exit 1
     fi
@@ -67,8 +81,8 @@ for f in bootstrap/tests/err_*.ceru; do
 done
 
 mkdir -p bootstrap/build build/selfhost
-cp "$OUT/stage2" bootstrap/build/ceru-self
-cp "$OUT/stage2" build/selfhost/ceru-self
+cp "$OUT/stage3" bootstrap/build/ceru-self
+cp "$OUT/stage3" build/selfhost/ceru-self
 
 echo "[bootstrap] ok"
 echo "[bootstrap] installed bootstrap/build/ceru-self"

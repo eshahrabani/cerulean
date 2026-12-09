@@ -4582,7 +4582,7 @@ fn usage() {
     print("ceru-self 0.1 (bootstrap stage)");
     print("       ceru-self check <entry> [--stdlib DIR]");
     print("       ceru-self emit <entry> --out FILE [--stdlib DIR] [--runtime DIR]");
-    print("       ceru-self build <entry> --out FILE [--backend c|llvm] [--emit c|llvm] [--stdlib DIR] [--runtime DIR] [--cc CC]");
+    print("       ceru-self build <entry> --out FILE [--backend c|llvm] [--emit c|llvm] [--link-c] [--stdlib DIR] [--runtime DIR] [--cc CC]");
     print("       ceru-self fmt [--check] <path>...");
     print("       ceru-self verify <entry> [--json]");
 }
@@ -4874,7 +4874,72 @@ fn compile_c_object(caps: Caps, cc: Text, out: Text, source: Text, obj: Text) ->
     return run_shell(caps, out, cc, argv);
 }
 
-fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Text, libs: List[Text], c_sources: List[Text], cxx_sources: List[Text]) -> Result[(), ParseError] {
+fn freestanding_flags(argv: inout List[Text]) {
+    argv.push("-ffreestanding");
+    argv.push("-fno-builtin");
+    argv.push("-fno-stack-protector");
+    argv.push("-fno-pie");
+    argv.push("-ffunction-sections");
+    argv.push("-fdata-sections");
+    argv.push("-D_Thread_local=");
+    argv.push("-DCR_FREESTANDING");
+    argv.push("-D__NO_CTYPE");
+    argv.push("-U_FORTIFY_SOURCE");
+    argv.push("-D_FORTIFY_SOURCE=0");
+}
+
+fn compile_freestanding_object(caps: Caps, cc: Text, out: Text, source: Text, obj: Text) -> Result[(), ParseError] {
+    var argv: List[Text] = List.new();
+    argv.push(cc);
+    argv.push("-std=gnu11");
+    argv.push("-O2");
+    argv.push("-fno-ident");
+    freestanding_flags(inout argv);
+    argv.push("-c");
+    argv.push(source);
+    argv.push("-o");
+    argv.push(obj);
+    return run_shell(caps, out, cc, argv);
+}
+
+fn link_freestanding(caps: Caps, cc: Text, out: Text, objects: List[Text]) -> Result[(), ParseError] {
+    var argv: List[Text] = List.new();
+    argv.push(cc);
+    argv.push("-nostdlib");
+    argv.push("-static");
+    argv.push("-no-pie");
+    argv.push("-Wl,--gc-sections");
+    argv.push("-Wl,-e,_start");
+    argv.push("-o");
+    argv.push(out);
+    append_all(inout argv, objects);
+    return run_shell(caps, out, cc, argv);
+}
+
+fn build_freestanding_c(caps: Caps, cc: Text, out: Text, cpath: Text, runtime: Text) -> Result[(), ParseError] {
+    let obj = f"{out}.o";
+    match (compile_freestanding_object(caps, cc, out, cpath, obj)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    let shim = f"{out}.freestanding.o";
+    match (compile_freestanding_object(caps, cc, out, f"{runtime}/freestanding.c", shim)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    var objects: List[Text] = List.new();
+    objects.push(obj);
+    objects.push(shim);
+    return link_freestanding(caps, cc, out, objects);
+}
+
+fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Text, libs: List[Text], c_sources: List[Text], cxx_sources: List[Text], freestanding: bool) -> Result[(), ParseError] {
     let obj = f"{out}.o";
     let opt_path = f"{out}.opt.ll";
     var opt_argv: List[Text] = List.new();
@@ -4895,7 +4960,11 @@ fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Te
     llc_argv.push("llc");
     llc_argv.push("-filetype=obj");
     llc_argv.push("-O2");
-    llc_argv.push("-relocation-model=pic");
+    if (freestanding) {
+        llc_argv.push("-relocation-model=static");
+    } else {
+        llc_argv.push("-relocation-model=pic");
+    }
     llc_argv.push("-o");
     llc_argv.push(obj);
     llc_argv.push(opt_path);
@@ -4909,23 +4978,55 @@ fn build_llvm_native(caps: Caps, cc: Text, out: Text, ir_path: Text, runtime: Te
     var objects: List[Text] = List.new();
     objects.push(obj);
     let rt0 = f"{out}.runtime0.o";
-    match (compile_c_object(caps, cc, out, f"{runtime}/cruntime.c", rt0)) {
-        Ok(_) => {
-        },
-        Err(error) => {
-            return Err(error);
-        },
+    if (freestanding) {
+        match (compile_freestanding_object(caps, cc, out, f"{runtime}/cruntime.c", rt0)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+    } else {
+        match (compile_c_object(caps, cc, out, f"{runtime}/cruntime.c", rt0)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
     }
     objects.push(rt0);
     let rt1 = f"{out}.runtime1.o";
-    match (compile_c_object(caps, cc, out, f"{runtime}/crshim.c", rt1)) {
-        Ok(_) => {
-        },
-        Err(error) => {
-            return Err(error);
-        },
+    if (freestanding) {
+        match (compile_freestanding_object(caps, cc, out, f"{runtime}/crshim.c", rt1)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+    } else {
+        match (compile_c_object(caps, cc, out, f"{runtime}/crshim.c", rt1)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
     }
     objects.push(rt1);
+    if (freestanding) {
+        let shim = f"{out}.freestanding.o";
+        match (compile_freestanding_object(caps, cc, out, f"{runtime}/freestanding.c", shim)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        objects.push(shim);
+        return link_freestanding(caps, cc, out, objects);
+    }
     var i: usize = 0;
     while (i < c_sources.len()) {
         let path = f"{out}.ffi{i}.c";
@@ -5288,7 +5389,7 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
     var test_message = "skipped: checks failed";
     if (!ctx.failed) {
         let out = "build/bootstrap/agent-verify-tests";
-        match (build_tests(caps, prog, "runtime", "cc", out, inout ctx)) {
+        match (build_tests(caps, prog, "runtime", "cc", out, true, inout ctx)) {
             Ok(_) => {
                 let run_result = match (caps.proc.run(out, [])) {
                     Ok(value) => value,
@@ -5315,7 +5416,7 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
     return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, render_test_entries(test_names, test_props, test_status, "0"));
 }
 
-fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text, ctx: inout diag.Ctx) -> Result[(), ParseError] {
+fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text, link_c: bool, ctx: inout diag.Ctx) -> Result[(), ParseError] {
     let generated_tests = cgen.generate_tests(caps, prog, runtime, inout ctx);
     if (ctx.failed) {
         return Err(io_error("test code generation failed"));
@@ -5328,7 +5429,13 @@ fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text
             return Err(error);
         },
     }
-    return build_command(caps, cc, out, cpath, generated_tests.libs, generated_tests.cxx);
+    if (!link_c && (!generated_tests.libs.is_empty() || !generated_tests.cxx.is_empty())) {
+        return Err(io_error("freestanding builds cannot link foreign modules or libraries; pass --link-c"));
+    }
+    if (link_c) {
+        return build_command(caps, cc, out, cpath, generated_tests.libs, generated_tests.cxx);
+    }
+    return build_freestanding_c(caps, cc, out, cpath, runtime);
 }
 
 fn check_code(ctx: diag.Ctx, prefix: Text) -> bool {
@@ -5466,7 +5573,7 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
             if (!local.failed && program_has_tests(prog)) {
                 test_binaries += 1;
                 let out = f"build/bootstrap/verify-tests-{test_binaries}";
-                match (build_tests(caps, prog, runtime, "cc", out, inout local)) {
+                match (build_tests(caps, prog, runtime, "cc", out, true, inout local)) {
                     Ok(_) => {
                         let run_result = match (caps.proc.run(out, [])) {
                             Ok(value) => value,
@@ -6913,6 +7020,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     var cc = "cc";
     var backend = "llvm";
     var backend_set = false;
+    var link_c = false;
     var emit = "";
     var json_mode = false;
     var force = false;
@@ -6969,6 +7077,11 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             continue;
         }
         if (flag == "--native") {
+            i += 1;
+            continue;
+        }
+        if (flag == "--link-c") {
+            link_c = true;
             i += 1;
             continue;
         }
@@ -7494,7 +7607,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         if (patch_apply) {
             var tctx = diag.new_ctx();
             let test_prog = stage.program;
-            match (build_tests(caps, test_prog, runtime, cc, "build/bootstrap/patch-tests", inout tctx)) {
+            match (build_tests(caps, test_prog, runtime, cc, "build/bootstrap/patch-tests", true, inout tctx)) {
                 Ok(_) => {
                     match (caps.proc.run("build/bootstrap/patch-tests", [])) {
                         Ok(test_run) => {
@@ -8065,7 +8178,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         let policy_ok = !policy_failed(ctx);
         var tests_ok = true;
         if (!ctx.failed && program_has_tests(prog)) {
-            match (build_tests(caps, prog, runtime, cc, "build/bootstrap/attest-tests", inout ctx)) {
+            match (build_tests(caps, prog, runtime, cc, "build/bootstrap/attest-tests", true, inout ctx)) {
                 Ok(_) => {
                     match (caps.proc.run("build/bootstrap/attest-tests", [])) {
                         Ok(test_run) => {
@@ -8403,7 +8516,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         return Ok(());
     }
     if (command == "test") {
-        match (build_tests(caps, prog, runtime, cc, out, inout ctx)) {
+        match (build_tests(caps, prog, runtime, cc, out, link_c, inout ctx)) {
             Ok(_) => {
             },
             Err(error) => {
@@ -8444,6 +8557,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             print(f"wrote {out} (LLVM IR)");
             return Ok(());
         }
+        if (!link_c && (!generated.libs.is_empty() || !generated.c_sources.is_empty() || !generated.cxx_sources.is_empty())) {
+            eprint("ceru-self: freestanding builds cannot link foreign modules or libraries; pass --link-c");
+            return Err(io_error("foreign modules require --link-c"));
+        }
         let ir_path = f"{out}.ll";
         match (write_file(caps, ir_path, generated.ir)) {
             Ok(_) => {
@@ -8452,7 +8569,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 return Err(error);
             },
         }
-        match (build_llvm_native(caps, cc, out, ir_path, runtime, generated.libs, generated.c_sources, generated.cxx_sources)) {
+        match (build_llvm_native(caps, cc, out, ir_path, runtime, generated.libs, generated.c_sources, generated.cxx_sources, !link_c)) {
             Ok(_) => {
             },
             Err(error) => {
@@ -8490,12 +8607,26 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             if (emit == "c") {
                 return Ok(());
             }
-            match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
-                Ok(_) => {
-                },
-                Err(error) => {
-                    return Err(error);
-                },
+            if (!link_c && (!generated.libs.is_empty() || !generated.cxx.is_empty())) {
+                eprint("ceru-self: freestanding builds cannot link foreign modules or libraries; pass --link-c");
+                return Err(io_error("foreign modules require --link-c"));
+            }
+            if (link_c) {
+                match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
+            } else {
+                match (build_freestanding_c(caps, cc, out, cpath, runtime)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
             }
             if (!quiet) {
                 print(f"built {out}");

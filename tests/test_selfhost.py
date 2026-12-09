@@ -122,9 +122,9 @@ class SelfHostedTests(unittest.TestCase):
             ).validate(doc)
 
     def test_fixpoint_evidence(self) -> None:
-        stage1 = (ROOT / "build" / "bootstrap" / "stage1.c").read_bytes()
         stage2 = (ROOT / "build" / "bootstrap" / "stage2.c").read_bytes()
-        self.assertEqual(stage1, stage2)
+        stage3 = (ROOT / "build" / "bootstrap" / "stage3.c").read_bytes()
+        self.assertEqual(stage2, stage3)
 
     def test_launcher_is_python_free(self) -> None:
         text = (ROOT / "ceru").read_text()

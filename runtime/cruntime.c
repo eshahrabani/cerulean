@@ -2368,6 +2368,7 @@ static void cr_pool_init(void) {
         return;
     }
     pool->initialized = 1;
+#ifndef CR_FREESTANDING
     for (int i = 0; i < CR_TASK_POOL_WORKERS; i++) {
         pthread_t worker;
         if (pthread_create(&worker, NULL, cr_pool_worker, NULL) == 0) {
@@ -2375,6 +2376,7 @@ static void cr_pool_init(void) {
             pool->idle++;
         }
     }
+#endif
     pthread_mutex_unlock(&pool->lock);
 }
 

@@ -2,11 +2,14 @@
 
 This directory contains a **compiler written in Cerulean**. It parses,
 loads modules, resolves names, performs conservative semantic checks, and
-emits either textual LLVM IR or portable C, both linked against the checked-in
-dynamic runtime in `runtime/`. `build`/`run` use the LLVM IR
-backend (`llc` + host linker) by default; `--backend c` selects the C emitter,
-which remains the bootstrap fixpoint reference. It also supports native C and
-C++ foreign modules, closures, native test/property harnesses, directory
+emits textual LLVM IR or portable C. Native builds are **freestanding by
+default**: they link `runtime/freestanding.c` instead of libc/crt0, start at a
+Cerulean-owned `_start`, allocate from an mmap arena, and use raw Linux
+syscalls. `--link-c` opts back into the dynamic C runtime for programs that need
+libc, pthreads, sockets, or foreign libraries (GTK/VLC). `build`/`run` use the
+LLVM IR backend (`llc` + host linker) by default; `--backend c` selects the C
+emitter, which remains the bootstrap fixpoint reference. It also supports native
+C and C++ foreign modules, closures, native test/property harnesses, directory
 applications, and `pkg-config` link discovery.
 
 The compiler's own module graph includes `std.collections`, `std.path`, and
@@ -20,17 +23,18 @@ Python reference implementation (stage 0)
         │  builds bootstrap/src/main.ceru with the C backend
         ▼
 stage 1: ceru-self binary
-        │  builds bootstrap/src/main.ceru with itself
+        │  builds bootstrap/src/main.ceru with itself (--link-c)
         ▼
 stage 2: ceru-self binary
-        │  builds the same sources again
+        │  rebuilds the same sources (--link-c)
         ▼
-stage1.c == stage2.c (fixpoint evidence)
+stage 3: ceru-self binary
+stage2.c == stage3.c (fixpoint evidence)
 ```
 
-`stage1.c` and `stage2.c` must be byte-identical for the same source, flags,
-runtime, and host toolchain. The script below checks that and then uses stage 2
-to compile and run test programs.
+`stage2.c` and `stage3.c` must be byte-identical for the same source, flags,
+runtime, and host toolchain; both are emitted by the new compiler generation.
+The script checks that and then uses stage 3 to compile and run test programs.
 
 ## Commands
 
@@ -51,20 +55,23 @@ bootstrap/bootstrap.sh
 ./build/bootstrap/ceru-self0 build examples/hello.ceru --out build/bootstrap/hello
 ./build/bootstrap/ceru-self0 run examples/hello.ceru
 ./build/bootstrap/ceru-self0 test examples/contracts.ceru --out build/bootstrap/contracts
-./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio
-./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc
+./build/bootstrap/ceru-self0 build examples/hello.ceru --out build/bootstrap/hello-c --link-c
+./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio --link-c
+./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc --link-c
 
-# Rebuild the compiler with itself and verify the C fixpoint.
-./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage1
-./build/bootstrap/stage1 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage2
-cmp build/bootstrap/stage1.c build/bootstrap/stage2.c
+# Rebuild the compiler with itself and verify the C fixpoint. The compiler
+# itself uses host services, so self-builds pass --link-c.
+./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage1 --link-c
+./build/bootstrap/stage1 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage2 --link-c
+./build/bootstrap/stage2 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage3 --link-c
+cmp build/bootstrap/stage2.c build/bootstrap/stage3.c
 ```
 
-A third stage is optional extra evidence; the conformance requirement is the
-stage-1/stage-2 comparison. The fixpoint is defined on the C backend, so the
-stage builds pass `--backend c` explicitly.
+The fixpoint is defined on the C backend, so the stage builds pass `--backend c`
+explicitly. Programs that use foreign modules, pthreads, sockets, or process
+pipes are rejected in freestanding mode with a diagnostic that names `--link-c`.
 
-The full script builds and checks the fixpoint, then installs the stage-2
+The full script builds and checks the fixpoint, then installs the stage-3
 binary as `bootstrap/build/ceru-self` and mirrors it to
 `build/selfhost/ceru-self` for `./ceru` routing:
 

@@ -22,7 +22,7 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | Command | Purpose |
 |---|---|
 | `ceru check [paths]` | Parse, type-check, ownership-check, capability-check, contract-check. JSON diagnostics. |
-| `ceru build` | Check plus code generation. Emits artifact and build manifest; backends are LLVM, C, and WASM. `--release` selects the LLVM wrapping-arithmetic profile described in §5.9. |
+| `ceru build` | Check plus code generation. Emits artifact and build manifest; backends are LLVM, C, and WASM. Native executables link a freestanding runtime by default; `--link-c` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the LLVM wrapping-arithmetic profile described in §5.9. |
 | `ceru prove` | Prove supported linear contract clauses; returns `proved`, structured `counterexample`, or `unknown`. |
 | `ceru lock` / `ceru update` | Resolve local packages and write the deterministic lockfile. |
 | `ceru vendor` | Copy local path dependencies into an offline `vendor/` tree. |

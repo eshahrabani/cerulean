@@ -130,7 +130,8 @@
     {
       "name": "run-concurrency",
       "kind": "run",
-      "file": "examples/concurrency.ceru"
+      "file": "examples/concurrency.ceru",
+      "link_c": true
     },
     {
       "name": "test-contracts",
