@@ -1,0 +1,18 @@
+module client;
+
+fn main(caps: Caps) {
+    let conn: Conn = match (caps.net.connect("127.0.0.1:19091")) {
+        Ok(value) => value,
+        Err(error) => {
+            print(error.message);
+            return;
+        },
+    };
+    conn.write_text("GET / HTTP/1.1\r\nHost: loopback\r\nConnection: close\r\n\r\n");
+    let response = match (conn.read_text()) {
+        Ok(value) => value,
+        Err(error) => error.message,
+    };
+    print(response);
+    conn.close();
+}

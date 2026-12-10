@@ -16,6 +16,52 @@ The compiler's own module graph includes `std.collections`, `std.path`, and
 `std.text`, so the fixpoint exercises standard-library source compilation as
 well as the compiler's own sources.
 
+### Direct machine-code backend (milestones 1-3)
+
+`build`/`run` first try the self-contained machine-code backends
+(`src/machinegen.ceru`, `src/machinegen2.ceru`). They write static x86-64 ELF
+images directly: no C source, no `cc`/`gcc`/`clang`, no assembler, and no
+linker. Supported programs use Cerulean-owned startup, an mmap bump allocator,
+text/value objects, structs/enums, `Result`/`Option`, lists and arrays,
+`Map`/`Set`-style maps, f64 arithmetic and formatting, closures, threads,
+process execution, loopback sockets, fstrings, contracts
+(`requires`/`ensures`/`old`), filesystem capability scopes, and a
+test/property harness for `ceru test`.
+
+```bash
+python3 tests/cfree/run_gate.py      # milestone 1: hello
+python3 tests/cfree/run_m2_gate.py   # milestone 2: values, maps, floats, contracts
+python3 tests/cfree/run_m3_gate.py   # milestone 3: threads, process execution, HTTP loopback
+python3 tests/cfree/run_m4_gate.py   # milestone 4: raw ELF loader and dynamic foreign calls
+```
+
+The gates poison `cc`, `gcc`, `clang`, `as`, `ld`, `opt`, and `llc`, build the
+examples and fixtures, and check for static ELFs with no dynamic section or
+undefined symbols. Unsupported programs fall back to the existing LLVM/C
+pipeline; `--backend machine` forces the machine backend and reports its subset
+diagnostic. The C-free gates exclude sources that deliberately embed foreign
+C/C++/Rust/asm or invoke external-language binaries.
+
+Milestone 4 adds a raw ELF64 loader (`rt_dlopen`): page-aligned `PT_LOAD`
+mapping, `PT_DYNAMIC` parsing, SysV and GNU hash dynamic-symbol lookup,
+`R_X86_64_RELATIVE`/`GLOB_DAT`/`JUMP_SLOT`/`64`/`IRELATIVE`, RELR, and
+`TPOFF64`/`DTPMOD64`/`DTPOFF64` relocations, PT_TLS template setup with
+`arch_prctl(ARCH_SET_FS)`, and C-ABI foreign calls from a `foreign "c"` block.
+It maps and calls `/usr/lib/x86_64-linux-gnu/libc.so.6` `getpid` without libc
+startup. The
+M4 gate assembles two shared objects byte-for-byte (SysV and GNU hash, with a
+RELATIVE-relocated GOT slot) and calls their exports with poisoned C tools.
+Known limits: no `DT_NEEDED` recursion or constructors/init arrays yet;
+single-library TLS only; unresolved imported symbols are not globally resolved
+(libc `malloc` therefore crashes on ld-linux imports); foreign blocks with
+inline C still fall back to the LLVM/C path; multi-module imports,
+pure-Cerulean GTK/VLC bindings, and the self-hosted machine-code fixpoint
+remain open. Milestone-3 limits also stand: closures take at most one parameter;
+threads use clone/futex with synchronous scope joins; sockets accept loopback
+`host:port` endpoints and return one read per `read_text`; process execution
+runs an absolute program path with inherited environment; float formatting
+prints at most nine fractional digits.
+
 The bootstrap chain is:
 
 ```text

@@ -1,0 +1,26 @@
+module server;
+
+fn main(caps: Caps) {
+    let listener: Listener = match (caps.net.listen("127.0.0.1:19091")) {
+        Ok(value) => value,
+        Err(error) => {
+            print(error.message);
+            return;
+        },
+    };
+    let conn: Conn = match (listener.accept()) {
+        Ok(value) => value,
+        Err(error) => {
+            print(error.message);
+            return;
+        },
+    };
+    let request = match (conn.read_text()) {
+        Ok(value) => value,
+        Err(error) => error.message,
+    };
+    print(request);
+    conn.write_text("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi");
+    conn.close();
+    listener.close();
+}

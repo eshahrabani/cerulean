@@ -10,6 +10,8 @@ import fmt;
 import index;
 import jsonval;
 import llvmgen;
+import machinegen;
+import machinegen2;
 import prover;
 import sha256;
 import std.json;
@@ -4595,6 +4597,35 @@ foreign "c" sys {
     end C
 }
 
+foreign "c" filemode {
+    include "sys/stat.h";
+    fn ceru_chmod(path: Text, mode: i32) -> i32;
+    code C
+    int ceru_chmod(const char *path, int mode) { return chmod(path, mode); }
+    end C
+}
+
+fn machine_generate(prog: ast.Program) -> Result[Bytes, Text] {
+    match (machinegen.generate(prog)) {
+        Ok(image) => {
+            return Ok(image);
+        },
+        Err(_) => {
+            return machinegen2.generate(prog);
+        },
+    }
+}
+
+fn make_executable(path: Text) -> Result[(), ParseError] {
+    let status = unsafe "the emitted ELF must be executable for `ceru run`" {
+        filemode.ceru_chmod(path, 493)
+    };
+    if (status != 0) {
+        return Err(io_error(f"cannot mark `{path}` executable"));
+    }
+    return Ok(());
+}
+
 fn io_error(message: Text) -> ParseError {
     return ParseError { message: message };
 }
@@ -4610,6 +4641,13 @@ fn llvm_available(caps: Caps) -> bool {
         return false;
     }
     return true;
+}
+
+fn write_binary(caps: Caps, path: Text, value: Bytes) -> Result[(), ParseError] {
+    return match (caps.fs.write_text(path, value)) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(io_error(f"cannot write `{path}`: {error.message}")),
+    };
 }
 
 fn write_file(caps: Caps, path: Text, value: Text) -> Result[(), ParseError] {
@@ -5417,6 +5455,29 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
 }
 
 fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text, link_c: bool, ctx: inout diag.Ctx) -> Result[(), ParseError] {
+    if (!link_c) {
+        match (machinegen2.generate_tests(prog)) {
+            Ok(image) => {
+                match (write_binary(caps, out, image)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
+                match (make_executable(out)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
+                return Ok(());
+            },
+            Err(_) => {
+            },
+        }
+    }
     let generated_tests = cgen.generate_tests(caps, prog, runtime, inout ctx);
     if (ctx.failed) {
         return Err(io_error("test code generation failed"));
@@ -7179,7 +7240,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         print(f"ceru-self: unexpected argument `{flag}`");
         return Err(io_error(f"unexpected argument `{flag}`"));
     }
-    if (backend != "c" && backend != "llvm") {
+    if (backend != "c" && backend != "llvm" && backend != "machine") {
         print(f"ceru-self: unsupported backend `{backend}`");
         return Err(io_error(f"unsupported backend `{backend}`"));
     }
@@ -7194,10 +7255,6 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     }
     if (command == "emit" && emit == "" && !backend_set) {
         backend = "c";
-    }
-    if (backend == "llvm" && (command == "run" || (command == "build" && emit != "llvm" && emit != "ir")) && !llvm_available(caps)) {
-        backend = "c";
-        eprint("ceru-self: LLVM tools not found; using the portable C backend");
     }
     if (entries.is_empty()) {
         usage();
@@ -8540,7 +8597,47 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         usage();
         return Err(io_error(f"unknown command `{command}`"));
     }
-    if (backend == "llvm") {
+    var machine_used = false;
+    if ((command == "build" || command == "run") && emit == "" && !link_c && (backend == "machine" || (!backend_set && backend == "llvm"))) {
+        match (machine_generate(prog)) {
+            Ok(image) => {
+                match (write_binary(caps, out, image)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
+                match (make_executable(out)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
+                if (!quiet) {
+                    print(f"built {out} (machine)");
+                }
+                machine_used = true;
+            },
+            Err(failure) => {
+                if (backend == "machine") {
+                    eprint(f"ceru-self: {failure}");
+                    return Err(io_error(failure));
+                }
+            },
+        }
+    }
+    if (backend == "machine" && !machine_used) {
+        eprint("ceru-self: machine backend does not support this program");
+        return Err(io_error("machine backend does not support this program"));
+    }
+    if (!machine_used && backend == "llvm" && (command == "run" || (command == "build" && emit != "llvm" && emit != "ir")) && !llvm_available(caps)) {
+        backend = "c";
+        eprint("ceru-self: LLVM tools not found; using the portable C backend");
+    }
+    if (machine_used) {
+    } else if (backend == "llvm") {
         let generated = llvmgen.generate(caps, prog, runtime, release, inout ctx);
         if (ctx.failed) {
             eprint(diag.render(ctx));

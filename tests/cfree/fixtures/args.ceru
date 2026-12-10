@@ -1,0 +1,11 @@
+module args;
+
+fn main(caps: Caps) {
+    match (caps.args.get(0)) {
+        Some(value) => print(value),
+        None => print("missing"),
+    }
+    print(caps.args.get(1).is_some());
+    let all = caps.args.values();
+    print(all.len());
+}

@@ -1,0 +1,16 @@
+module libc_malloc;
+
+foreign "c" host {
+    link "/usr/lib/x86_64-linux-gnu/libc.so.6";
+    pub fn malloc(size: u64) -> u64;
+    pub fn free(ptr: u64);
+}
+
+fn main(_caps: Caps) {
+    let ptr = host.malloc(64);
+    if (ptr > 0) {
+        print("malloc-ok");
+    }
+    host.free(ptr);
+    print("freed");
+}

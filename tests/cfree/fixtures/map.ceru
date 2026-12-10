@@ -1,0 +1,24 @@
+module map;
+
+fn main(_caps: Caps) {
+    var m: Map[Text, i64] = Map.new();
+    m.insert("a", 1);
+    m.insert("b", 2);
+    m.insert("c", 3);
+    m.insert("d", 4);
+    m.insert("e", 5);
+    let c = m.clone();
+    print(c.len());
+    print(c.contains_key("c"));
+    let value: i64 = match (c.get("e")) {
+        Some(x) => x,
+        None => 0,
+    };
+    print(value);
+    print(m.remove("b").is_some());
+    print(m.len());
+    let keys: [Text] = m.keys();
+    let values: [i64] = m.values();
+    print(keys.len());
+    print(values[1]);
+}

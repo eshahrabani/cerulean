@@ -2975,7 +2975,14 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             if (!fs_join(joined, sizeof(joined), root, path)) return cr_err(io_error_value("path escapes the filesystem capability scope"));
             FILE *f = fopen(joined, "wb");
             if (!f) return cr_err(io_error_value("cannot write file"));
-            if (data_value.tag == CR_TEXT) fwrite(data_value.u.str->data, 1, data_value.u.str->len, f);
+            if (data_value.tag == CR_TEXT) {
+                fwrite(data_value.u.str->data, 1, data_value.u.str->len, f);
+            } else if (data_value.tag == CR_BYTES) {
+                fwrite(data_value.u.bytes->data, 1, data_value.u.bytes->len, f);
+            } else {
+                fclose(f);
+                return cr_err(io_error_value("expected Text or Bytes"));
+            }
             fclose(f);
             return cr_ok(cr_unit());
         }

@@ -1,0 +1,390 @@
+module machinegen;
+
+// Direct x86-64 machine-code backend.
+//
+// The first supported slice emits a static ELF executable for a program whose
+// single module defines `main(Caps)` and whose body only prints ASCII text
+// literals and returns `Ok(())`. Unsupported programs return an error so the
+// driver can fall back to another backend during milestone development.
+//
+// The image is accumulated as a byte buffer and written through the
+// filesystem capability without a text conversion, so machine code may use
+// the full x86-64 byte range.
+
+import ast;
+
+fn emit8(out: inout Bytes, value: usize) -> Result[(), Text] {
+    out.push((value % 256) as u8);
+    return Ok(());
+}
+
+fn emit16(out: inout Bytes, value: usize) -> Result[(), Text] {
+    var shift: usize = 0;
+    while (shift < 16) {
+        match (emit8(inout out, (value >> shift) % 256)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        shift += 8;
+    }
+    return Ok(());
+}
+
+fn emit32(out: inout Bytes, value: usize) -> Result[(), Text] {
+    var shift: usize = 0;
+    while (shift < 32) {
+        match (emit8(inout out, (value >> shift) % 256)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        shift += 8;
+    }
+    return Ok(());
+}
+
+fn emit64(out: inout Bytes, value: usize) -> Result[(), Text] {
+    var shift: usize = 0;
+    while (shift < 64) {
+        match (emit8(inout out, (value >> shift) % 256)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        shift += 8;
+    }
+    return Ok(());
+}
+
+fn pad_to(out: inout Bytes, size: usize) -> Result[(), Text] {
+    while (out.len() < size) {
+        out.push(0);
+    }
+    if (out.len() > size) {
+        return Err("machine backend text section overflow");
+    }
+    return Ok(());
+}
+
+fn emit_elf_header(image: inout Bytes, entry: usize, file_size: usize) -> Result[(), Text] {
+    match (emit8(inout image, 127)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 69)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 76)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 70)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 2)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    var ident_pad: usize = 0;
+    while (ident_pad < 8) {
+        image.push(0);
+        ident_pad += 1;
+    }
+    match (emit16(inout image, 2)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 62)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit32(inout image, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, entry)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 64)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit32(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 64)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 56)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 64)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit16(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit32(inout image, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit32(inout image, 7)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 0)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 0x400000)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 0x400000)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, file_size)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, file_size)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit64(inout image, 0x1000)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    return Ok(());
+}
+
+fn decode_text(raw: Text) -> Result[Text, Text] {
+    let bytes = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let b = bytes.get(i) ?? 0;
+        if (b >= 128) {
+            return Err("machine backend supports only ASCII text literals");
+        }
+        if (b != 92) {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if (i + 1 >= bytes.len()) {
+            return Err("machine backend found a trailing text escape");
+        }
+        let escaped = bytes.get(i + 1) ?? 0;
+        if (escaped == 110) {
+            out.push(10);
+        } else if (escaped == 116) {
+            out.push(9);
+        } else if (escaped == 114) {
+            out.push(13);
+        } else if (escaped == 92) {
+            out.push(92);
+        } else if (escaped == 34) {
+            out.push(34);
+        } else {
+            return Err("machine backend does not support this text escape yet");
+        }
+        i += 2;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => Ok(value),
+        Err(_) => Err("machine backend text literal is not valid UTF-8"),
+    };
+}
+
+fn callee_name(call: ast.Ex) -> Text {
+    if (call.kind != "call" || call.kids.len() == 0) {
+        return "";
+    }
+    let callee = call.kids.get(0) ?? call;
+    if (callee.kind != "path" || callee.names.len() != 1) {
+        return "";
+    }
+    return callee.names.get(0) ?? "";
+}
+
+fn print_literal(call: ast.Ex) -> Result[Text, Text] {
+    if (callee_name(call) != "print") {
+        return Err("machine backend supports only `print(<ascii literal>)` calls");
+    }
+    if (call.args.len() != 1) {
+        return Err("machine backend print requires exactly one literal argument");
+    }
+    let arg = call.args.get(0) ?? call;
+    if (arg.kind != "text") {
+        return Err("machine backend print requires a text literal");
+    }
+    return decode_text(arg.text);
+}
+
+fn is_ok_unit(call: ast.Ex) -> bool {
+    if (callee_name(call) != "Ok") {
+        return false;
+    }
+    if (call.args.len() != 1) {
+        return false;
+    }
+    let arg = call.args.get(0) ?? call;
+    return arg.kind == "unit";
+}
+
+fn validate_statement(stmt: ast.St) -> Result[(), Text] {
+    if (stmt.kind == "expr") {
+        return match (print_literal(stmt.target)) {
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        };
+    }
+    if (stmt.kind == "return") {
+        if (is_ok_unit(stmt.value)) {
+            return Ok(());
+        }
+        return Err("machine backend supports only `return Ok(());`");
+    }
+    return Err(f"machine backend does not support statement kind `{stmt.kind}` yet");
+}
+
+fn emit_write_literal(code: inout Bytes, address: usize, length: usize) -> Result[(), Text] {
+    if (length > 127) {
+        return Err("machine backend print literal is longer than 127 bytes");
+    }
+    // write(1, address, length)
+    match (emit8(inout code, 0x6a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x58)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x6a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 1)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x5f)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x68)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit32(inout code, address)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x5e)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x6a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, length)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x5a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x0f)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x05)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    return Ok(());
+}
+
+fn emit_exit(code: inout Bytes, status: usize) -> Result[(), Text] {
+    // exit_group(status)
+    match (emit8(inout code, 0x6a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 60)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x58)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x6a)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, status)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x5f)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x0f)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    match (emit8(inout code, 0x05)) { Ok(_) => {}, Err(error) => { return Err(error); }, }
+    return Ok(());
+}
+
+pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
+    if (prog.modules.len() != 1) {
+        return Err("machine backend currently supports single-module programs");
+    }
+    let mod = match (prog.modules.get(0)) {
+        Some(value) => value,
+        None => {
+            return Err("machine backend found no module");
+        },
+    };
+    if (!mod.imports.is_empty()) {
+        return Err("machine backend does not support imports yet");
+    }
+    if (!mod.structs.is_empty() || !mod.enums.is_empty() || !mod.consts.is_empty() || !mod.aliases.is_empty() || !mod.tests.is_empty() || !mod.statics.is_empty() || !mod.foreigns.is_empty() || !mod.interfaces.is_empty() || !mod.impls.is_empty()) {
+        return Err("machine backend supports only a plain main function");
+    }
+    if (mod.fns.len() != 1) {
+        return Err("machine backend currently supports exactly one function");
+    }
+    let main_fn = match (mod.fns.get(0)) {
+        Some(value) => value,
+        None => {
+            return Err("machine backend found no main function");
+        },
+    };
+    if (main_fn.name != "main") {
+        return Err("machine backend requires the entry function to be `main`");
+    }
+    if (main_fn.params.len() != 1) {
+        return Err("machine backend requires `main(_caps: Caps)`");
+    }
+    let caps_param = match (main_fn.params.get(0)) {
+        Some(value) => value,
+        None => {
+            return Err("machine backend found no main parameter");
+        },
+    };
+    if (caps_param.ty != "Caps") {
+        return Err("machine backend requires `main(_caps: Caps)`");
+    }
+    if (main_fn.tail.kind != "" && main_fn.tail.kind != "unit") {
+        return Err("machine backend does not support a trailing expression in main");
+    }
+
+    var data_len: usize = 0;
+    var has_return = false;
+    for (stmt in main_fn.body) {
+        match (validate_statement(stmt)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        if (stmt.kind == "expr") {
+            let literal = match (print_literal(stmt.target)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(error);
+                },
+            };
+            data_len += literal.len() + 1;
+        } else {
+            has_return = true;
+        }
+    }
+
+    let file_size = 0x200 + data_len;
+    var image = Bytes.new();
+    match (emit_elf_header(inout image, 0x400100, file_size)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    match (pad_to(inout image, 0x100)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+
+    var data_offset: usize = 0;
+    for (stmt in main_fn.body) {
+        if (stmt.kind == "expr") {
+            let literal = match (print_literal(stmt.target)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(error);
+                },
+            };
+            let address = 0x400200 + data_offset;
+            match (emit_write_literal(inout image, address, literal.len() + 1)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            data_offset += literal.len() + 1;
+        } else {
+            match (emit_exit(inout image, 0)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+        }
+    }
+    if (!has_return) {
+        match (emit_exit(inout image, 0)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+    }
+    match (pad_to(inout image, 0x200)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    for (stmt in main_fn.body) {
+        if (stmt.kind != "expr") {
+            continue;
+        }
+        let literal = match (print_literal(stmt.target)) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(error);
+            },
+        };
+        let bytes = literal.bytes();
+        var i: usize = 0;
+        while (i < bytes.len()) {
+            image.push(bytes.get(i) ?? 0);
+            i += 1;
+        }
+        image.push(10);
+    }
+    if (image.len() != file_size) {
+        return Err("machine backend image layout mismatch");
+    }
+    return Ok(image);
+}

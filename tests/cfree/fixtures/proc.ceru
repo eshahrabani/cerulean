@@ -1,0 +1,11 @@
+module proc;
+
+fn main(caps: Caps) {
+    match (caps.proc.run("/bin/echo", ["hello", "world"])) {
+        Ok(output) => {
+            print(output.status);
+            print(output.stdout);
+        },
+        Err(error) => print(error.message),
+    }
+}

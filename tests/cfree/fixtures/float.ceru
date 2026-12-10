@@ -1,0 +1,15 @@
+module float;
+
+fn main(_caps: Caps) {
+    let a: f64 = 0.5;
+    let b: f64 = 1.75;
+    let c: f64 = 0.1;
+    print(a);
+    print(b);
+    print(c);
+    print(f"{a} {b} {c}");
+    print(-0.5);
+    print(2.0);
+    print(1.25 + 1.25);
+    print(10.0 / 4.0);
+}
