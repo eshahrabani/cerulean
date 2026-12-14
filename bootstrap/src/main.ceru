@@ -5427,7 +5427,7 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
     var test_message = "skipped: checks failed";
     if (!ctx.failed) {
         let out = "build/bootstrap/agent-verify-tests";
-        match (build_tests(caps, prog, "runtime", "cc", out, true, inout ctx)) {
+        match (build_tests(caps, prog, "runtime", "cc", out, false, inout ctx)) {
             Ok(_) => {
                 let run_result = match (caps.proc.run(out, [])) {
                     Ok(value) => value,
@@ -5474,7 +5474,9 @@ fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text
                 }
                 return Ok(());
             },
-            Err(_) => {
+            Err(failure) => {
+                eprint(f"ceru-self: {failure}");
+                return Err(io_error(failure));
             },
         }
     }
@@ -5634,7 +5636,7 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
             if (!local.failed && program_has_tests(prog)) {
                 test_binaries += 1;
                 let out = f"build/bootstrap/verify-tests-{test_binaries}";
-                match (build_tests(caps, prog, runtime, "cc", out, true, inout local)) {
+                match (build_tests(caps, prog, runtime, "cc", out, false, inout local)) {
                     Ok(_) => {
                         let run_result = match (caps.proc.run(out, [])) {
                             Ok(value) => value,
@@ -7664,7 +7666,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         if (patch_apply) {
             var tctx = diag.new_ctx();
             let test_prog = stage.program;
-            match (build_tests(caps, test_prog, runtime, cc, "build/bootstrap/patch-tests", true, inout tctx)) {
+            match (build_tests(caps, test_prog, runtime, cc, "build/bootstrap/patch-tests", false, inout tctx)) {
                 Ok(_) => {
                     match (caps.proc.run("build/bootstrap/patch-tests", [])) {
                         Ok(test_run) => {
@@ -8235,7 +8237,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         let policy_ok = !policy_failed(ctx);
         var tests_ok = true;
         if (!ctx.failed && program_has_tests(prog)) {
-            match (build_tests(caps, prog, runtime, cc, "build/bootstrap/attest-tests", true, inout ctx)) {
+            match (build_tests(caps, prog, runtime, cc, "build/bootstrap/attest-tests", false, inout ctx)) {
                 Ok(_) => {
                     match (caps.proc.run("build/bootstrap/attest-tests", [])) {
                         Ok(test_run) => {

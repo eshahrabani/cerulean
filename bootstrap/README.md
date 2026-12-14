@@ -1,24 +1,29 @@
 # Cerulean bootstrap compiler
 
-This directory contains a **compiler written in Cerulean**. It parses,
-loads modules, resolves names, performs conservative semantic checks, and
-emits textual LLVM IR or portable C. Native builds are **freestanding by
-default**: they link `runtime/freestanding.c` instead of libc/crt0, start at a
-Cerulean-owned `_start`, allocate from an mmap arena, and use raw Linux
-syscalls. `--link-c` opts back into the dynamic C runtime for programs that need
-libc, pthreads, sockets, or foreign libraries (GTK/VLC). `build`/`run` use the
-LLVM IR backend (`llc` + host linker) by default; `--backend c` selects the C
-emitter, which remains the bootstrap fixpoint reference. It also supports native
-C and C++ foreign modules, closures, native test/property harnesses, directory
-applications, and `pkg-config` link discovery.
+This directory contains a **compiler written in Cerulean**. It parses, loads
+modules, resolves names, performs conservative semantic checks, and emits
+native x86-64 Linux executables directly with self-contained machine-code
+backends. On x86_64 Linux the default build path is **fully C-free**: generated
+programs use a Cerulean-owned `_start`, an mmap bump allocator, and raw Linux
+syscalls, with no C source, C runtime, libc, assembler, or linker. The compiler
+itself bootstraps through the same machine backend: `bootstrap/bootstrap.sh`
+reaches a byte-identical stage1 == stage2 == stage3 static ELF fixpoint using
+the checked-in self-hosted seed.
+
+The textual LLVM IR backend (`llc` + host linker with the freestanding runtime)
+and the portable C backend (`--backend c`) remain available for cross-platform
+features and foreign forms the machine subset does not cover; `--link-c` opts
+into the checked-in C runtime explicitly. It also supports native C and C++
+foreign modules, closures, native test/property harnesses, directory
+applications, and `pkg-config` link discovery through those legacy backends.
 
 The compiler's own module graph includes `std.collections`, `std.path`, and
 `std.text`, so the fixpoint exercises standard-library source compilation as
 well as the compiler's own sources.
 
-### Direct machine-code backend (milestones 1-3)
+### C-free direct machine-code backend
 
-`build`/`run` first try the self-contained machine-code backends
+`build`/`run` try the self-contained machine-code backends
 (`src/machinegen.ceru`, `src/machinegen2.ceru`). They write static x86-64 ELF
 images directly: no C source, no `cc`/`gcc`/`clang`, no assembler, and no
 linker. Supported programs use Cerulean-owned startup, an mmap bump allocator,
@@ -26,7 +31,9 @@ text/value objects, structs/enums, `Result`/`Option`, lists and arrays,
 `Map`/`Set`-style maps, f64 arithmetic and formatting, closures, threads,
 process execution, loopback sockets, fstrings, contracts
 (`requires`/`ensures`/`old`), filesystem capability scopes, and a
-test/property harness for `ceru test`.
+test/property harness for `ceru test`. The bootstrap compiler itself is built
+this way, and `bootstrap/bootstrap.sh` compares the resulting ELF binaries
+byte-for-byte.
 
 ```bash
 python3 tests/cfree/run_gate.py      # milestone 1: hello
@@ -63,8 +70,8 @@ dependency without reloading it, and calls an IFUNC-resolved function returning
 IFUNC resolvers, so glibc allocation is not yet initialized. Remaining limits:
 no symbol versioning, hash-only (not full-path) soname dedup, glibc
 initialization, pure-Cerulean GTK/VLC bindings, multi-module constants and
-foreign blocks, and the self-hosted machine-code fixpoint. Foreign blocks with
-inline C still fall back to the LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
+foreign blocks. Foreign blocks with inline C still fall back to the legacy
+LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
 threads use clone/futex with synchronous scope joins; sockets accept loopback
 `host:port` endpoints and return one read per `read_text`; process execution
 runs an absolute program path with inherited environment; float formatting
@@ -73,57 +80,58 @@ prints at most nine fractional digits.
 The bootstrap chain is:
 
 ```text
-Python reference implementation (stage 0)
-        │  builds bootstrap/src/main.ceru with the C backend
+stage 0: checked-in self-hosted seed (or installed seed / legacy fallback)
+        │  builds bootstrap/src/main.ceru with --backend machine
         ▼
-stage 1: ceru-self binary
-        │  builds bootstrap/src/main.ceru with itself (--link-c)
+stage 1: C-free static x86-64 ELF compiler
+        │  builds bootstrap/src/main.ceru with --backend machine
         ▼
-stage 2: ceru-self binary
-        │  rebuilds the same sources (--link-c)
+stage 2: C-free static x86-64 ELF compiler
+        │  rebuilds the same sources with --backend machine
         ▼
-stage 3: ceru-self binary
-stage2.c == stage3.c (fixpoint evidence)
+stage 3: C-free static x86-64 ELF compiler
+stage2 == stage3 (byte-identical ELF fixpoint evidence)
 ```
 
-`stage2.c` and `stage3.c` must be byte-identical for the same source, flags,
-runtime, and host toolchain; both are emitted by the new compiler generation.
-The script checks that and then uses stage 3 to compile and run test programs.
+No C source or C runtime participates in stages 1-3. The script verifies the
+stage2/stage3 binary fixpoint, rejects emitted C files, and uses stage 3 to
+compile and run the feature fixture and negative checker fixtures.
 
 ## Commands
 
 From the repository root:
 
 ```bash
-# Build stage 0 -> stage 1 -> stage 2, verify the fixpoint, and install the
-# self-hosted binary. Stage 0 prefers the installed self-hosted seed; the
-# legacy first-generation compiler is the fallback when no seed exists.
+# Build stage 0 -> stage 1 -> stage 2 -> stage 3, verify the C-free ELF
+# fixpoint, and install the self-hosted binary.
 bootstrap/bootstrap.sh
 
-# Check a program with the installed self-hosted compiler.
+# Check/run/test with the installed C-free self-hosted compiler.
 ./ceru check examples/hello.ceru
+./ceru run examples/hello.ceru
+./ceru test examples/contracts.ceru --out build/bootstrap/contracts
+./ceru verify examples
 
-# Emit C, emit LLVM IR, or build a native executable (LLVM by default).
-./build/bootstrap/ceru-self0 emit examples/hello.ceru --out build/bootstrap/hello.c
+# Build a static C-free x86-64 ELF with the machine backend.
+./build/bootstrap/ceru-self0 build examples/hello.ceru --backend machine --out build/bootstrap/hello
+./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --backend machine --out build/bootstrap/stage1
+./build/bootstrap/stage1 build bootstrap/src/main.ceru --backend machine --out build/bootstrap/stage2
+cmp build/bootstrap/stage1 build/bootstrap/stage2
+
+# Retained legacy backends (for cross-platform/foreign forms outside the
+# machine subset); these use the checked-in C runtime/toolchain.
+./build/bootstrap/ceru-self0 build examples/hello.ceru --backend c --out build/bootstrap/hello-c
 ./build/bootstrap/ceru-self0 build examples/hello.ceru --emit llvm --out build/bootstrap/hello.ll
-./build/bootstrap/ceru-self0 build examples/hello.ceru --out build/bootstrap/hello
-./build/bootstrap/ceru-self0 run examples/hello.ceru
-./build/bootstrap/ceru-self0 test examples/contracts.ceru --out build/bootstrap/contracts
-./build/bootstrap/ceru-self0 build examples/hello.ceru --out build/bootstrap/hello-c --link-c
 ./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio --link-c
 ./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc --link-c
-
-# Rebuild the compiler with itself and verify the C fixpoint. The compiler
-# itself uses host services, so self-builds pass --link-c.
-./build/bootstrap/ceru-self0 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage1 --link-c
-./build/bootstrap/stage1 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage2 --link-c
-./build/bootstrap/stage2 build bootstrap/src/main.ceru --backend c --out build/bootstrap/stage3 --link-c
-cmp build/bootstrap/stage2.c build/bootstrap/stage3.c
 ```
 
-The fixpoint is defined on the C backend, so the stage builds pass `--backend c`
-explicitly. Programs that use foreign modules, pthreads, sockets, or process
-pipes are rejected in freestanding mode with a diagnostic that names `--link-c`.
+The fixpoint is defined on the machine backend: stage builds pass
+`--backend machine`, produce no C source, and stage2 and stage3 ELF bytes must
+match. Programs with foreign modules, pthreads, sockets, or process pipes are
+supported directly by the machine runtime; forms outside its subset fall back
+to the retained LLVM/C pipeline or use `--backend machine` to report the
+subset diagnostic.
 
 The full script builds and checks the fixpoint, then installs the stage-3
 binary as `bootstrap/build/ceru-self` and mirrors it to
@@ -142,9 +150,10 @@ The installed compiler can be invoked directly:
 
 `./ceru` executes the installed self-hosted binary for every command; the
 Python implementation is not on the product path. The legacy compiler remains
-available as the stage-0 seed and parity oracle through
-`python3 legacy/ceru`. `bootstrap/bootstrap.sh` uses it for stage 0 when it is
-present, or the installed self-hosted binary otherwise.
+available as a stage-0 seed and parity oracle through `python3 legacy/ceru`.
+`bootstrap/bootstrap.sh` prefers the checked-in self-hosted seed at
+`bootstrap/build/ceru-self`, then the installed `build/selfhost/ceru-self`, and
+uses the legacy Python compiler only when neither seed exists.
 
 ```bash
 ./ceru check examples/hello.ceru          # self-hosted compiler
@@ -173,10 +182,11 @@ The bootstrap profile (`B0`) supports:
 - directory entries containing several modules and application `src/` trees;
 - native `run` and `test` commands, including deterministic property sampling
   and native `FakeFs`;
-- a self-hosted textual LLVM IR backend: `build`/`run` emit IR, assemble it
-  with `llc`, and link the runtime plus foreign C/C++ objects with the host
-  toolchain; `--emit llvm` writes the IR. The C backend remains available with
-  `--backend c`. Programs without a `main` are rejected with `E0806`; inline
+- a self-contained C-free x86-64 Linux machine backend used by default for
+  `build`/`run`/`test`, emitting static ELFs with direct syscalls; the textual
+  LLVM IR backend and portable C backend remain available with `--backend
+  llvm`/`--backend c` for cross-platform or foreign forms outside the machine
+  subset. Programs without a `main` are rejected with `E0806`; inline
   assembly, Rust/assembly foreign modules, and other non-C/C++ foreign ABIs are
   rejected with `E0809`, matching the reference LLVM backend;
 - a JSON-RPC `agent` subset with `check`, `verify`, `valid_next`, `capabilities`, and `context` methods and JSONL responses;
@@ -228,23 +238,26 @@ prove; those remain the reference implementation's responsibility.
 ## Memory and output bounds
 
 The dynamic runtime allocates without a general collector, so peak memory is
-proportional to source size and AST shape. Checking the bootstrap compiler peaks at roughly 0.8 GB RSS; emitting C peaks
-at roughly 1.3 GB RSS in the development environment. Compiling the GUI and
-VLC applications peaks below 0.2 GB RSS. Diagnostics are capped at 200 entries, and every
-parser loop has a progress guard. If you run the bootstrap in a constrained
-environment, cap virtual memory:
+proportional to source size and AST shape. Checking the bootstrap compiler peaks
+at roughly 0.4 GB RSS; emitting the compiler's C-free static ELF peaks at
+roughly 1.0 GB RSS in the development environment. The C-free compiler image is
+about 4.5 MB with a 4 MiB code region. Legacy C emission peaks at roughly
+1.3 GB RSS. Diagnostics are capped at 200 entries, and every parser loop has a
+progress guard. If you run the bootstrap in a constrained environment, cap
+virtual memory:
 
 ```bash
-(ulimit -v 1600000; bootstrap/bootstrap.sh)
+(ulimit -v 2000000; bootstrap/bootstrap.sh)
 ```
 
 ## Tests
 
 `bootstrap/tests/` contains positive feature programs and negative checker
-fixtures. `legacy/compiler/tests/test_bootstrap.py` builds the compiler, verifies the
-fixpoint, compiles/runs the feature fixture with stage 2, checks C FFI, and
-asserts the negative fixtures and unsupported foreign ABIs fail with the
-expected catalog codes.
+fixtures. `tests/test_selfhost.py` drives the installed C-free compiler through
+check/fmt/run/test/verify, verifies the static ELF fixpoint and no-libc/no-C-runtime
+properties, and runs all four `tests/cfree` gates. The retained
+`legacy/compiler/tests/test_bootstrap.py` checks the historical C-backend
+bootstrap profile and negative fixtures.
 
 `benchmark/native/` is the comprehensive Cerulean-only suite: ten standardized
 Computer Language Benchmarks Game tasks, nine systems kernels, and three
@@ -253,7 +266,7 @@ report is [`../benchmark/native/results/latest.md`](../benchmark/native/results/
 `benchmark/comparative/` runs the same 19 workloads against the ten major
 general-purpose languages plus Cerulean. Its checked-in result is
 [`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md);
-the self-hosted C backend is roughly 28–34x slower than Rust/C++/C/Go on the
+the self-hosted bootstrap backends are roughly 28–34x slower than Rust/C++/C/Go on the
 geometric mean, so this bootstrap profile is not a native-performance claim.
 `benchmark/compiler/` separately measures check, emit, examples, application
 builds, tests, runtime kernels, and the stage-1/stage-2 fixpoint; see

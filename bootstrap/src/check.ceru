@@ -1754,50 +1754,54 @@ fn active_borrow(st: State, parent: Text, line: usize) -> bool {
     return false;
 }
 
-fn find_last_use_ex(e: ast.Ex, name: Text, best: inout usize) {
+fn find_last_use_ex(e: ast.Ex, name: Text, best: usize) -> usize {
+    var found = best;
     if (e.kind == "path" && e.names.len() > 0 && (e.names.get(0) ?? "") == name) {
-        if (e.line > best) {
-            best = e.line;
+        if (e.line > found) {
+            found = e.line;
         }
     }
     for (kid in e.kids) {
-        find_last_use_ex(kid, name, inout best);
+        found = find_last_use_ex(kid, name, found);
     }
     for (arg in e.args) {
-        find_last_use_ex(arg, name, inout best);
+        found = find_last_use_ex(arg, name, found);
     }
     for (hole in e.holes) {
-        find_last_use_ex(hole, name, inout best);
+        found = find_last_use_ex(hole, name, found);
     }
     for (arm in e.arms) {
-        find_last_use_ex(arm.guard, name, inout best);
-        find_last_use_ex(arm.body, name, inout best);
+        found = find_last_use_ex(arm.guard, name, found);
+        found = find_last_use_ex(arm.body, name, found);
     }
     for (item in e.stmts) {
-        find_last_use_stmt(item, name, inout best);
+        found = find_last_use_stmt(item, name, found);
     }
+    return found;
 }
 
-fn find_last_use_stmt(stmt: ast.St, name: Text, best: inout usize) {
-    find_last_use_ex(stmt.expr, name, inout best);
-    find_last_use_ex(stmt.init, name, inout best);
-    find_last_use_ex(stmt.target, name, inout best);
-    find_last_use_ex(stmt.value, name, inout best);
-    find_last_use_ex(stmt.iter, name, inout best);
-    find_last_use_ex(stmt.cond, name, inout best);
-    find_last_use_ex(stmt.tail, name, inout best);
+fn find_last_use_stmt(stmt: ast.St, name: Text, best: usize) -> usize {
+    var found = best;
+    found = find_last_use_ex(stmt.expr, name, found);
+    found = find_last_use_ex(stmt.init, name, found);
+    found = find_last_use_ex(stmt.target, name, found);
+    found = find_last_use_ex(stmt.value, name, found);
+    found = find_last_use_ex(stmt.iter, name, found);
+    found = find_last_use_ex(stmt.cond, name, found);
+    found = find_last_use_ex(stmt.tail, name, found);
     for (item in stmt.body) {
-        find_last_use_stmt(item, name, inout best);
+        found = find_last_use_stmt(item, name, found);
     }
     for (item in stmt.other) {
-        find_last_use_stmt(item, name, inout best);
+        found = find_last_use_stmt(item, name, found);
     }
+    return found;
 }
 
 fn last_use_line(body: List[ast.St], name: Text) -> usize {
     var best: usize = 0;
     for (stmt in body) {
-        find_last_use_stmt(stmt, name, inout best);
+        best = find_last_use_stmt(stmt, name, best);
     }
     return best;
 }

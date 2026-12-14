@@ -8,7 +8,8 @@ reference compiler and compares the observable compiler contract:
   line, column, and structured fixes; schema-validated when jsonschema is
   installed)
 - fmt --check: exit status; fmt: resulting bytes
-- run/build: program stdout and exit status (C backend)
+- run/build: program stdout and exit status (self-hosted machine backend vs
+  legacy C backend)
 - test: pass/fail output with generated property seeds normalized
 - verify: the complete `cerulean.verify.v1` document (checks, tests, diagnostics)
 
@@ -192,10 +193,7 @@ class Parity:
 
     def compare_run(self, case: dict) -> list[str]:
         mine_out = self.work_path(case["name"], "-self")
-        mine_args = ["run", case["file"], "--backend", "c"]
-        if case.get("link_c"):
-            mine_args.append("--link-c")
-        mine_args.extend(["--out", mine_out])
+        mine_args = ["run", case["file"], "--out", mine_out]
         mine = self.self_run(mine_args)
         theirs = self.oracle(["run", case["file"], "--backend", "c"])
         problems = []
@@ -285,7 +283,7 @@ class Parity:
         mine_bin = self.work_path(case["name"], "-self")
         theirs_bin = self.work_path(case["name"], "-oracle")
         mine = self.self_run(
-            ["build", case["file"], "--backend", "c", "--out", mine_bin]
+            ["build", case["file"], "--out", mine_bin]
         )
         theirs = self.oracle(
             ["build", case["file"], "--backend", "c", "--out", theirs_bin]
