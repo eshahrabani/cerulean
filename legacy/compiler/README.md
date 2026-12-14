@@ -128,7 +128,7 @@ following observed support, not full conformance:
 | 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
 | 5 — build/determinism | Partial: LLVM IR/C/WASM generation, deterministic generated artifacts, source/artifact/runtime hashes, manifests, manifest/lockfile dependency graphs, and reproducible `build --repro` comparisons. The WASM backend supports the checked core subset; the manifest resolver is local/content-addressed with no registry fetching or incremental cache. |
 | 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, the proof-carrying trust commands, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic; the trust commands are reference-only and are not in the self-hosted agent loop. |
-| 7 — ecosystem/media | Partial: source-first stdlib, ten-language process interop tests, media bindings, and a checked-in LLVM/C VLC-style app. Requires libvlc for playback; external toolchains are host prerequisites. |
+| 7 — ecosystem/media | Partial: pure source-first stdlib, ten-language process interop tests, pure software media model, and checked-in pure Cerulean GUI/media applications. External-language toolchains are host prerequisites for the interop tests. |
 
 Other known deviations:
 
@@ -161,11 +161,11 @@ Other known deviations:
   `ceru run` still defaults to the interpreter;
   use `ceru run --native` to exercise the generated executable.
 - The source standard library lives under `stdlib/src/std/`. It includes core
-  utilities, math, text, collections, sorting, encoding, paths, IO/FS, time,
-  randomness, environment/args, processes, JSON, logging, testing, and GTK4
-  GUI bindings. The product examples under `examples/` are pure Cerulean
-  software-rendered applications built through the self-hosted machine
-  backend.
+  utilities, pure math, text, collections, sorting, encoding, paths, IO/FS,
+  time, randomness, environment/args, processes, JSON, logging, testing,
+  interop, a pure software media model, and a pure software GUI canvas/PNG
+  writer. The standard library and product examples are pure Cerulean without
+  foreign bindings or external runtime dependencies.
 
 ## Self-hosting bootstrap
 
@@ -178,7 +178,7 @@ recursive-descent/Pratt parser, name/arity/mutability/basic-type checker,
 module and directory loader, C emitter over the checked-in dynamic runtime,
 closures, C/C++ FFI, link discovery, and native run/test harnesses. It
 compiles its own sources plus `std.collections`, `std.path`, `std.text`, `std.json`, and the compiler's `fmt` module,
-builds the native GTK4/VLC applications and the supported examples, and serves
+builds the pure Cerulean software GUI/media applications and the supported examples, and serves
 the JSON-RPC `check` method over `agent`.
 
 ```bash
@@ -223,9 +223,9 @@ execution, property shrinking, C and C++ FFI, LLVM and C native executable build
 CLI JSON, diagnostics/verify schema validation, fixing, context, caps, audit,
 build determinism, LLVM IR/native execution and differential C/LLVM output,
 standard-library behavior, ten-language process interop, VLC media
-playback/screenshot tests, GTK4 GUI build/self-test, agent RPC, and
-checkpoint/restore. The GUI and stdlib tests are skipped when their host
-libraries are unavailable.
+playback/screenshot tests, software GUI build/self-test, agent RPC, and
+checkpoint/restore. The historical GTK GUI skip remains when GTK4 is
+unavailable; the standard library itself has no host library prerequisites.
 
 `jsonschema` and `referencing` are used by tests when available; they are not
 runtime dependencies. Benchmarks live under [`../benchmark/`](../benchmark/):
@@ -241,9 +241,10 @@ native-performance claim.
 
 ## Standard library and native backends
 
-`stdlib/src/std/` is loaded on demand when a source imports `std.*`. `std.gui` links GTK4/Cairo through `pkg-config`; `std.media` loads the host
-libvlc codec engine; `std.math` links `libm`. Native
-foreign modules declare includes and link names in their `foreign` block. The
+`stdlib/src/std/` is loaded on demand when a source imports `std.*`. The
+standard library is pure Cerulean: `std.math`, `std.gui`, and `std.media`
+contain no foreign blocks, inline C, or linker libraries. Native foreign
+modules declare includes and link names in their `foreign` block. The
 LLVM backend emits one textual module, assembles it with `llc`
 (`-relocation-model=pic`), compiles the runtime and foreign C/C++ units with
 the host toolchain, and links the final executable. `--emit llvm` exposes the

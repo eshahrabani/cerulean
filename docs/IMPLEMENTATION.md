@@ -6,7 +6,7 @@ This document is an informative plan for building a Cerulean compiler and toolch
 
 The repository contains the v0.1 specification, machine-readable grammar, diagnostics schema/catalog, conformance requirements, illustrative examples, a self-hosted compiler under `bootstrap/`, and the retained first-generation Python implementation under `legacy/compiler/`.
 
-The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, and GTK4 GUI bindings. `examples/gui_studio/` is a high-complexity native desktop application written in Cerulean. WASM code generation for the core subset, manifest/lockfile resolution, a linear-arithmetic contract prover, and pthread-backed native task scopes are implemented. Remaining work includes the full agent/LSP surface, WASM coverage for aggregates/foreign modules, and broader solver coverage. See `compiler/README.md` for the supported subset and deviations.
+The implementation is a working vertical slice: programs parse, format, type-check, ownership-check, capability-check, elaborate contracts, run tests/properties, execute through a typed-AST interpreter, and build standalone native executables through a textual **LLVM IR** backend (`llc` + host linker) with a portable C backend as an oracle. C and C++ foreign blocks compile with the host toolchain. A pure Cerulean source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, JSON, logging, testing, interop, software media, and a software GUI canvas/PNG writer without foreign bindings or external runtime dependencies. `examples/gui_studio/` is a pure Cerulean software-rendered desktop dashboard. WASM code generation for the core subset, manifest/lockfile resolution, a linear-arithmetic contract prover, and pthread-backed native task scopes are implemented. Remaining work includes the full agent/LSP surface, WASM coverage for aggregates/foreign modules, and broader solver coverage. See `compiler/README.md` for the supported subset and deviations.
 
 ## 2. Recommended implementation language
 
@@ -427,7 +427,7 @@ profile, not evidence for Levels 0–7.
 - The README no longer says “no compiler”; it links to the implementation and conformance results.
 
 Current bring-up status: front end, checker, interpreter, LLVM IR/C/WASM
-backends, C/C++ FFI, source standard library, GTK4 desktop example, tests,
+backends, C/C++ FFI, pure source standard library, software-rendered examples, tests,
 schema-shaped diagnostics/verify reports, manifest/lockfile resolution,
 SMT-style contract proving, native pthread task scopes, a Cerulean-only
 comprehensive benchmark suite (ten Benchmarks Game tasks, systems workloads,

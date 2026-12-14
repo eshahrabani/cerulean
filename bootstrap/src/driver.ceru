@@ -107,6 +107,19 @@ fn find_entry(prog: ast.Program) -> Text {
     return found;
 }
 
+fn module_path_under(root: Text, file: Text) -> Text {
+    let prefix = f"{root}/";
+    if (root != "" && file.starts_with(prefix)) {
+        let relative = text.suffix_from(file, prefix.len());
+        var trimmed = relative;
+        if (trimmed.ends_with(".ceru")) {
+            trimmed = text.prefix(trimmed, trimmed.len() - 5);
+        }
+        return text.replace(trimmed, "/", ".");
+    }
+    return text.replace(path.stem(file), "-", "_");
+}
+
 fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text) -> Text {
     let proc_output = match (caps.proc.run("find", [entry, "-name", "*.ceru", "-type", "f"])) {
         Ok(value) => value,
@@ -125,7 +138,7 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
         if (file == "") {
             continue;
         }
-        let stem = text.replace(path.stem(file), "-", "_");
+        let stem = module_path_under(l.root, file);
         let loaded = load_file(inout l, caps, inout ctx, file, stem);
         if (loaded != "") {
             loaded_any = loaded;
@@ -137,8 +150,7 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
     }
     let entry_module = find_entry(l.prog);
     if (entry_module == "") {
-        diag.error(inout ctx, "E0101", f"no `main` function in `{entry}`", entry, 0, 0, 0, 0);
-        return "";
+        return loaded_any;
     }
     return entry_module;
 }
@@ -146,6 +158,9 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
 pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.Program {
     var root = path.dirname(entry);
     var expected = text.replace(path.stem(entry), "-", "_");
+    if (entry.ends_with(".ceru") && stdlib != "") {
+        expected = module_path_under(f"{stdlib}/src", entry);
+    }
     var file = entry;
     var directory = false;
     if (!entry.ends_with(".ceru")) {
@@ -171,6 +186,9 @@ pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.P
             directory = true;
             root = f"{entry}/src";
             expected = "";
+            if (stdlib != "" && entry == stdlib) {
+                root = f"{stdlib}/src";
+            }
         } else {
             file = probe;
             if (probe == main_src) {

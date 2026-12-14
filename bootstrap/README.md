@@ -69,9 +69,8 @@ dependency without reloading it, and calls an IFUNC-resolved function returning
 42. Objects that need `ld-linux` (for example glibc) still skip constructors and
 IFUNC resolvers, so glibc allocation is not yet initialized. Remaining limits:
 no symbol versioning, hash-only (not full-path) soname dedup, glibc
-initialization, pure-Cerulean replacements for the stdlib GUI/media bindings, multi-module constants and
-foreign blocks. Foreign blocks with inline C still fall back to the legacy
-LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
+initialization, and foreign blocks with inline C, which still fall back to the
+legacy LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
 threads use clone/futex with synchronous scope joins; sockets accept loopback
 `host:port` endpoints and return one read per `read_text`; process execution
 runs an absolute program path with inherited environment; float formatting

@@ -1,8 +1,8 @@
 module std.interop;
 
-// Process-level foreign interop.  Compiled-language shims can expose a C ABI
-// through `foreign` blocks; this module is the uniform path for interpreters
-// and toolchains that are best invoked as binaries.
+// Process-level interoperability through the explicit `Proc` capability.
+// Programs and interpreters are invoked as binaries with explicit arguments;
+// no native ABI or host codec/runtime binding is embedded in this module.
 pub fn call(proc: Proc, program: Text, args: [Text]) -> Result[Output, ProcError] {
     return proc.run(program, args);
 }

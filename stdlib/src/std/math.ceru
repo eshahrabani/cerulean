@@ -1,117 +1,334 @@
 module std.math;
 
-foreign "c" math {
-    include "math.h";
-    link "m";
-    pub fn ceru_math_sqrt(x: f64) -> f64;
-    pub fn ceru_math_pow(x: f64, y: f64) -> f64;
-    pub fn ceru_math_sin(x: f64) -> f64;
-    pub fn ceru_math_cos(x: f64) -> f64;
-    pub fn ceru_math_tan(x: f64) -> f64;
-    pub fn ceru_math_atan2(y: f64, x: f64) -> f64;
-    pub fn ceru_math_exp(x: f64) -> f64;
-    pub fn ceru_math_log(x: f64) -> f64;
-    pub fn ceru_math_floor(x: f64) -> f64;
-    pub fn ceru_math_ceil(x: f64) -> f64;
-    pub fn ceru_math_round(x: f64) -> f64;
-    pub fn ceru_math_hypot(x: f64, y: f64) -> f64;
-    code C
-    #include <math.h>
-    double ceru_math_sqrt(double x) { return sqrt(x); }
-    double ceru_math_pow(double x, double y) { return pow(x, y); }
-    double ceru_math_sin(double x) { return sin(x); }
-    double ceru_math_cos(double x) { return cos(x); }
-    double ceru_math_tan(double x) { return tan(x); }
-    double ceru_math_atan2(double y, double x) { return atan2(y, x); }
-    double ceru_math_exp(double x) { return exp(x); }
-    double ceru_math_log(double x) { return log(x); }
-    double ceru_math_floor(double x) { return floor(x); }
-    double ceru_math_ceil(double x) { return ceil(x); }
-    double ceru_math_round(double x) { return round(x); }
-    double ceru_math_hypot(double x, double y) { return hypot(x, y); }
-    end C
-}
-
+// Pure Cerulean floating-point math.  Transcendental functions use bounded
+// range reduction and polynomial methods without native bindings or a host
+// math runtime.
 pub const PI: f64 = 3.141592653589793;
 
 pub const TAU: f64 = 6.283185307179586;
 
 pub const E: f64 = 2.718281828459045;
 
+const LN2: f64 = 0.6931471805599453;
+
+fn to_f64(value: i64) -> f64 {
+    return match (value as? f64) {
+        Some(converted) => converted,
+        None => 0.0,
+    };
+}
+
+fn abs_f64(value: f64) -> f64 {
+    if (value < 0.0) {
+        return -value;
+    }
+    return value;
+}
+
+pub fn floor(x: f64) -> f64 {
+    let truncated = match (x as? i64) {
+        Some(value) => to_f64(value),
+        None => x,
+    };
+    if (x < 0.0 && truncated > x) {
+        return truncated - 1.0;
+    }
+    return truncated;
+}
+
+pub fn ceil(x: f64) -> f64 {
+    let truncated = match (x as? i64) {
+        Some(value) => to_f64(value),
+        None => x,
+    };
+    if (x > 0.0 && truncated < x) {
+        return truncated + 1.0;
+    }
+    return truncated;
+}
+
+pub fn round(x: f64) -> f64 {
+    if (x >= 0.0) {
+        return floor(x + 0.5);
+    }
+    return ceil(x - 0.5);
+}
+
 pub fn sqrt(x: f64) -> f64
   requires x >= 0.0
 {
-    unsafe "ceru_math_sqrt is recorded as total for non-negative finite inputs" {
-        return math.ceru_math_sqrt(x);
+    if (x == 0.0) {
+        return 0.0;
     }
+    var mantissa = x;
+    var scale = 1.0;
+    while (mantissa >= 4.0) {
+        mantissa /= 4.0;
+        scale *= 2.0;
+    }
+    while (mantissa < 0.25) {
+        mantissa *= 4.0;
+        scale *= 0.5;
+    }
+    var estimate = if (mantissa >= 1.0) {
+        mantissa
+    } else {
+        1.0
+    };
+    var iteration: usize = 0;
+    while (iteration < 32) {
+        estimate = (estimate + mantissa / estimate) / 2.0;
+        iteration += 1;
+    }
+    return estimate * scale;
 }
 
-pub fn pow(x: f64, y: f64) -> f64 {
-    unsafe "ceru_math_pow follows the C math library's documented domain" {
-        return math.ceru_math_pow(x, y);
+fn scale_pow2(value: f64, exponent: i64) -> f64 {
+    var power = exponent;
+    var base = 2.0;
+    if (power < 0) {
+        power = -power;
+        base = 0.5;
     }
-}
-
-pub fn sin(x: f64) -> f64 {
-    unsafe "ceru_math_sin has no pointer arguments" {
-        return math.ceru_math_sin(x);
+    var scale = 1.0;
+    while (power > 0) {
+        if (power % 2 == 1) {
+            scale *= base;
+        }
+        base *= base;
+        power /= 2;
     }
-}
-
-pub fn cos(x: f64) -> f64 {
-    unsafe "ceru_math_cos has no pointer arguments" {
-        return math.ceru_math_cos(x);
-    }
-}
-
-pub fn tan(x: f64) -> f64 {
-    unsafe "ceru_math_tan has no pointer arguments" {
-        return math.ceru_math_tan(x);
-    }
-}
-
-pub fn atan2(y: f64, x: f64) -> f64 {
-    unsafe "ceru_math_atan2 has no pointer arguments" {
-        return math.ceru_math_atan2(y, x);
-    }
+    return value * scale;
 }
 
 pub fn exp(x: f64) -> f64 {
-    unsafe "ceru_math_exp has no pointer arguments" {
-        return math.ceru_math_exp(x);
+    let parts = round(x / LN2);
+    let exponent = match (parts as? i64) {
+        Some(value) => value,
+        None => 0i64,
+    };
+    let reduced = x - to_f64(exponent) * LN2;
+    var term = 1.0;
+    var total = 1.0;
+    var n: i64 = 1;
+    while (n <= 32) {
+        term = term * reduced / to_f64(n);
+        total += term;
+        n += 1;
     }
+    return scale_pow2(total, exponent);
 }
 
 pub fn log(x: f64) -> f64
   requires x > 0.0
 {
-    unsafe "ceru_math_log has no pointer arguments" {
-        return math.ceru_math_log(x);
+    var mantissa = x;
+    var exponent: i64 = 0;
+    while (mantissa >= 2.0) {
+        mantissa /= 2.0;
+        exponent += 1;
     }
+    while (mantissa < 1.0) {
+        mantissa *= 2.0;
+        exponent -= 1;
+    }
+    let z = (mantissa - 1.0) / (mantissa + 1.0);
+    let z2 = z * z;
+    var term = z;
+    var total = z;
+    var denominator: i64 = 3;
+    while (denominator <= 81) {
+        term *= z2;
+        total += term / to_f64(denominator);
+        denominator += 2;
+    }
+    return to_f64(exponent) * LN2 + 2.0 * total;
 }
 
-pub fn floor(x: f64) -> f64 {
-    unsafe "ceru_math_floor has no pointer arguments" {
-        return math.ceru_math_floor(x);
+fn reduce_angle(x: f64) -> f64 {
+    let turns_value = round(x / TAU);
+    let turns = match (turns_value as? i64) {
+        Some(value) => value,
+        None => 0i64,
+    };
+    var reduced = x - to_f64(turns) * TAU;
+    while (reduced > PI) {
+        reduced -= TAU;
     }
+    while (reduced < -PI) {
+        reduced += TAU;
+    }
+    return reduced;
 }
 
-pub fn ceil(x: f64) -> f64 {
-    unsafe "ceru_math_ceil has no pointer arguments" {
-        return math.ceru_math_ceil(x);
+fn sin_reduced(x: f64) -> f64 {
+    let square = x * x;
+    var term = x;
+    var total = x;
+    var n: i64 = 3;
+    var subtract = true;
+    while (n <= 41) {
+        term = term * square / (to_f64(n) * to_f64(n - 1));
+        if (subtract) {
+            total -= term;
+        } else {
+            total += term;
+        }
+        subtract = !subtract;
+        n += 2;
     }
+    return total;
 }
 
-pub fn round(x: f64) -> f64 {
-    unsafe "ceru_math_round has no pointer arguments" {
-        return math.ceru_math_round(x);
+fn cos_reduced(x: f64) -> f64 {
+    let square = x * x;
+    var term = 1.0;
+    var total = 1.0;
+    var n: i64 = 2;
+    var subtract = true;
+    while (n <= 42) {
+        term = term * square / (to_f64(n) * to_f64(n - 1));
+        if (subtract) {
+            total -= term;
+        } else {
+            total += term;
+        }
+        subtract = !subtract;
+        n += 2;
     }
+    return total;
+}
+
+pub fn sin(x: f64) -> f64 {
+    return sin_reduced(reduce_angle(x));
+}
+
+pub fn cos(x: f64) -> f64 {
+    return cos_reduced(reduce_angle(x));
+}
+
+pub fn tan(x: f64) -> f64 {
+    return sin(x) / cos(x);
+}
+
+pub fn atan(x: f64) -> f64 {
+    if (x == 0.0) {
+        return 0.0;
+    }
+    if (x < 0.0) {
+        return -atan(-x);
+    }
+    if (x > 1.0) {
+        return PI / 2.0 - atan(1.0 / x);
+    }
+    if (x > 0.4142135623730951) {
+        return PI / 4.0 + atan((x - 1.0) / (x + 1.0));
+    }
+    let square = x * x;
+    var term = x;
+    var total = x;
+    var denominator: i64 = 3;
+    var subtract = true;
+    while (denominator <= 81) {
+        term *= square;
+        if (subtract) {
+            total -= term / to_f64(denominator);
+        } else {
+            total += term / to_f64(denominator);
+        }
+        subtract = !subtract;
+        denominator += 2;
+    }
+    return total;
+}
+
+pub fn atan2(y: f64, x: f64) -> f64 {
+    if (x > 0.0) {
+        return atan(y / x);
+    }
+    if (x < 0.0) {
+        if (y >= 0.0) {
+            return atan(y / x) + PI;
+        }
+        return atan(y / x) - PI;
+    }
+    if (y > 0.0) {
+        return PI / 2.0;
+    }
+    if (y < 0.0) {
+        return -PI / 2.0;
+    }
+    return 0.0;
+}
+
+fn pow_integer(base: f64, exponent: i64) -> f64 {
+    var power = exponent;
+    var value = base;
+    var result = 1.0;
+    while (power > 0) {
+        if (power % 2 == 1) {
+            result *= value;
+        }
+        value *= value;
+        power /= 2;
+    }
+    return result;
+}
+
+pub fn pow(x: f64, y: f64) -> f64 {
+    if (y == 0.0) {
+        return 1.0;
+    }
+    let integer_part = y as? i64;
+    match (integer_part) {
+        Some(value) => {
+            if (to_f64(value) == y) {
+                if (value == 1) {
+                    return x;
+                }
+                if (value == 2) {
+                    return x * x;
+                }
+                if (value > 0) {
+                    return pow_integer(x, value);
+                }
+                if (value == -1) {
+                    return 1.0 / x;
+                }
+                return 1.0 / pow_integer(x, -value);
+            }
+        },
+        None => {
+        },
+    }
+    if (y == 0.5) {
+        return sqrt(x);
+    }
+    if (y == -0.5) {
+        return 1.0 / sqrt(x);
+    }
+    if (x < 0.0) {
+        return 0.0;
+    }
+    if (x == 0.0) {
+        return 0.0;
+    }
+    return exp(y * log(x));
 }
 
 pub fn hypot(x: f64, y: f64) -> f64 {
-    unsafe "ceru_math_hypot has no pointer arguments" {
-        return math.ceru_math_hypot(x, y);
+    var large = abs_f64(x);
+    var small = abs_f64(y);
+    if (small > large) {
+        let temporary = large;
+        large = small;
+        small = temporary;
     }
+    if (large == 0.0) {
+        return 0.0;
+    }
+    let ratio = small / large;
+    return large * sqrt(1.0 + ratio * ratio);
 }
 
 pub fn abs_i64(x: i64) -> i64 {

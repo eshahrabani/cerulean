@@ -167,12 +167,7 @@ class StandardLibraryTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
-    def test_stdlib_foreign_boundary_is_bindings_only(self):
-        allowed = {
-            "math.ceru": {"math"},
-            "gui.ceru": {"gtk"},
-            "media.ceru": {"vlc"},
-        }
+    def test_stdlib_is_pure_cerulean(self):
         modules = sorted((ROOT / "stdlib/src/std").glob("*.ceru"))
         self.assertGreaterEqual(len(modules), 21)
         for path in modules:
@@ -180,9 +175,10 @@ class StandardLibraryTests(unittest.TestCase):
             foreign = set(re.findall(r'foreign\s+"[^"]+"\s+([A-Za-z0-9_]+)', text))
             self.assertEqual(
                 foreign,
-                allowed.get(path.name, set()),
-                f"unexpected foreign application code in {path.name}",
+                set(),
+                f"unexpected foreign binding in {path.name}",
             )
+            self.assertNotIn("unsafe", text, f"unexpected unsafe block in {path.name}")
 
     def test_std_gui_builds_when_gtk4_is_installed(self):
         if not shutil.which("pkg-config"):

@@ -68,29 +68,29 @@ fn advance(parser: inout JsonParser) -> u8 {
     return byte;
 }
 
+fn push_utf8_byte(out: inout Bytes, value: u32) {
+    match (value as? u8) {
+        Some(byte) => out.push(byte),
+        None => {
+        },
+    }
+}
+
 fn push_utf8(out: inout Bytes, codepoint: u32) {
     if (codepoint <= 127u32) {
-        unsafe "JSON unicode escapes are range-checked to a single byte here" {
-            out.push(codepoint as! u8);
-        }
+        push_utf8_byte(inout out, codepoint);
     } else if (codepoint <= 2047u32) {
-        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
-            out.push((192u32 + (codepoint >> 6)) as! u8);
-            out.push((128u32 + (codepoint & 63u32)) as! u8);
-        }
+        push_utf8_byte(inout out, 192u32 + (codepoint >> 6));
+        push_utf8_byte(inout out, 128u32 + (codepoint & 63u32));
     } else if (codepoint <= 65535u32) {
-        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
-            out.push((224u32 + (codepoint >> 12)) as! u8);
-            out.push((128u32 + ((codepoint >> 6) & 63u32)) as! u8);
-            out.push((128u32 + (codepoint & 63u32)) as! u8);
-        }
+        push_utf8_byte(inout out, 224u32 + (codepoint >> 12));
+        push_utf8_byte(inout out, 128u32 + ((codepoint >> 6) & 63u32));
+        push_utf8_byte(inout out, 128u32 + (codepoint & 63u32));
     } else {
-        unsafe "UTF-8 continuation bytes are constructed from a bounded codepoint" {
-            out.push((240u32 + (codepoint >> 18)) as! u8);
-            out.push((128u32 + ((codepoint >> 12) & 63u32)) as! u8);
-            out.push((128u32 + ((codepoint >> 6) & 63u32)) as! u8);
-            out.push((128u32 + (codepoint & 63u32)) as! u8);
-        }
+        push_utf8_byte(inout out, 240u32 + (codepoint >> 18));
+        push_utf8_byte(inout out, 128u32 + ((codepoint >> 12) & 63u32));
+        push_utf8_byte(inout out, 128u32 + ((codepoint >> 6) & 63u32));
+        push_utf8_byte(inout out, 128u32 + (codepoint & 63u32));
     }
 }
 

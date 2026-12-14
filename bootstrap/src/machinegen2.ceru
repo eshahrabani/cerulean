@@ -8,7 +8,6 @@ module machinegen2;
 // literals are pointers to {len: i64, bytes} in the data segment. The
 // backend rejects constructs outside this slice so the driver can fall back
 // to another backend during development.
-
 import ast;
 
 struct Asm {
@@ -615,6 +614,12 @@ fn mov_r10b_rm_rdi(g: inout Asm) {
     a8(inout g, 0x17);
 }
 
+fn mov_r11b_rm_rdi(g: inout Asm) {
+    a8(inout g, 0x44);
+    a8(inout g, 0x8A);
+    a8(inout g, 0x1F);
+}
+
 fn mov_r10b_rm_rsi(g: inout Asm) {
     a8(inout g, 0x44);
     a8(inout g, 0x8A);
@@ -1040,6 +1045,30 @@ fn cap_method_type(ty: Text, op: Text) -> Text {
         if (op == "read_line") {
             return "Result[Text, IoError]";
         }
+        if (op == "read_all") {
+            return "Result[Bytes, IoError]";
+        }
+    }
+    if (ty == "Clock") {
+        if (op == "now") {
+            return "Instant";
+        }
+        if (op == "sleep") {
+            return "unit";
+        }
+    }
+    if (ty == "Rng") {
+        if (op == "next_u64") {
+            return "u64";
+        }
+    }
+    if (ty == "Env") {
+        if (op == "get") {
+            return "Option[Text]";
+        }
+        if (op == "scope") {
+            return "Env";
+        }
     }
     if (ty == "Args") {
         if (op == "get") {
@@ -1302,6 +1331,63 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
             mov_rr(inout g, 7, 0);
             call_label(inout g, "rt_conn_close");
             xor_rr(inout g, 0, 0);
+            return Ok(());
+        }
+    }
+    if (ty == "Clock") {
+        if (op == "now") {
+            call_label(inout g, "rt_clock_now");
+            return Ok(());
+        }
+        if (op == "sleep") {
+            if (args.len() != 1) {
+                return Err("machine2: Clock.sleep takes one duration");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rm_base(inout g, 7, 0, 0);
+            call_label(inout g, "rt_sleep_nanos");
+            xor_rr(inout g, 0, 0);
+            return Ok(());
+        }
+    }
+    if (ty == "Rng") {
+        if (op == "next_u64") {
+            call_label(inout g, "rt_rng_next");
+            return Ok(());
+        }
+    }
+    if (ty == "Env") {
+        if (op == "scope") {
+            return match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => Ok(()),
+                Err(error) => Err(error),
+            };
+        }
+        if (op == "get") {
+            if (args.len() != 1) {
+                return Err("machine2: Env.get takes one key");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rr(inout g, 7, 0);
+            call_label(inout g, "rt_env_get");
+            return Ok(());
+        }
+    }
+    if (ty == "Stdin") {
+        if (op == "read_all") {
+            call_label(inout g, "rt_stdin_read_all");
             return Ok(());
         }
     }
@@ -1647,6 +1733,12 @@ fn struct_field_index(mod: ast.Module, type_name: Text, field: Text) -> i64 {
         }
         return -1;
     }
+    if (type_name == "Duration" || type_name == "Instant") {
+        if (field == "nanos") {
+            return 0;
+        }
+        return -1;
+    }
     if (type_name == "Conn" || type_name == "Listener") {
         if (field == "fd") {
             return 0;
@@ -1680,6 +1772,12 @@ fn struct_field_type(mod: ast.Module, type_name: Text, field: Text) -> Text {
     if (type_name == "IoError" || type_name == "ParseError" || type_name == "ProcError" || type_name == "NetError") {
         if (field == "message") {
             return "Text";
+        }
+        return "";
+    }
+    if (type_name == "Duration" || type_name == "Instant") {
+        if (field == "nanos") {
+            return "u64";
         }
         return "";
     }
@@ -1895,6 +1993,9 @@ fn struct_field_count(mod: ast.Module, type_name: Text) -> i64 {
         return 3;
     }
     if (type_name == "IoError" || type_name == "ParseError" || type_name == "ProcError" || type_name == "NetError") {
+        return 1;
+    }
+    if (type_name == "Duration" || type_name == "Instant") {
         return 1;
     }
     if (type_name == "Conn" || type_name == "Listener") {
@@ -2114,7 +2215,11 @@ fn block_value_kind(mod: ast.Module, fn_name: Text, scope: Scope, block: ast.Ex)
             if (ty == "") {
                 ty = expr_kind(mod, fn_name, local, stmt.init);
             }
-            let name = if (stmt.name != "") { stmt.name } else { stmt.pat.text };
+            let name = if (stmt.name != "") {
+                stmt.name
+            } else {
+                stmt.pat.text
+            };
             local = scope_with(local, name, ty, 0);
         }
         i += 1;
@@ -4643,6 +4748,10 @@ fn emit_method_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
             call_label(inout g, "rt_stdin_read_line");
             return Ok(());
         }
+        if (method == "read_all") {
+            call_label(inout g, "rt_stdin_read_all");
+            return Ok(());
+        }
         return Err(f"machine2: unsupported Stdin method `{method}`");
     }
     if (recv_ty == "FakeFs" && method == "read_text") {
@@ -5451,7 +5560,7 @@ fn emit_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: ast.
                 xor_rr(inout g, 0, 0);
                 return Ok(());
             }
-            if (name == "assert" && e.args.len() == 1) {
+            if (name == "assert" && e.args.len() >= 1) {
                 match (emit_expr(inout g, mod, fn_name, scope, e.args.get(0) ?? e)) {
                     Ok(_) => {
                     },
@@ -6083,7 +6192,7 @@ fn emit_expr_old(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: 
             xor_rr(inout g, 0, 0);
             return Ok(());
         }
-        if (name == "assert" && e.args.len() == 1) {
+        if (name == "assert" && e.args.len() >= 1) {
             let arg = e.args.get(0) ?? e;
             match (emit_expr(inout g, mod, fn_name, scope, arg)) {
                 Ok(_) => {
@@ -6392,6 +6501,23 @@ fn emit_exit_ok(g: inout Asm) {
 }
 
 fn emit_compound_assign_op(g: inout Asm, op: Text, left_kind: Text) -> Result[(), Text] {
+    if (is_float_type(left_kind) || left_kind == "float") {
+        movq_xmm0_r(inout g, 1);
+        movq_xmm1_r(inout g, 0);
+        if (op == "+=") {
+            addsd_xmm0_xmm1(inout g);
+        } else if (op == "-=") {
+            subsd_xmm0_xmm1(inout g);
+        } else if (op == "*=") {
+            mulsd_xmm0_xmm1(inout g);
+        } else if (op == "/=") {
+            divsd_xmm0_xmm1(inout g);
+        } else {
+            return Err(f"machine2: unsupported float assignment operator `{op}`");
+        }
+        movq_r_xmm0(inout g, 0);
+        return Ok(());
+    }
     if (op == "+=") {
         if (left_kind == "Text" || is_text_type(left_kind)) {
             mov_rr(inout g, 7, 1);
@@ -7578,11 +7704,6 @@ fn m2_alias_module(prog: ast.Program, item: ast.Module, alias: Text) -> Text {
             return mod.name;
         }
     }
-    for (mod in prog.modules) {
-        if (m2_last_segment(mod.name) == alias) {
-            return mod.name;
-        }
-    }
     return "";
 }
 
@@ -7658,6 +7779,28 @@ fn m2_module_has_fn(prog: ast.Program, module_name: Text, fn_name: Text) -> bool
         }
     }
     return false;
+}
+
+fn m2_module_fn_arity(prog: ast.Program, module_name: Text, fn_name: Text) -> i32 {
+    for (mod in prog.modules) {
+        if (mod.name == module_name) {
+            for (f in mod.fns) {
+                if (f.name == fn_name && !f.is_foreign) {
+                    return f.params.len() as i32;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+fn m2_local_fn_arity(item: ast.Module, fn_name: Text) -> i32 {
+    for (f in item.fns) {
+        if (f.name == fn_name && !f.is_foreign) {
+            return f.params.len() as i32;
+        }
+    }
+    return -1;
 }
 
 fn m2_local_has_type(item: ast.Module, name: Text) -> bool {
@@ -7760,10 +7903,10 @@ fn m2_rewrite_type(prog: ast.Program, item: ast.Module, ty: Text) -> Text {
     };
 }
 
-fn m2_rewrite_call_names(prog: ast.Program, item: ast.Module, names: List[Text]) {
+fn m2_rewrite_call_names(prog: ast.Program, item: ast.Module, names: List[Text], arg_count: usize) {
     if (names.len() == 1) {
         let name = names.get(0) ?? "";
-        if (m2_local_has_fn(item, name)) {
+        if (m2_local_has_fn(item, name) && m2_local_fn_arity(item, name) == arg_count as i32) {
             names.set(0, f"{m2_prefix_module(item.name)}__{name}");
         }
         return;
@@ -7772,8 +7915,19 @@ fn m2_rewrite_call_names(prog: ast.Program, item: ast.Module, names: List[Text])
         let head = names.get(0) ?? "";
         let method = names.get(1) ?? "";
         let target = m2_alias_module(prog, item, head);
-        if (target != "" && m2_module_has_fn(prog, target, method)) {
+        if (target != "" && m2_module_has_fn(prog, target, method) && m2_module_fn_arity(prog, target, method) == arg_count as i32) {
             names.set(0, f"{m2_prefix_module(target)}__{method}");
+            names.pop();
+        }
+        return;
+    }
+    if (names.len() == 3) {
+        let module_name = f"{names.get(0) ?? ""}.{names.get(1) ?? ""}";
+        let method = names.get(2) ?? "";
+        let target = m2_alias_module(prog, item, module_name);
+        if (target != "" && m2_module_has_fn(prog, target, method) && m2_module_fn_arity(prog, target, method) == arg_count as i32) {
+            names.set(0, f"{m2_prefix_module(target)}__{method}");
+            names.pop();
             names.pop();
         }
     }
@@ -7921,7 +8075,7 @@ fn m2_rewrite_expr(prog: ast.Program, item: ast.Module, e: ast.Ex) -> ast.Ex {
     if (n.kind == "call" && n.kids.len() > 0) {
         let callee = n.kids.get(0) ?? n;
         if (callee.kind == "path") {
-            m2_rewrite_call_names(prog, item, callee.names);
+            m2_rewrite_call_names(prog, item, callee.names, n.args.len());
         }
     } else if (n.kind == "path") {
         m2_rewrite_value_names(prog, item, n.names);
@@ -8036,6 +8190,251 @@ fn m2_rewrite_foreign(prog: ast.Program, item: ast.Module, fd: ast.ForeignDecl) 
     return n;
 }
 
+fn const_sentinel(like: ast.Ex) -> ast.Ex {
+    return ast.new_ex("", like.start, like.end, like.line, like.col);
+}
+
+fn m2_find_module(prog: ast.Program, name: Text) -> ast.Module {
+    for (mod in prog.modules) {
+        if (mod.name == name) {
+            return mod;
+        }
+    }
+    return ast.new_module("", "");
+}
+
+fn m2_find_const(mod: ast.Module, name: Text) -> ast.ConstDecl {
+    for (decl in mod.consts) {
+        if (decl.name == name) {
+            return decl;
+        }
+    }
+    return ast.new_const("", "unknown", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+}
+
+fn inline_consts_pat(prog: ast.Program, item: ast.Module, pat: ast.Pat) -> ast.Pat {
+    var n = ast.new_pat(pat.kind, pat.start, pat.end, pat.line, pat.col);
+    n.text = pat.text;
+    n.value = inline_consts_expr(prog, item, pat.value);
+    for (nm in pat.names) {
+        n.names.push(nm);
+    }
+    for (fld in pat.fields) {
+        n.fields.push(fld);
+    }
+    for (flag in pat.flags) {
+        n.flags.push(flag);
+    }
+    for (sub in pat.subs) {
+        n.subs.push(inline_consts_pat(prog, item, sub));
+    }
+    return n;
+}
+
+fn inline_consts_stmt(prog: ast.Program, item: ast.Module, st: ast.St) -> ast.St {
+    var n = ast.new_st(st.kind, st.start, st.end, st.line, st.col);
+    n.op = st.op;
+    n.name = st.name;
+    n.ty = st.ty;
+    n.mode = st.mode;
+    n.pat = inline_consts_pat(prog, item, st.pat);
+    n.expr = inline_consts_expr(prog, item, st.expr);
+    n.init = inline_consts_expr(prog, item, st.init);
+    n.target = inline_consts_expr(prog, item, st.target);
+    n.value = inline_consts_expr(prog, item, st.value);
+    n.iter = inline_consts_expr(prog, item, st.iter);
+    n.cond = inline_consts_expr(prog, item, st.cond);
+    n.tail = inline_consts_expr(prog, item, st.tail);
+    for (inner in st.body) {
+        n.body.push(inline_consts_stmt(prog, item, inner));
+    }
+    for (inner in st.other) {
+        n.other.push(inline_consts_stmt(prog, item, inner));
+    }
+    return n;
+}
+
+fn const_value_expr(prog: ast.Program, item: ast.Module, e: ast.Ex) -> ast.Ex {
+    if (e.kind != "path" || e.names.is_empty()) {
+        return const_sentinel(e);
+    }
+    if (e.names.len() == 1) {
+        let name = e.names.get(0) ?? "";
+        let decl = m2_find_const(item, name);
+        if (decl.name != "") {
+            return inline_consts_expr(prog, item, decl.value);
+        }
+        return const_sentinel(e);
+    }
+    if (e.names.len() == 2) {
+        let target_name = m2_alias_module(prog, item, e.names.get(0) ?? "");
+        if (target_name != "") {
+            let target = m2_find_module(prog, target_name);
+            if (target.name != "") {
+                let decl = m2_find_const(target, e.names.get(1) ?? "");
+                if (decl.name != "") {
+                    return inline_consts_expr(prog, target, decl.value);
+                }
+            }
+        }
+        return const_sentinel(e);
+    }
+    if (e.names.len() == 3) {
+        let module_name = f"{e.names.get(0) ?? ""}.{e.names.get(1) ?? ""}";
+        let target = m2_find_module(prog, module_name);
+        if (target.name != "") {
+            let decl = m2_find_const(target, e.names.get(2) ?? "");
+            if (decl.name != "") {
+                return inline_consts_expr(prog, target, decl.value);
+            }
+        }
+    }
+    return const_sentinel(e);
+}
+
+fn inline_consts_expr(prog: ast.Program, item: ast.Module, e: ast.Ex) -> ast.Ex {
+    if (e.kind == "path") {
+        let replacement = const_value_expr(prog, item, e);
+        if (replacement.kind != "") {
+            return replacement;
+        }
+    }
+    var n = ast.new_ex(e.kind, e.start, e.end, e.line, e.col);
+    n.op = e.op;
+    n.text = e.text;
+    n.value = e.value;
+    n.head_start = e.head_start;
+    n.head_end = e.head_end;
+    n.ty = e.ty;
+    n.aux = e.aux;
+    for (kid in e.kids) {
+        n.kids.push(inline_consts_expr(prog, item, kid));
+    }
+    for (arg in e.args) {
+        n.args.push(inline_consts_expr(prog, item, arg));
+    }
+    for (nm in e.names) {
+        n.names.push(nm);
+    }
+    for (md in e.modes) {
+        n.modes.push(md);
+    }
+    for (st in e.stmts) {
+        n.stmts.push(inline_consts_stmt(prog, item, st));
+    }
+    for (arm in e.arms) {
+        let np = inline_consts_pat(prog, item, arm.pat);
+        let ng = inline_consts_expr(prog, item, arm.guard);
+        let nb = inline_consts_expr(prog, item, arm.body);
+        n.arms.push(ast.Arm { pat: np, guard: ng, body: nb });
+    }
+    for (part in e.parts) {
+        n.parts.push(part);
+    }
+    for (hole in e.holes) {
+        n.holes.push(inline_consts_expr(prog, item, hole));
+    }
+    return n;
+}
+
+fn inline_consts_fn(prog: ast.Program, item: ast.Module, f: ast.FnDecl) -> ast.FnDecl {
+    var n = ast.new_fn(f.name, f.start, f.end, f.line, f.col);
+    for (p in f.params) {
+        n.params.push(p);
+    }
+    n.ret = f.ret;
+    for (tp in f.type_params) {
+        n.type_params.push(tp);
+    }
+    for (bs in f.bound_spans) {
+        n.bound_spans.push(bs);
+    }
+    for (st in f.body) {
+        n.body.push(inline_consts_stmt(prog, item, st));
+    }
+    n.tail = inline_consts_expr(prog, item, f.tail);
+    for (ex in f.requires_exprs) {
+        n.requires_exprs.push(inline_consts_expr(prog, item, ex));
+    }
+    for (ex in f.ensures_exprs) {
+        n.ensures_exprs.push(inline_consts_expr(prog, item, ex));
+    }
+    n.pub_visibility = f.pub_visibility;
+    n.is_unsafe = f.is_unsafe;
+    n.is_async = f.is_async;
+    n.is_foreign = f.is_foreign;
+    for (attr in f.attrs) {
+        n.attrs.push(attr);
+    }
+    return n;
+}
+
+fn inline_consts_struct(prog: ast.Program, item: ast.Module, s: ast.StructDecl) -> ast.StructDecl {
+    var n = ast.new_struct(s.name, s.start, s.end, s.line, s.col);
+    n.pub_visibility = s.pub_visibility;
+    for (tp in s.type_params) {
+        n.type_params.push(tp);
+    }
+    n.invariant_expr = inline_consts_expr(prog, item, s.invariant_expr);
+    for (f in s.fields) {
+        n.fields.push(f);
+    }
+    return n;
+}
+
+fn inline_consts_program(prog: ast.Program) -> ast.Program {
+    var has_consts = false;
+    for (mod in prog.modules) {
+        if (!mod.consts.is_empty()) {
+            has_consts = true;
+        }
+    }
+    if (!has_consts) {
+        return prog;
+    }
+    var out = ast.new_program(prog.entry, prog.stdlib);
+    for (mod in prog.modules) {
+        var m = ast.new_module(mod.name, mod.path);
+        m.source = mod.source;
+        for (imp in mod.imports) {
+            m.imports.push(imp);
+        }
+        for (s in mod.structs) {
+            m.structs.push(inline_consts_struct(prog, mod, s));
+        }
+        for (e in mod.enums) {
+            m.enums.push(e);
+        }
+        for (f in mod.fns) {
+            if (f.is_foreign) {
+                m.fns.push(f);
+            } else {
+                m.fns.push(inline_consts_fn(prog, mod, f));
+            }
+        }
+        for (a in mod.aliases) {
+            m.aliases.push(a);
+        }
+        for (t in mod.tests) {
+            m.tests.push(t);
+        }
+        for (s in mod.statics) {
+            m.statics.push(s);
+        }
+        for (fd in mod.foreigns) {
+            m.foreigns.push(fd);
+        }
+        for (iface in mod.interfaces) {
+            m.interfaces.push(iface);
+        }
+        for (implementation in mod.impls) {
+            m.impls.push(implementation);
+        }
+        out.modules.push(m);
+    }
+    return out;
+}
+
 fn merge_modules(prog: ast.Program) -> Result[ast.Module, Text] {
     if (prog.modules.len() == 1) {
         return Ok(prog.modules.get(0) ?? ast.new_module(prog.entry, ""));
@@ -8128,13 +8527,14 @@ fn merge_modules_old(prog: ast.Program) -> Result[ast.Module, Text] {
 }
 
 pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
-    let mod = match (merge_modules(prog)) {
+    let expanded = inline_consts_program(prog);
+    let mod = match (merge_modules(expanded)) {
         Ok(value) => value,
         Err(error) => {
             return Err(error);
         },
     };
-    if ((prog.modules.len() == 1 && !mod.imports.is_empty()) || !mod.consts.is_empty() || !mod.aliases.is_empty() || !mod.statics.is_empty() || !mod.interfaces.is_empty() || !mod.impls.is_empty()) {
+    if ((expanded.modules.len() == 1 && !mod.imports.is_empty()) || !mod.consts.is_empty() || !mod.aliases.is_empty() || !mod.statics.is_empty() || !mod.interfaces.is_empty() || !mod.impls.is_empty()) {
         return Err("machine2: only functions, structs, enums, and C foreign functions are supported");
     }
     for (fd in mod.foreigns) {
@@ -8151,11 +8551,8 @@ pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
     if (!main_found) {
         return Err("machine2: no main function");
     }
-
     var g = new_asm();
-
     emit_runtime(inout g);
-
     mark(inout g, "_start");
     mov_rr(inout g, 0, 4);
     mov_rm_base(inout g, 1, 0, 0);
@@ -8172,7 +8569,6 @@ pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
     mov_mr_base(inout g, 10, 9, 16);
     call_label(inout g, "fn_main");
     call_label(inout g, "rt_exit0");
-
     let fns = reachable_fns(mod);
     match (emit_functions(inout g, mod, fns)) {
         Ok(_) => {
@@ -8181,7 +8577,6 @@ pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
             return Err(error);
         },
     }
-
     match (resolve(inout g)) {
         Ok(_) => {
         },
@@ -8281,7 +8676,6 @@ fn emit_runtime(g: inout Asm) {
     ret_instr(inout g);
     mark(inout g, "alloc_fail");
     call_label(inout g, "rt_fail");
-
     mark(inout g, "rt_list_new");
     prologue(inout g, 32);
     mov_ri(inout g, 7, 24);
@@ -8292,7 +8686,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 16);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_list_push(list=rdi, value=rsi)
     mark(inout g, "rt_list_push");
     prologue(inout g, 96);
@@ -8350,7 +8743,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 0, 7);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_list_eq(left=rdi, right=rsi, mode=rdx) -> 0/1
     mark(inout g, "rt_list_eq");
     prologue(inout g, 96);
@@ -8406,7 +8798,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // runtime: result ok/err wrappers
     mark(inout g, "rt_result_ok");
     prologue(inout g, 32);
@@ -8419,7 +8810,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 8);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_result_err");
     prologue(inout g, 32);
     push_r(inout g, 7);
@@ -8431,7 +8821,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 8);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_error_new");
     prologue(inout g, 32);
     push_r(inout g, 7);
@@ -8441,7 +8830,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_clone_struct");
     prologue(inout g, 96);
     mov_mr_local(inout g, 7, -8);
@@ -8467,7 +8855,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_list_get");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8491,7 +8878,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_list_pop");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8515,7 +8901,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_list_set");
     mov_rm_base(inout g, 8, 7, 16);
     mov_rr(inout g, 1, 6);
@@ -8524,7 +8909,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 2, 8, 0);
     xor_rr(inout g, 0, 0);
     ret_instr(inout g);
-
     mark(inout g, "rt_list_insert");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
@@ -8561,7 +8945,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 6, 2, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_list_remove");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8593,12 +8976,10 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_write_fd");
     mov_eax(inout g, 1);
     syscall_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_len");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8624,7 +9005,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "h_tlen_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_slice");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
@@ -8681,7 +9061,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -40);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_bytes");
     prologue(inout g, 96);
     mov_mr_local(inout g, 7, -8);
@@ -8740,7 +9119,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_from_utf8");
     prologue(inout g, 96);
     mov_mr_local(inout g, 7, -8);
@@ -8775,7 +9153,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_result_ok");
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_starts_with");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8810,7 +9187,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_ends_with");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
@@ -8848,7 +9224,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_cmp");
     prologue(inout g, 96);
     mov_mr_local(inout g, 7, -8);
@@ -8902,7 +9277,6 @@ fn emit_runtime(g: inout Asm) {
     mov_ri(inout g, 0, 1);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_contains");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
@@ -8965,7 +9339,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_chars");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
@@ -9029,7 +9402,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -16);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_text_split");
     prologue(inout g, 160);
     mov_mr_local(inout g, 7, -8);
@@ -9110,7 +9482,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // runtime: concatenate two texts into a fresh NUL-terminated text
     mark(inout g, "rt_concat");
     prologue(inout g, 64);
@@ -9162,7 +9533,6 @@ fn emit_runtime(g: inout Asm) {
     byte_store_rcx(inout g, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_slice_split(list=rdi, mid=rsi) -> tuple {len=2,left,right}
     mark(inout g, "rt_slice_split");
     prologue(inout g, 128);
@@ -9214,7 +9584,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 16);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_scope_new() -> Scope
     mark(inout g, "rt_scope_new");
     prologue(inout g, 32);
@@ -9226,7 +9595,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 16);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_task_child(task=rdi): run closure, publish result, wake joiners
     mark(inout g, "rt_task_child");
     prologue(inout g, 128);
@@ -9249,7 +9617,6 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 60);
     xor_rr(inout g, 7, 7);
     syscall_instr(inout g);
-
     // rt_call_closure(closure=rdi, arg=rsi) -> result
     mark(inout g, "rt_call_closure");
     prologue(inout g, 64);
@@ -9262,7 +9629,6 @@ fn emit_runtime(g: inout Asm) {
     call_r(inout g, 1);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_task_start(closure=rdi) -> Task
     mark(inout g, "rt_task_start");
     prologue(inout g, 128);
@@ -9323,7 +9689,6 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 60);
     xor_rr(inout g, 7, 7);
     syscall_instr(inout g);
-
     // rt_task_join(task=rdi) -> Result[result, TaskError]
     mark(inout g, "rt_task_join");
     prologue(inout g, 64);
@@ -9356,7 +9721,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_scope_task(scope=rdi, closure=rsi) -> Task
     mark(inout g, "rt_scope_task");
     prologue(inout g, 128);
@@ -9422,7 +9786,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_scope_join(scope=rdi)
     mark(inout g, "rt_scope_join");
     prologue(inout g, 96);
@@ -9448,7 +9811,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "scope_join_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_spawn_scope(closure=rdi) -> closure result after joining tasks
     mark(inout g, "rt_spawn_scope");
     prologue(inout g, 128);
@@ -9464,12 +9826,10 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_task_cancel(task=rdi) -> unit
     mark(inout g, "rt_task_cancel");
     xor_rr(inout g, 0, 0);
     ret_instr(inout g);
-
     // rt_endpoint_parse(text=rdi, sockaddr=rsi): loopback endpoints only
     mark(inout g, "rt_endpoint_parse");
     add_ri(inout g, 7, 8);
@@ -9538,7 +9898,6 @@ fn emit_runtime(g: inout Asm) {
     dec_r(inout g, 1);
     jcc_label(inout g, 5, "endpoint_pad");
     ret_instr(inout g);
-
     // rt_net_connect(text=rdi) -> Result[Conn, NetError]
     mark(inout g, "rt_net_connect");
     prologue(inout g, 128);
@@ -9583,7 +9942,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_net_listen(text=rdi) -> Result[Listener, NetError]
     mark(inout g, "rt_net_listen");
     prologue(inout g, 128);
@@ -9644,14 +10002,12 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_conn_close(conn=rdi)
     mark(inout g, "rt_conn_close");
     mov_rm_base(inout g, 7, 7, 0);
     mov_eax(inout g, 3);
     syscall_instr(inout g);
     ret_instr(inout g);
-
     // rt_conn_write(conn=rdi, text=rsi) -> Result[usize, NetError]
     mark(inout g, "rt_conn_write");
     prologue(inout g, 128);
@@ -9699,7 +10055,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_conn_read_text(conn=rdi) -> Result[Text, NetError]
     mark(inout g, "rt_conn_read_text");
     prologue(inout g, 128);
@@ -9753,7 +10108,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_conn_read(conn=rdi, limit=rsi) -> Result[Bytes, NetError]
     mark(inout g, "rt_conn_read");
     prologue(inout g, 64);
@@ -9767,7 +10121,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_listener_accept(listener=rdi) -> Result[Conn, NetError]
     mark(inout g, "rt_listener_accept");
     prologue(inout g, 64);
@@ -9799,7 +10152,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_proc_run(program=rdi, args=rsi) -> Result[Output, ProcError]
     mark(inout g, "rt_proc_run");
     prologue(inout g, 256);
@@ -10003,6 +10355,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 6, -24);
     mov_ri(inout g, 9, data_base() + 16);
     mov_rm_base(inout g, 2, 9, 0);
+    add_ri(inout g, 2, 8);
     mov_eax(inout g, 59);
     syscall_instr(inout g);
     mov_eax(inout g, 60);
@@ -10018,7 +10371,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_text_from_cstr(ptr=rdi) -> Text
     mark(inout g, "rt_text_from_cstr");
     prologue(inout g, 64);
@@ -10058,7 +10410,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -24);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_args_get(index=rdi) -> Option[Text]
     mark(inout g, "rt_args_get");
     prologue(inout g, 64);
@@ -10088,7 +10439,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_args_values() -> List[Text]
     mark(inout g, "rt_args_values");
     prologue(inout g, 96);
@@ -10122,7 +10472,156 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -8);
     leave_instr(inout g);
     ret_instr(inout g);
-
+    // rt_clock_now() -> Instant { nanos }
+    mark(inout g, "rt_clock_now");
+    prologue(inout g, 64);
+    mov_ri(inout g, 7, 1);
+    mov_rr(inout g, 6, 5);
+    sub_ri(inout g, 6, 16);
+    mov_eax(inout g, 228);
+    syscall_instr(inout g);
+    mov_rm_local(inout g, 0, -16);
+    mov_ri(inout g, 1, 1000000000);
+    imul_rr(inout g, 0, 1);
+    mov_rm_local(inout g, 1, -8);
+    add_rr(inout g, 0, 1);
+    mov_mr_local(inout g, 0, -32);
+    mov_ri(inout g, 7, 8);
+    call_label(inout g, "rt_alloc");
+    mov_rm_local(inout g, 1, -32);
+    mov_mr_base(inout g, 1, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_sleep_nanos(nanos=rdi)
+    mark(inout g, "rt_sleep_nanos");
+    prologue(inout g, 64);
+    mov_mr_local(inout g, 7, -8);
+    mov_rm_local(inout g, 0, -8);
+    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 1, 1000000000);
+    idiv_r(inout g, 1);
+    mov_mr_local(inout g, 0, -24);
+    mov_mr_local(inout g, 2, -16);
+    mov_rr(inout g, 7, 5);
+    sub_ri(inout g, 7, 24);
+    xor_rr(inout g, 6, 6);
+    mov_eax(inout g, 35);
+    syscall_instr(inout g);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_rng_next() -> u64
+    mark(inout g, "rt_rng_next");
+    prologue(inout g, 32);
+    mov_ri(inout g, 9, data_base() + 48);
+    mov_rm_base(inout g, 0, 9, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "rng_ready");
+    mov_ri(inout g, 0, 88172645463325252);
+    mark(inout g, "rng_ready");
+    mov_rr(inout g, 1, 0);
+    shl_ri(inout g, 1, 13);
+    xor_rr(inout g, 0, 1);
+    mov_rr(inout g, 1, 0);
+    shr_ri(inout g, 1, 7);
+    xor_rr(inout g, 0, 1);
+    mov_rr(inout g, 1, 0);
+    shl_ri(inout g, 1, 17);
+    xor_rr(inout g, 0, 1);
+    mov_mr_base(inout g, 0, 9, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_env_get(key=rdi) -> Option[Text]
+    mark(inout g, "rt_env_get");
+    prologue(inout g, 128);
+    mov_mr_local(inout g, 7, -8);
+    mov_rm_base(inout g, 8, 7, 0);
+    mov_mr_local(inout g, 8, -16);
+    mov_ri(inout g, 9, data_base() + 16);
+    mov_rm_base(inout g, 10, 9, 0);
+    add_ri(inout g, 10, 8);
+    mov_mr_local(inout g, 10, -24);
+    mark(inout g, "env_get_loop");
+    mov_rm_local(inout g, 10, -24);
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, "env_get_missing");
+    mov_rm_base(inout g, 11, 10, 0);
+    test_reg(inout g, 11);
+    jcc_label(inout g, 4, "env_get_missing");
+    mov_mr_local(inout g, 11, -32);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -40);
+    mark(inout g, "env_get_cmp");
+    mov_rm_local(inout g, 0, -40);
+    mov_rm_local(inout g, 1, -16);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 3, "env_get_prefix_done");
+    mov_rm_local(inout g, 7, -8);
+    add_ri(inout g, 7, 8);
+    add_rr(inout g, 7, 0);
+    mov_r11b_rm_rdi(inout g);
+    mov_rm_local(inout g, 6, -32);
+    add_rr(inout g, 6, 0);
+    mov_r10b_rm_rsi(inout g);
+    cmp_r10b_r11b(inout g);
+    jcc_label(inout g, 5, "env_get_next");
+    mov_rm_local(inout g, 0, -40);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -40);
+    jmp_label(inout g, "env_get_cmp");
+    mark(inout g, "env_get_prefix_done");
+    mov_rm_local(inout g, 6, -32);
+    mov_rm_local(inout g, 1, -16);
+    add_rr(inout g, 6, 1);
+    mov_r10b_rm_rsi(inout g);
+    cmp_r10b_imm(inout g, 0x3D);
+    jcc_label(inout g, 5, "env_get_next");
+    add_ri(inout g, 6, 1);
+    mov_rr(inout g, 7, 6);
+    call_label(inout g, "rt_text_from_cstr");
+    mov_rr(inout g, 6, 0);
+    xor_rr(inout g, 7, 7);
+    call_label(inout g, "rt_option_new");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "env_get_next");
+    mov_rm_local(inout g, 10, -24);
+    add_ri(inout g, 10, 8);
+    mov_mr_local(inout g, 10, -24);
+    jmp_label(inout g, "env_get_loop");
+    mark(inout g, "env_get_missing");
+    mov_ri(inout g, 7, 2);
+    xor_rr(inout g, 6, 6);
+    call_label(inout g, "rt_option_new");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_stdin_read_all() -> Result[Bytes, IoError]
+    mark(inout g, "rt_stdin_read_all");
+    prologue(inout g, 64);
+    call_label(inout g, "rt_list_new");
+    mov_mr_local(inout g, 0, -8);
+    mark(inout g, "stdin_all_loop");
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -16);
+    mov_ri(inout g, 7, 0);
+    mov_rr(inout g, 6, 5);
+    sub_ri(inout g, 6, 16);
+    mov_ri(inout g, 2, 1);
+    mov_eax(inout g, 0);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "stdin_all_done");
+    jcc_label(inout g, 8, "stdin_all_done");
+    mov_rm_local(inout g, 0, -16);
+    and_ri(inout g, 0, 0xFF);
+    mov_rr(inout g, 6, 0);
+    mov_rm_local(inout g, 7, -8);
+    call_label(inout g, "rt_list_push");
+    jmp_label(inout g, "stdin_all_loop");
+    mark(inout g, "stdin_all_done");
+    mov_rm_local(inout g, 7, -8);
+    call_label(inout g, "rt_result_ok");
+    leave_instr(inout g);
+    ret_instr(inout g);
     // rt_float_parse(text=rdi) -> f64 bits
     mark(inout g, "rt_float_parse");
     prologue(inout g, 64);
@@ -10231,7 +10730,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "float_parse_return");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_float_text(bits=rdi) -> Text
     mark(inout g, "rt_float_text");
     prologue(inout g, 256);
@@ -10274,6 +10772,14 @@ fn emit_runtime(g: inout Asm) {
     movq_xmm1_r(inout g, 15);
     addsd_xmm0_xmm1(inout g);
     cvttsd2si_r_xmm0(inout g, 2);
+    mov_ri(inout g, 15, 1000000000);
+    cmp_rr(inout g, 2, 15);
+    jcc_label(inout g, 5, "float_text_no_carry");
+    mov_rm_local(inout g, 0, -16);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -16);
+    xor_rr(inout g, 2, 2);
+    mark(inout g, "float_text_no_carry");
     mov_mr_local(inout g, 2, -24);
     mov_rm_local(inout g, 7, -16);
     call_label(inout g, "rt_int_text");
@@ -10361,7 +10867,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_concat");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_option_new(variant=rdi, payload=rsi) -> Option object
     mark(inout g, "rt_option_new");
     prologue(inout g, 32);
@@ -10375,7 +10880,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 6, 0, 8);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_new() -> Map { len, cap, entries }
     mark(inout g, "rt_map_new");
     prologue(inout g, 32);
@@ -10387,7 +10891,6 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 16);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_text_eq(a=rdi, b=rsi) -> 0/1
     mark(inout g, "rt_text_eq");
     prologue(inout g, 32);
@@ -10417,7 +10920,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_find(map=rdi, key=rsi, kind=rdx) -> index or -1
     mark(inout g, "rt_map_find");
     prologue(inout g, 64);
@@ -10464,7 +10966,6 @@ fn emit_runtime(g: inout Asm) {
     mov_ri(inout g, 0, -1);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_insert(map=rdi, key=rsi, value=rdx, kind=rcx) -> Option[old]
     mark(inout g, "rt_map_insert");
     prologue(inout g, 128);
@@ -10557,7 +11058,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_get(map=rdi, key=rsi, kind=rdx) -> Option[value]
     mark(inout g, "rt_map_get");
     prologue(inout g, 64);
@@ -10583,7 +11083,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_remove(map=rdi, key=rsi, kind=rdx) -> Option[old]
     mark(inout g, "rt_map_remove");
     prologue(inout g, 96);
@@ -10635,12 +11134,10 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_len(map=rdi) -> int
     mark(inout g, "rt_map_len");
     mov_rm_base(inout g, 0, 7, 0);
     ret_instr(inout g);
-
     // rt_map_contains(map=rdi, key=rsi, kind=rdx) -> bool
     mark(inout g, "rt_map_contains");
     prologue(inout g, 64);
@@ -10651,7 +11148,6 @@ fn emit_runtime(g: inout Asm) {
     movzx_rax_al(inout g);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_keys(map=rdi, want=1 keys / 0 values) -> List
     mark(inout g, "rt_map_keys");
     prologue(inout g, 96);
@@ -10688,7 +11184,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -32);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_map_clone(map=rdi) -> Map
     mark(inout g, "rt_map_clone");
     prologue(inout g, 96);
@@ -10729,7 +11224,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -32);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_read_text(prefix=rdi, path=rsi) -> Result[Text, IoError]
     let h_io_msg = add_text(inout g, "io error");
     mark(inout g, "rt_read_text");
@@ -10815,7 +11309,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_result_err");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_write_file(prefix=rdi, path=rsi, data=rdx, mode=rcx) -> Result[(), IoError]
     let h_wf_msg = add_text(inout g, "io error");
     mark(inout g, "rt_write_file");
@@ -10913,7 +11406,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_result_err");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_stdin_read_line() -> Result[Text, IoError]
     let h_sl_msg = add_text(inout g, "end of input");
     mark(inout g, "rt_stdin_read_line");
@@ -10971,7 +11463,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_result_err");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // runtime: write standard output
     mark(inout g, "rt_write_stdout");
     mov_rr(inout g, 2, 6);
@@ -10980,7 +11471,6 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 1);
     syscall_instr(inout g);
     ret_instr(inout g);
-
     // runtime: integer to text
     mark(inout g, "rt_int_text");
     prologue(inout g, 96);
@@ -11039,7 +11529,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 0, 8);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // runtime: integer printing without a trailing newline
     mark(inout g, "rt_print_int");
     prologue(inout g, 64);
@@ -11077,7 +11566,6 @@ fn emit_runtime(g: inout Asm) {
     syscall_instr(inout g);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // runtime: boolean printing
     let true_addr = add_text(inout g, "true");
     let false_addr = add_text(inout g, "false");
@@ -11096,7 +11584,6 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 1);
     syscall_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_bool_text");
     mov_rr(inout g, 0, 7);
     test_rax(inout g);
@@ -11106,7 +11593,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "bool_text_false");
     mov_ri(inout g, 0, false_addr);
     ret_instr(inout g);
-
     // runtime: text printing (pointer at rdi)
     mark(inout g, "rt_print_text");
     mov_rm_base(inout g, 2, 7, 0);
@@ -11116,17 +11602,14 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 1);
     syscall_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_exit0");
     mov_eax(inout g, 60);
     xor_rr(inout g, 7, 7);
     syscall_instr(inout g);
-
     mark(inout g, "rt_exit1");
     mov_eax(inout g, 60);
     mov_edi(inout g, 1);
     syscall_instr(inout g);
-
     let fail_message = "cerulean: contract failed\n";
     let fail_addr = add_text(inout g, fail_message);
     // rt_base_hash(path=rdi, len=rsi) -> djb2 hash of the basename.
@@ -11180,7 +11663,6 @@ fn emit_runtime(g: inout Asm) {
     pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_gnu_lookup(gnu=rdi, symtab=rsi, strtab=rdx, name=rcx, len=r8, base=r9)
     mark(inout g, "rt_gnu_lookup");
     prologue(inout g, 224);
@@ -11333,7 +11815,6 @@ fn emit_runtime(g: inout Asm) {
     pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_global_lookup(name=rdi, len=rsi) -> address or 0 (SysV records)
     mark(inout g, "rt_global_lookup");
     prologue(inout g, 256);
@@ -11443,7 +11924,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_apply_ifunc(rela=rdi, size=rsi, base=rdx)
     mark(inout g, "rt_apply_ifunc");
     prologue(inout g, 128);
@@ -11482,7 +11962,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "ifunc_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_apply_rela(rela=rdi, size=rsi, base=rdx, symtab=rcx)
     mark(inout g, "rt_apply_rela");
     prologue(inout g, 160);
@@ -11623,7 +12102,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rela_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_apply_relr(relr=rdi, size=rsi, base=rdx)
     mark(inout g, "rt_apply_relr");
     prologue(inout g, 160);
@@ -11685,7 +12163,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "relr_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_call_init(array=rdi, size=rsi, init=rdx, base=rcx)
     mark(inout g, "rt_call_init");
     prologue(inout g, 96);
@@ -11717,7 +12194,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "init_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_try_path(path=rdi, len=rsi): load the path if it opens; return 1/0.
     mark(inout g, "rt_try_path");
     prologue(inout g, 64);
@@ -11747,7 +12223,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_search_path(prefix=rdi, plen=rsi, name=rdx, nlen=rcx)
     mark(inout g, "rt_search_path");
     prologue(inout g, 128);
@@ -11791,7 +12266,6 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_try_path");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_load_needed(name=rdi, len=rsi): recursively load a DT_NEEDED soname.
     mark(inout g, "rt_load_needed");
     prologue(inout g, 64);
@@ -11866,7 +12340,6 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "needed_done");
     leave_instr(inout g);
     ret_instr(inout g);
-
     // rt_dlopen(path=rdi, path_len=rsi, symbol=rdx, symbol_len=rcx) -> fn
     // Minimal ELF64 ET_DYN loader: map PT_LOAD, parse PT_DYNAMIC, resolve a
     // SysV-hash dynamic symbol, return base+st_value (0 on failure).
@@ -12369,7 +12842,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 12, -392);
     mov_ri(inout g, 9, data_base() + 48);
     mov_mr_base(inout g, 14, 9, 0);
-
     mov_rm_local(inout g, 14, -96);
     mov_rm_local(inout g, 3, -104);
     mov_rm_local(inout g, 8, -112);
@@ -12558,7 +13030,6 @@ fn emit_runtime(g: inout Asm) {
     add_ri(inout g, 8, 4);
     mov_mr_local(inout g, 8, -296);
     jmp_label(inout g, "gnu_chain_loop");
-
     mark(inout g, "dl_global_sym");
     mov_rm_local(inout g, 7, -24);
     mov_rm_local(inout g, 6, -32);
@@ -12570,7 +13041,6 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-
     mark(inout g, "rt_fail");
     mov_ri(inout g, 6, fail_addr + 8);
     mov_ri(inout g, 2, fail_message.len());
@@ -12580,7 +13050,6 @@ fn emit_runtime(g: inout Asm) {
     mov_eax(inout g, 60);
     mov_edi(inout g, 1);
     syscall_instr(inout g);
-
 }
 
 fn emit_static_write(g: inout Asm, address: usize, length: usize) {
@@ -12748,7 +13217,6 @@ fn emit_functions(g: inout Asm, mod: ast.Module, fns: List[ast.FnDecl]) -> Resul
         leave_instr(inout g);
         ret_instr(inout g);
     }
-
     return Ok(());
 }
 
