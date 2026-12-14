@@ -1,0 +1,477 @@
+module gui_canvas;
+
+// Pure Cerulean software raster canvas and indexed-PNG writer. The canvas
+// stores ARGB pixels and writes PNG files using stored DEFLATE blocks, without
+// any native toolkit, codec library, or C runtime dependency.
+pub struct Canvas {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: List[u32],
+}
+
+fn to_i32(value: f64) -> i32 {
+    return match (value as? i32) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn to_usize(value: i32) -> usize {
+    if (value < 0) {
+        return 0;
+    }
+    return match (value as? usize) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn to_usize_u32(value: u32) -> usize {
+    return match (value as? usize) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn to_u32(value: usize) -> u32 {
+    return match (value as? u32) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn to_u8(value: u32) -> u8 {
+    return match (value as? u8) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn usize_f(value: usize) -> f64 {
+    return match (value as? f64) {
+        Some(converted) => converted,
+        None => 0.0,
+    };
+}
+
+pub fn new_canvas(width: usize, height: usize, background: u32) -> Canvas {
+    var pixels: List[u32] = List.new();
+    var i: usize = 0;
+    while (i < width * height) {
+        pixels.push(background);
+        i += 1;
+    }
+    return Canvas { width: width, height: height, pixels: pixels };
+}
+
+pub fn clear(c: inout Canvas, color: u32) {
+    var i: usize = 0;
+    while (i < c.width * c.height) {
+        c.pixels.set(i, color);
+        i += 1;
+    }
+}
+
+fn put(c: inout Canvas, x: i32, y: i32, color: u32) {
+    if (x < 0 || y < 0) {
+        return;
+    }
+    let ux = to_usize(x);
+    let uy = to_usize(y);
+    if (ux < c.width && uy < c.height) {
+        c.pixels.set(uy * c.width + ux, color);
+    }
+}
+
+pub fn rect(c: inout Canvas, x: f64, y: f64, w: f64, h: f64, color: u32) {
+    let x0 = to_i32(x);
+    let y0 = to_i32(y);
+    let x1 = to_i32(x + w);
+    let y1 = to_i32(y + h);
+    var py = y0;
+    while (py < y1) {
+        var px = x0;
+        while (px < x1) {
+            put(inout c, px, py, color);
+            px += 1;
+        }
+        py += 1;
+    }
+}
+
+pub fn round_rect(c: inout Canvas, x: f64, y: f64, w: f64, h: f64, color: u32) {
+    rect(inout c, x, y, w, h, color);
+}
+
+pub fn line(c: inout Canvas, x1: f64, y1: f64, x2: f64, y2: f64, color: u32) {
+    var x0 = to_i32(x1);
+    var y0 = to_i32(y1);
+    let tx = to_i32(x2);
+    let ty = to_i32(y2);
+    let dx = if (tx > x0) {
+        tx - x0
+    } else {
+        x0 - tx
+    };
+    let sx = if (x0 < tx) {
+        1
+    } else {
+        -1
+    };
+    let dy = if (ty > y0) {
+        y0 - ty
+    } else {
+        ty - y0
+    };
+    let sy = if (y0 < ty) {
+        1
+    } else {
+        -1
+    };
+    var err = dx + dy;
+    loop {
+        put(inout c, x0, y0, color);
+        if (x0 == tx && y0 == ty) {
+            break;
+        }
+        let e2 = 2 * err;
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+pub fn circle(c: inout Canvas, cx: f64, cy: f64, radius: f64, color: u32) {
+    let icx = to_i32(cx);
+    let icy = to_i32(cy);
+    let r = to_i32(radius);
+    let rr = r * r;
+    var dy = -r;
+    while (dy <= r) {
+        var dx = -r;
+        while (dx <= r) {
+            if (dx * dx + dy * dy <= rr) {
+                put(inout c, icx + dx, icy + dy, color);
+            }
+            dx += 1;
+        }
+        dy += 1;
+    }
+}
+
+fn glyph(code: i32) -> u64 {
+    return match (code) {
+        65 => 0x2E95u64,
+        66 => 0x6B5Au64,
+        67 => 0x3927u64,
+        68 => 0x6B5Au64,
+        69 => 0x79E7u64,
+        70 => 0x79E4u64,
+        71 => 0x3A97u64,
+        72 => 0x5B75u64,
+        73 => 0x74A7u64,
+        74 => 0x12A7u64,
+        75 => 0x5BA6u64,
+        76 => 0x4927u64,
+        77 => 0x5F75u64,
+        78 => 0x5B75u64,
+        79 => 0x2A96u64,
+        80 => 0x6B4Eu64,
+        81 => 0x2B96u64,
+        82 => 0x6BA6u64,
+        83 => 0x3A2Eu64,
+        84 => 0x74A4u64,
+        85 => 0x5297u64,
+        86 => 0x5294u64,
+        87 => 0x5AD7u64,
+        88 => 0x5294u64,
+        89 => 0x52A4u64,
+        90 => 0x79C7u64,
+        48 => 0x7BEFu64,
+        49 => 0x74A7u64,
+        50 => 0x79E7u64,
+        51 => 0x792Eu64,
+        52 => 0x5B75u64,
+        53 => 0x79CFu64,
+        54 => 0x7BCFu64,
+        55 => 0x7924u64,
+        56 => 0x7BEFu64,
+        57 => 0x79EFu64,
+        46 => 0x0004u64,
+        44 => 0x0008u64,
+        58 => 0x0404u64,
+        45 => 0x01C0u64,
+        43 => 0x01C0u64,
+        47 => 0x1248u64,
+        37 => 0x4A52u64,
+        35 => 0x5F75u64,
+        63 => 0x7924u64,
+        33 => 0x74A0u64,
+        _ => 0u64,
+    };
+}
+
+pub fn text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value: Text) {
+    let scale: i32 = if (size >= 20.0) {
+        3
+    } else if (size >= 12.0) {
+        2
+    } else {
+        1
+    };
+    let chars = value.chars();
+    var cx = to_i32(x);
+    let cy = to_i32(y);
+    var i: usize = 0;
+    while (i < chars.len()) {
+        let ch = chars.get(i) ?? " ";
+        let bytes = ch.bytes();
+        var code: i32 = 32;
+        if (bytes.len() > 0) {
+            code = bytes[0] as i32;
+        }
+        if (code >= 97 && code <= 122) {
+            code = code - 32;
+        }
+        let bits = glyph(code);
+        var mask: u64 = 1u64;
+        var row: i32 = 0;
+        while (row < 5) {
+            var col: i32 = 0;
+            while (col < 3) {
+                if ((bits & mask) != 0u64) {
+                    var sy: i32 = 0;
+                    while (sy < scale) {
+                        var sx: i32 = 0;
+                        while (sx < scale) {
+                            put(inout c, cx + col * scale + sx, cy + row * scale + sy, color);
+                            sx += 1;
+                        }
+                        sy += 1;
+                    }
+                }
+                mask = mask * 2u64;
+                col += 1;
+            }
+            row += 1;
+        }
+        cx += 4 * scale;
+        i += 1;
+    }
+}
+
+pub fn text_center(c: inout Canvas, x: f64, y: f64, w: f64, color: u32, value: Text) {
+    let width = usize_f(value.len()) * 8.0;
+    var start = x + (w - width) / 2.0;
+    if (start < x) {
+        start = x;
+    }
+    text(inout c, start, y, 11.0, color, value);
+}
+
+fn quantize(color: u32) -> u8 {
+    let r = (color >> 24) & 255u32;
+    let g = (color >> 16) & 255u32;
+    let b = (color >> 8) & 255u32;
+    let index = ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6);
+    return to_u8(index);
+}
+
+fn push_byte(out: inout Bytes, value: u8) {
+    out.push(value);
+}
+
+fn push_be32(out: inout Bytes, value: u32) {
+    out.push(to_u8((value >> 24) & 255u32));
+    out.push(to_u8((value >> 16) & 255u32));
+    out.push(to_u8((value >> 8) & 255u32));
+    out.push(to_u8(value & 255u32));
+}
+
+fn crc_table() -> List[u32] {
+    var table: List[u32] = List.new();
+    var n: usize = 0;
+    while (n < 256) {
+        var c: u32 = to_u32(n);
+        var k: usize = 0;
+        while (k < 8) {
+            if ((c & 1u32) != 0u32) {
+                c = 0xedb88320u32 ^ (c >> 1);
+            } else {
+                c = c >> 1;
+            }
+            k += 1;
+        }
+        table.push(c);
+        n += 1;
+    }
+    return table;
+}
+
+fn crc_range(data: Bytes, start: usize, end: usize, table: List[u32]) -> u32 {
+    var crc: u32 = 0xffffffffu32;
+    var i = start;
+    while (i < end) {
+        let b = data[i] as u32;
+        let index = to_usize_u32((crc ^ b) & 255u32);
+        crc = (crc >> 8) ^ (table[index]);
+        i += 1;
+    }
+    return crc ^ 0xffffffffu32;
+}
+
+fn adler32(data: Bytes) -> u32 {
+    var a: u32 = 1;
+    var b: u32 = 0;
+    var i: usize = 0;
+    while (i < data.len()) {
+        a += (data[i] as u32);
+        if (a >= 65521u32) {
+            a -= 65521u32;
+        }
+        b += a;
+        if (b >= 65521u32) {
+            b -= 65521u32;
+        }
+        i += 1;
+    }
+    return (b << 16) | a;
+}
+
+pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
+    let width = c.width;
+    let height = c.height;
+    var raw = Bytes.new();
+    var y: usize = 0;
+    while (y < height) {
+        raw.push(0u8);
+        var x: usize = 0;
+        while (x < width) {
+            raw.push(quantize(c.pixels[y * width + x]));
+            x += 1;
+        }
+        y += 1;
+    }
+    var z = Bytes.new();
+    z.push(0x78u8);
+    z.push(0x01u8);
+    let row_bytes = width + 1;
+    let max_block: usize = 65535;
+    var rows_per_block: usize = max_block / row_bytes;
+    if (rows_per_block == 0) {
+        rows_per_block = 1;
+    }
+    var off: usize = 0;
+    while (off < height) {
+        let remaining = height - off;
+        let count = if (remaining < rows_per_block) {
+            remaining
+        } else {
+            rows_per_block
+        };
+        let block_len = count * row_bytes;
+        let final_block = off + count >= height;
+        if (final_block) {
+            z.push(1u8);
+        } else {
+            z.push(0u8);
+        }
+        let len32 = to_u32(block_len);
+        z.push(to_u8(len32 & 255u32));
+        z.push(to_u8((len32 >> 8) & 255u32));
+        let nlen32 = to_u32(max_block - block_len);
+        z.push(to_u8(nlen32 & 255u32));
+        z.push(to_u8((nlen32 >> 8) & 255u32));
+        let start_byte = off * row_bytes;
+        let end_byte = start_byte + block_len;
+        var bi = start_byte;
+        while (bi < end_byte) {
+            z.push(raw[bi]);
+            bi += 1;
+        }
+        off += count;
+    }
+    push_be32(inout z, adler32(raw));
+    var out = Bytes.new();
+    push_byte(inout out, 137u8);
+    push_byte(inout out, 80u8);
+    push_byte(inout out, 78u8);
+    push_byte(inout out, 71u8);
+    push_byte(inout out, 13u8);
+    push_byte(inout out, 10u8);
+    push_byte(inout out, 26u8);
+    push_byte(inout out, 10u8);
+    let table = crc_table();
+    push_be32(inout out, 13u32);
+    let ihdr_start = out.len();
+    push_byte(inout out, 73u8);
+    push_byte(inout out, 72u8);
+    push_byte(inout out, 68u8);
+    push_byte(inout out, 82u8);
+    push_be32(inout out, to_u32(width));
+    push_be32(inout out, to_u32(height));
+    push_byte(inout out, 8u8);
+    push_byte(inout out, 3u8);
+    push_byte(inout out, 0u8);
+    push_byte(inout out, 0u8);
+    push_byte(inout out, 0u8);
+    let ihdr_end = out.len();
+    let ihdr_crc = crc_range(out, ihdr_start, ihdr_end, table);
+    push_be32(inout out, ihdr_crc);
+    push_be32(inout out, 768u32);
+    let plte_start = out.len();
+    push_byte(inout out, 80u8);
+    push_byte(inout out, 76u8);
+    push_byte(inout out, 84u8);
+    push_byte(inout out, 69u8);
+    var pi: usize = 0;
+    while (pi < 256) {
+        let p = to_u32(pi);
+        let r3 = (p >> 5) & 7u32;
+        let g3 = (p >> 2) & 7u32;
+        let b2 = p & 3u32;
+        push_byte(inout out, to_u8((r3 * 255u32) / 7u32));
+        push_byte(inout out, to_u8((g3 * 255u32) / 7u32));
+        push_byte(inout out, to_u8((b2 * 255u32) / 3u32));
+        pi += 1;
+    }
+    let plte_end = out.len();
+    let plte_crc = crc_range(out, plte_start, plte_end, table);
+    push_be32(inout out, plte_crc);
+    push_be32(inout out, to_u32(z.len()));
+    let idat_start = out.len();
+    push_byte(inout out, 73u8);
+    push_byte(inout out, 68u8);
+    push_byte(inout out, 65u8);
+    push_byte(inout out, 84u8);
+    var zi: usize = 0;
+    while (zi < z.len()) {
+        out.push(z[zi]);
+        zi += 1;
+    }
+    let idat_end = out.len();
+    let idat_crc = crc_range(out, idat_start, idat_end, table);
+    push_be32(inout out, idat_crc);
+    push_be32(inout out, 0u32);
+    let iend_start = out.len();
+    push_byte(inout out, 73u8);
+    push_byte(inout out, 69u8);
+    push_byte(inout out, 78u8);
+    push_byte(inout out, 68u8);
+    let iend_end = out.len();
+    let iend_crc = crc_range(out, iend_start, iend_end, table);
+    push_be32(inout out, iend_crc);
+    let payload = match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    return match (fs.write_text(path, payload)) {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+}

@@ -1,26 +1,66 @@
 module vlc_main;
 
-import std.args;
-import std.gui;
-import std.text;
 import vlc_app;
+import vlc_canvas;
 import vlc_model;
 
-fn argument(caps: Caps, kind: Text, fallback: Text) -> Text {
-    return match (args.after(caps.args, kind)) {
-        Some(value) => value,
-        None => fallback,
-    };
+fn has_flag(values: [Text], flag: Text) -> bool {
+    for (value in values) {
+        if (value == flag) {
+            return true;
+        }
+    }
+    return false;
 }
 
-fn number_argument(caps: Caps, kind: Text, fallback: i64) -> i64 {
-    let value = argument(caps, kind, "");
+fn argument(caps: Caps, flag: Text, fallback: Text) -> Text {
+    let values = caps.args.values();
+    var i: usize = 0;
+    while (i + 1 < values.len()) {
+        if (values[i] == flag) {
+            return values[i + 1];
+        }
+        i += 1;
+    }
+    return fallback;
+}
+
+fn parse_i64(value: Text) -> Option[i64] {
+    let bytes = value.bytes();
+    if (bytes.is_empty()) {
+        return None;
+    }
+    var index: usize = 0;
+    var sign: i64 = 1;
+    if (bytes[0] == 45u8) {
+        sign = -1;
+        index = 1;
+    } else if (bytes[0] == 43u8) {
+        index = 1;
+    }
+    if (index >= bytes.len()) {
+        return None;
+    }
+    var out: i64 = 0;
+    while (index < bytes.len()) {
+        let byte = bytes[index];
+        if (byte < 48u8 || byte > 57u8) {
+            return None;
+        }
+        out = out * 10 + ((byte as i64) - 48);
+        index += 1;
+    }
+    return Some(out * sign);
+}
+
+fn number_argument(caps: Caps, flag: Text, fallback: i64) -> i64 {
+    let value = argument(caps, flag, "");
     if (value == "") {
         return fallback;
     }
-    return match (text.parse_i64(value)) {
-        Ok(parsed) => parsed,
-        Err(_) => fallback,
+    return match (parse_i64(value)) {
+        Some(parsed) => parsed,
+        None => fallback,
     };
 }
 
@@ -28,45 +68,34 @@ fn main(caps: Caps) {
     let base = argument(caps, "--fixtures", "tests/fixtures/media");
     let screenshot = argument(caps, "--screenshot", "/tmp/vlc-cerulean.png");
     let frame_limit = number_argument(caps, "--frames", 0);
-    let self_test = args.has_flag(caps.args, "--self-test");
-    let title = "Cerulean VLC";
-    let handle = gui.init(title, 1280, 800);
-    if (handle == 0) {
-        print("vlc: no display and no headless backend");
-        return;
-    }
+    let self_test = has_flag(caps.args.values(), "--self-test");
     var state = vlc_model.new_state(base);
     if (self_test) {
-        let ok = vlc_app.self_test(handle, inout state, screenshot);
-        gui.request_close(handle);
+        let ok = vlc_app.self_test(inout state, screenshot, caps.fs);
         if (!ok) {
             print("vlc: self-test failed");
         }
         return;
     }
-    vlc_model.open_current(inout state, false);
-    var frames: i64 = 0;
-    while (!gui.should_close(handle)) {
-        let events = gui.poll(handle);
-        if (events & gui.EVENT_CLOSE != 0) {
-            break;
-        }
-        if (events & gui.EVENT_PRESS != 0) {
-            vlc_app.click(handle, inout state, gui.click_x(handle), gui.click_y(handle), false);
-        }
-        if (events & gui.EVENT_KEY != 0) {
-            let key = gui.take_key(handle);
-            let _ = vlc_app.key(handle, inout state, key, false);
-        }
+    let opened = vlc_model.open_current(inout state, caps.fs);
+    let total = if (frame_limit > 0) {
+        frame_limit
+    } else {
+        1i64
+    };
+    var frame: i64 = 0;
+    while (frame < total) {
         vlc_model.refresh(inout state);
-        vlc_app.draw(handle, state);
-        frames += 1;
-        if (frame_limit > 0 && frames >= frame_limit) {
-            let saved = gui.screenshot(screenshot, 1280, 800);
+        var surface = vlc_canvas.new_canvas(1280, 800, 0x070b14ffu32);
+        vlc_app.draw(inout surface, state);
+        if (frame + 1 >= total) {
+            let saved = vlc_canvas.save_png(caps.fs, screenshot, surface);
             print(f"vlc: screenshot {screenshot} saved={saved}");
-            break;
         }
-        gui.wait(16);
+        frame += 1;
+    }
+    if (!opened) {
+        print(f"vlc: {vlc_model.state_label(state)}");
     }
     vlc_model.close(inout state);
     print("Cerulean VLC closed cleanly");

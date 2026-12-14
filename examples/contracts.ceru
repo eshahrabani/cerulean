@@ -33,3 +33,11 @@ property "withdraw never underflows" forall (start: u64, amount: u64) {
     assert(result.is_ok());
     assert(acct.balance == start - amount);
 }
+
+fn main(_caps: Caps) {
+    var acct = Account { balance: 10 };
+    match (withdraw(inout acct, 4)) {
+        Ok(_) => print(f"balance={acct.balance}"),
+        Err(_) => print("error"),
+    }
+}

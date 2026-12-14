@@ -163,8 +163,9 @@ Other known deviations:
 - The source standard library lives under `stdlib/src/std/`. It includes core
   utilities, math, text, collections, sorting, encoding, paths, IO/FS, time,
   randomness, environment/args, processes, JSON, logging, testing, and GTK4
-  GUI bindings. `examples/gui_studio/` is a native GTK4 dashboard written in
-  Cerulean and built through the same LLVM pipeline.
+  GUI bindings. The product examples under `examples/` are pure Cerulean
+  software-rendered applications built through the self-hosted machine
+  backend.
 
 ## Self-hosting bootstrap
 

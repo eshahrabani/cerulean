@@ -1,14 +1,19 @@
 module ffi_asm;
 
-@cfg(target_arch = "x86_64")
-foreign "asm" cpu {
-    pub fn rdtsc() -> u64;
-    code Asm
-    .globl rdtsc
-    rdtsc:
-      rdtsc
-      shl $32, %rdx
-      or %rdx, %rax
-      ret
-    end Asm
+// Pure Cerulean 64-bit mixing function.
+pub fn mix(value: u64) -> u64 {
+    var hash = value ^ 0x9e3779b97f4a7c15u64;
+    hash = hash * 0xbf58476d1ce4e5b9u64;
+    hash = hash ^ (hash >> 30);
+    hash = hash * 0x94d049bb133111ebu64;
+    hash = hash ^ (hash >> 27);
+    return hash;
+}
+
+pub fn fold(left: u64, right: u64) -> u64 {
+    return mix(left ^ right);
+}
+
+fn main(_caps: Caps) {
+    print(f"{fold(7u64, 9u64) % 1000000000u64}");
 }

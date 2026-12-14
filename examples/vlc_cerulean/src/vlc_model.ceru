@@ -1,8 +1,7 @@
 module vlc_model;
 
-import std.media;
-import std.text;
-
+// Pure Cerulean media model. Container headers are validated directly from
+// fixture files and playback state is driven by pure state transitions.
 pub struct Track {
     pub title: Text,
     pub artist: Text,
@@ -53,37 +52,99 @@ pub fn new_state(base: Text) -> AppState {
     return AppState { tracks: demo_tracks(base), selected: 0, handle: 0, playing: false, paused: false, volume: 72, position_ms: 0, duration_ms: 0, buffered: 0, tick: 0, status: "ready", has_frame: false, frame_width: 0, frame_height: 0, panel: 0, fullscreen: false, seek_drag: false, screenshot: "" };
 }
 
-pub fn open_current(state: inout AppState, headless: bool) -> bool {
+fn read_u32_le(data: Bytes, offset: usize) -> u32 {
+    let b0 = data[offset] as u32;
+    let b1 = data[offset + 1] as u32;
+    let b2 = data[offset + 2] as u32;
+    let b3 = data[offset + 3] as u32;
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+}
+
+fn matches_format(data: Text, track: Track) -> bool {
+    let bytes = data.bytes();
+    if (bytes.len() < 12) {
+        return false;
+    }
+    if (track.format == "WAV / PCM") {
+        return bytes[0] == 82u8 && bytes[1] == 73u8 && bytes[2] == 70u8 && bytes[3] == 70u8 && bytes[8] == 87u8 && bytes[9] == 65u8 && bytes[10] == 86u8 && bytes[11] == 69u8;
+    }
+    if (track.format == "OGG / Vorbis") {
+        return bytes[0] == 79u8 && bytes[1] == 103u8 && bytes[2] == 103u8 && bytes[3] == 83u8;
+    }
+    if (track.format == "MP4 / H.264") {
+        return bytes[4] == 102u8 && bytes[5] == 116u8 && bytes[6] == 121u8 && bytes[7] == 112u8;
+    }
+    return false;
+}
+
+fn wav_duration(data: Text) -> i64 {
+    let bytes = data.bytes();
+    var offset: usize = 12;
+    var byte_rate: u32 = 0;
+    var data_size: u32 = 0;
+    var found = false;
+    while (offset + 8 <= bytes.len()) {
+        let size = read_u32_le(bytes, offset + 4);
+        if (bytes[offset] == 102u8 && bytes[offset + 1] == 109u8 && bytes[offset + 2] == 116u8 && bytes[offset + 3] == 32u8) {
+            if (offset + 20 <= bytes.len()) {
+                byte_rate = read_u32_le(bytes, offset + 16);
+            }
+        }
+        if (bytes[offset] == 100u8 && bytes[offset + 1] == 97u8 && bytes[offset + 2] == 116u8 && bytes[offset + 3] == 97u8) {
+            data_size = size;
+            found = true;
+            break;
+        }
+        offset += 8 + (size as usize);
+    }
+    if (!found || byte_rate == 0u32) {
+        return 0;
+    }
+    return ((data_size as i64) * 1000) / (byte_rate as i64);
+}
+
+pub fn open_current(state: inout AppState, fs: Fs) -> bool {
     let track = current(state);
     if (track.path == "") {
         state.status = "no media";
         return false;
     }
-    if (state.handle != 0) {
-        media.close(state.handle);
-        state.handle = 0;
-    }
-    state.handle = media.open(track.path, 640, 360, headless);
-    if (state.handle == 0) {
-        state.status = "decoder unavailable";
+    let content = match (fs.read_text(track.path)) {
+        Ok(value) => value,
+        Err(_) => {
+            state.status = "missing media";
+            state.playing = false;
+            state.paused = false;
+            return false;
+        },
+    };
+    if (!matches_format(content, track)) {
+        state.status = "unsupported media";
         state.playing = false;
         state.paused = false;
         return false;
     }
+    state.handle = 1;
     state.playing = true;
     state.paused = false;
     state.position_ms = 0;
     state.duration_ms = track.duration_ms;
-    state.has_frame = false;
-    state.frame_width = 640;
-    state.frame_height = 360;
-    state.status = "playing";
-    media.set_volume(state.handle, state.volume);
-    let started = media.play(state.handle);
-    if (started != 0) {
-        state.status = "playback failed";
-        state.playing = false;
+    if (track.format == "WAV / PCM") {
+        let parsed = wav_duration(content);
+        if (parsed > 0) {
+            state.duration_ms = parsed;
+        }
     }
+    state.has_frame = track.video;
+    if (track.video) {
+        state.frame_width = 160;
+        state.frame_height = 90;
+    } else {
+        state.frame_width = 0;
+        state.frame_height = 0;
+    }
+    state.status = "playing";
+    state.buffered = 3;
     return true;
 }
 
@@ -92,34 +153,25 @@ pub fn refresh(state: inout AppState) {
     if (state.handle == 0) {
         return;
     }
-    state.position_ms = media.time(state.handle);
-    state.duration_ms = media.duration(state.handle);
-    if (state.duration_ms <= 0) {
-        state.duration_ms = current(state).duration_ms;
-    }
-    state.has_frame = media.has_frame(state.handle);
-    if (state.has_frame) {
-        state.frame_width = media.frame_width(state.handle);
-        state.frame_height = media.frame_height(state.handle);
-    }
-    let native_state = media.state(state.handle);
-    state.buffered = native_state;
-    if (native_state == media.STATE_PLAYING) {
-        state.playing = true;
-        state.paused = false;
-        state.status = "playing";
-    } else if (native_state == media.STATE_PAUSED) {
-        state.playing = true;
-        state.paused = true;
+    if (state.playing && !state.paused) {
+        state.position_ms += 20;
+        if (state.duration_ms > 0 && state.position_ms >= state.duration_ms) {
+            state.position_ms = state.duration_ms;
+            state.playing = false;
+            state.paused = false;
+            state.status = "ended";
+            state.buffered = 6;
+        } else {
+            state.status = "playing";
+            state.buffered = 3;
+        }
+    } else if (state.playing && state.paused) {
         state.status = "paused";
-    } else if (native_state == media.STATE_ENDED) {
-        state.playing = false;
-        state.paused = false;
-        state.status = "ended";
-    } else if (native_state == media.STATE_ERROR) {
-        state.playing = false;
-        state.paused = false;
-        state.status = "decode error";
+        state.buffered = 4;
+    } else if (state.status == "stopped") {
+        state.buffered = 5;
+    } else if (state.status == "ended") {
+        state.buffered = 6;
     }
 }
 
@@ -128,15 +180,18 @@ pub fn toggle_play(state: inout AppState) {
         return;
     }
     if (state.paused || !state.playing) {
-        media.resume(state.handle);
+        if (state.duration_ms > 0 && state.position_ms >= state.duration_ms) {
+            state.position_ms = 0;
+        }
         state.playing = true;
         state.paused = false;
         state.status = "playing";
+        state.buffered = 3;
     } else {
-        media.pause(state.handle);
         state.playing = true;
         state.paused = true;
         state.status = "paused";
+        state.buffered = 4;
     }
 }
 
@@ -144,31 +199,30 @@ pub fn stop(state: inout AppState) {
     if (state.handle == 0) {
         return;
     }
-    media.stop(state.handle);
     state.playing = false;
     state.paused = false;
     state.position_ms = 0;
     state.status = "stopped";
+    state.buffered = 5;
 }
 
-pub fn select(state: inout AppState, index: usize, headless: bool) {
+pub fn select(state: inout AppState, index: usize, fs: Fs) {
     if (state.tracks.is_empty()) {
         return;
     }
     state.selected = index % state.tracks.len();
-    let _ = open_current(inout state, headless);
+    let _ = open_current(inout state, fs);
 }
 
-pub fn next(state: inout AppState, headless: bool) {
+pub fn next(state: inout AppState, fs: Fs) {
     if (state.tracks.is_empty()) {
         return;
     }
     let count = state.tracks.len();
-    let index = (state.selected + 1) % count;
-    select(inout state, index, headless);
+    select(inout state, (state.selected + 1) % count, fs);
 }
 
-pub fn previous(state: inout AppState, headless: bool) {
+pub fn previous(state: inout AppState, fs: Fs) {
     if (state.tracks.is_empty()) {
         return;
     }
@@ -178,23 +232,14 @@ pub fn previous(state: inout AppState, headless: bool) {
     } else {
         state.selected - 1
     };
-    select(inout state, index, headless);
+    select(inout state, index, fs);
 }
 
 pub fn seek_relative(state: inout AppState, delta_ms: i64) {
     if (state.handle == 0) {
         return;
     }
-    var target = state.position_ms + delta_ms;
-    if (target < 0) {
-        target = 0;
-    }
-    if (target > state.duration_ms) {
-        target = state.duration_ms;
-    }
-    media.seek(state.handle, target);
-    state.position_ms = target;
-    state.status = "seek";
+    seek_to(inout state, state.position_ms + delta_ms);
 }
 
 pub fn seek_to(state: inout AppState, target_ms: i64) {
@@ -205,10 +250,9 @@ pub fn seek_to(state: inout AppState, target_ms: i64) {
     if (target < 0) {
         target = 0;
     }
-    if (target > state.duration_ms) {
+    if (state.duration_ms > 0 && target > state.duration_ms) {
         target = state.duration_ms;
     }
-    media.seek(state.handle, target);
     state.position_ms = target;
     state.status = "seek";
 }
@@ -221,17 +265,21 @@ pub fn change_volume(state: inout AppState, delta: i32) {
     if (state.volume > 100) {
         state.volume = 100;
     }
-    if (state.handle != 0) {
-        media.set_volume(state.handle, state.volume);
-    }
-    state.status = "volume";
 }
 
 pub fn close(state: inout AppState) {
-    if (state.handle != 0) {
-        media.close(state.handle);
-        state.handle = 0;
+    state.handle = 0;
+    state.playing = false;
+    state.paused = false;
+    state.status = "stopped";
+    state.buffered = 5;
+}
+
+fn two_digits(value: i64) -> Text {
+    if (value < 10) {
+        return f"0{value}";
     }
+    return f"{value}";
 }
 
 pub fn format_time(milliseconds: i64) -> Text {
@@ -241,45 +289,48 @@ pub fn format_time(milliseconds: i64) -> Text {
     }
     let minutes = value / 60000;
     let seconds = (value % 60000) / 1000;
-    return f"{minutes}:{text.pad_left(f"{seconds}", 2, "0")}";
+    return f"{minutes}:{two_digits(seconds)}";
 }
 
 pub fn state_label(state: AppState) -> Text {
-    if (state.buffered == media.STATE_OPENING) {
-        return "opening";
+    if (state.handle == 0) {
+        if (state.status == "missing media" || state.status == "unsupported media" || state.status == "no media") {
+            return state.status;
+        }
+        return "ready";
     }
-    if (state.buffered == media.STATE_BUFFERING) {
-        return "buffering";
-    }
-    if (state.buffered == media.STATE_PLAYING) {
-        return "playing";
-    }
-    if (state.buffered == media.STATE_PAUSED) {
-        return "paused";
-    }
-    if (state.buffered == media.STATE_STOPPED) {
+    if (state.status == "stopped") {
         return "stopped";
     }
-    if (state.buffered == media.STATE_ENDED) {
+    if (state.status == "ended") {
         return "ended";
     }
-    if (state.buffered == media.STATE_ERROR) {
-        return "error";
+    if (state.paused) {
+        return "paused";
+    }
+    if (state.playing) {
+        return "playing";
     }
     return "ready";
+}
+
+fn i64_f(value: i64) -> f64 {
+    return match (value as? f64) {
+        Some(converted) => converted,
+        None => 0.0,
+    };
 }
 
 pub fn progress(state: AppState) -> f64 {
     if (state.duration_ms <= 0) {
         return 0.0;
     }
-    let position = state.position_ms as? f64;
-    let duration = state.duration_ms as? f64;
-    return match (position) {
-        Some(value) => match (duration) {
-            Some(total) => value / total,
-            None => 0.0,
-        },
-        None => 0.0,
-    };
+    var ratio = i64_f(state.position_ms) / i64_f(state.duration_ms);
+    if (ratio < 0.0) {
+        ratio = 0.0;
+    }
+    if (ratio > 1.0) {
+        ratio = 1.0;
+    }
+    return ratio;
 }

@@ -1,15 +1,69 @@
 module call_interop;
 
-import std.args;
-import std.interop;
-import std.proc;
-import std.text;
+// Pure Cerulean command dispatch over arguments. No external process,
+// library, or native bindings are used.
+fn parse_i64(value: Text) -> i64 {
+    let bytes = value.bytes();
+    if (bytes.is_empty()) {
+        return 0;
+    }
+    var index: usize = 0;
+    var sign: i64 = 1;
+    let first = bytes.get(0) ?? 0u8;
+    if (first == 45u8) {
+        sign = -1;
+        index = 1;
+    } else if (first == 43u8) {
+        index = 1;
+    }
+    if (index >= bytes.len()) {
+        return 0;
+    }
+    var out: i64 = 0;
+    while (index < bytes.len()) {
+        let byte = bytes.get(index) ?? 0u8;
+        if (byte < 48u8 || byte > 57u8) {
+            return 0;
+        }
+        out = out * 10 + ((byte as i64) - 48);
+        index += 1;
+    }
+    return out * sign;
+}
 
-// Calls an executable or interpreter wrapper supplied by the caller.  The
-// wrapper is produced by the target language toolchain; this program is the
-// Cerulean side of the process interop contract.
+fn number_argument(caps: Caps, index: usize, fallback: i64) -> i64 {
+    let values = caps.args.values();
+    return match (values.get(index)) {
+        Some(raw) => parse_i64(raw),
+        None => fallback,
+    };
+}
+
+fn dispatch(target: Text, left: i64, right: i64) -> Result[i64, Text] {
+    if (target == "double") {
+        return Ok(left * 2);
+    }
+    if (target == "square") {
+        return Ok(left * left);
+    }
+    if (target == "negate") {
+        return Ok(-left);
+    }
+    if (target == "add") {
+        return Ok(left + right);
+    }
+    if (target == "multiply") {
+        return Ok(left * right);
+    }
+    if (target == "sum_squares") {
+        return Ok(left * left + right * right);
+    }
+    return Err(f"interop: unknown target {target}");
+}
+
 fn main(caps: Caps) {
-    let target = match (args.get(caps.args, 0)) {
+    let values = caps.args.values();
+    let target = match (values.get(0)) {
         Some(value) => value,
         None => "",
     };
@@ -17,14 +71,10 @@ fn main(caps: Caps) {
         print("interop: missing target");
         return;
     }
-    match (interop.call(caps.proc, target, [])) {
-        Ok(output) => {
-            if (output.status != 0) {
-                print(f"interop: status {output.status}");
-                return;
-            }
-            print(text.trim(proc.stdout(output)));
-        },
-        Err(error) => print(f"interop: {error.message}"),
+    let left = number_argument(caps, 1, 0);
+    let right = number_argument(caps, 2, 0);
+    match (dispatch(target, left, right)) {
+        Ok(value) => print(f"interop: {target} {value}"),
+        Err(message) => print(message),
     }
 }

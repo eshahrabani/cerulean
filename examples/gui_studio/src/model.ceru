@@ -90,7 +90,7 @@ fn demo_metrics() -> List[Metric] {
 fn demo_agents() -> List[Agent] {
     var out: List[Agent] = List.new();
     out.push(Agent { name: "atlas", role: "compiler", progress: 78, phase: "ownership checker", tokens: 182000, healthy: true });
-    out.push(Agent { name: "kepler", role: "runtime", progress: 64, phase: "LLVM lowering", tokens: 226000, healthy: true });
+    out.push(Agent { name: "kepler", role: "runtime", progress: 64, phase: "machine lowering", tokens: 226000, healthy: true });
     out.push(Agent { name: "iris", role: "ui", progress: 91, phase: "dashboard polish", tokens: 94000, healthy: true });
     out.push(Agent { name: "orion", role: "verification", progress: 43, phase: "property shrinking", tokens: 310000, healthy: false });
     out.push(Agent { name: "vega", role: "docs", progress: 12, phase: "context packets", tokens: 48000, healthy: true });
@@ -110,10 +110,10 @@ fn demo_builds() -> List[Build] {
 
 fn demo_packages() -> List[Package] {
     var out: List[Package] = List.new();
-    out.push(Package { name: "serde-compat", version: "1.2.0", license: "MIT", trust: "verified", used: true });
-    out.push(Package { name: "gtk4", version: "4.22.4", license: "LGPL-2.1", trust: "native", used: true });
-    out.push(Package { name: "cairo", version: "1.18.4", license: "LGPL-2.1", trust: "native", used: true });
-    out.push(Package { name: "llvm", version: "21.1.8", license: "Apache-2.0", trust: "toolchain", used: true });
+    out.push(Package { name: "std-core", version: "0.1.0", license: "MIT", trust: "verified", used: true });
+    out.push(Package { name: "std-text", version: "0.1.0", license: "MIT", trust: "verified", used: true });
+    out.push(Package { name: "std-collections", version: "0.1.0", license: "MIT", trust: "verified", used: true });
+    out.push(Package { name: "machine-backend", version: "0.1.0", license: "Apache-2.0", trust: "toolchain", used: true });
     out.push(Package { name: "crypto-core", version: "0.9.1", license: "Apache-2.0", trust: "review", used: false });
     return out;
 }
@@ -123,7 +123,7 @@ fn demo_events() -> List[Event] {
     out.push(Event { tick: 0, level: "info", text: "workspace restored from checkpoint 7f2a" });
     out.push(Event { tick: 0, level: "pass", text: "ownership checker: 0 findings" });
     out.push(Event { tick: 0, level: "warn", text: "orion is waiting on a property counterexample" });
-    out.push(Event { tick: 0, level: "info", text: "LLVM module emitted 47 native functions" });
+    out.push(Event { tick: 0, level: "info", text: "machine backend emitted 47 native functions" });
     return out;
 }
 

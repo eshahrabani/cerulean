@@ -69,7 +69,7 @@ dependency without reloading it, and calls an IFUNC-resolved function returning
 42. Objects that need `ld-linux` (for example glibc) still skip constructors and
 IFUNC resolvers, so glibc allocation is not yet initialized. Remaining limits:
 no symbol versioning, hash-only (not full-path) soname dedup, glibc
-initialization, pure-Cerulean GTK/VLC bindings, multi-module constants and
+initialization, pure-Cerulean replacements for the stdlib GUI/media bindings, multi-module constants and
 foreign blocks. Foreign blocks with inline C still fall back to the legacy
 LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
 threads use clone/futex with synchronous scope joins; sockets accept loopback
@@ -122,8 +122,8 @@ cmp build/bootstrap/stage1 build/bootstrap/stage2
 # machine subset); these use the checked-in C runtime/toolchain.
 ./build/bootstrap/ceru-self0 build examples/hello.ceru --backend c --out build/bootstrap/hello-c
 ./build/bootstrap/ceru-self0 build examples/hello.ceru --emit llvm --out build/bootstrap/hello.ll
-./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio --link-c
-./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc --link-c
+./build/bootstrap/ceru-self0 build examples/gui_studio --out build/bootstrap/gui-studio
+./build/bootstrap/ceru-self0 build examples/vlc_cerulean --out build/bootstrap/vlc
 ```
 
 The fixpoint is defined on the machine backend: stage builds pass

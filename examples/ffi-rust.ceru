@@ -1,17 +1,52 @@
 module ffi_rust;
 
-foreign "rust" hashing {
-    pub fn fnv1a(data: *const u8, len: usize) -> u64;
-    code Rust
-    #[no_mangle]
-    pub extern "C" fn fnv1a(data: *const u8, len: usize) -> u64 {
-      let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-      let mut h: u64 = 0xcbf29ce484222325;
-      for b in bytes {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-      }
-      h
+// Pure Cerulean FNV-1a hash over a byte buffer.
+pub fn fnv1a(data: Bytes) -> u64 {
+    var hash: u64 = 14695981039346656037u64;
+    var i: usize = 0;
+    while (i < data.len()) {
+        let byte = data[i];
+        hash = (hash ^ (byte as u64)) * 1099511628211u64;
+        i += 1;
     }
-    end Rust
+    return hash;
+}
+
+fn hex_digit(value: u64) -> Text {
+    if (value < 10u64) {
+        return f"{value}";
+    }
+    if (value == 10u64) {
+        return "a";
+    }
+    if (value == 11u64) {
+        return "b";
+    }
+    if (value == 12u64) {
+        return "c";
+    }
+    if (value == 13u64) {
+        return "d";
+    }
+    if (value == 14u64) {
+        return "e";
+    }
+    return "f";
+}
+
+fn hex_text(value: u64) -> Text {
+    var out = "";
+    var remaining = value;
+    var i: usize = 0;
+    while (i < 16) {
+        let nibble = (remaining >> 60) & 15u64;
+        out = f"{out}{hex_digit(nibble)}";
+        remaining = remaining * 16u64;
+        i += 1;
+    }
+    return out;
+}
+
+fn main(_caps: Caps) {
+    print(f"fnv1a={hex_text(fnv1a("cerulean".bytes()))}");
 }

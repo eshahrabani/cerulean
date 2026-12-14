@@ -2,7 +2,7 @@
 
 Cerulean is an agent-first systems programming language: C-like on the surface, statically and soundly typed, memory-safe without lifetime annotations, capability-secured, contract-checked, and designed so that the compiler and its machine-readable protocol are the primary interface for AI coding agents.
 
-This repository contains the **v0.1 specification**, the implementation blueprint, a **self-hosted implementation** under [`bootstrap/`](bootstrap/), and the retained first-generation Python implementation under [`legacy/compiler/`](legacy/compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source-first standard library with networking, HTTP, JSON, interop, media, and GTK4 bindings, C/C++ foreign-block execution, process interop for major language runtimes, and two native GTK4 applications written in Cerulean, including a VLC-style media player. It includes a portable WASM backend, a manifest/lockfile package graph, an SMT-style contract prover, and pthread-backed native task execution.
+This repository contains the **v0.1 specification**, the implementation blueprint, a **self-hosted implementation** under [`bootstrap/`](bootstrap/), and the retained first-generation Python implementation under [`legacy/compiler/`](legacy/compiler/). The reference implementation includes the lexer, parser, canonical formatter, name/type/ownership/capability checkers, contract and property tests, a typed-AST interpreter, a native LLVM IR backend, a portable C backend, a source-first standard library with networking, HTTP, JSON, interop, media, and GTK4 bindings, C/C++ foreign-block execution, process interop for major language runtimes, and two pure Cerulean software-rendered applications, including a media cockpit. It includes a portable WASM backend, a manifest/lockfile package graph, an SMT-style contract prover, and pthread-backed native task execution.
 
 ## The claim, precisely
 
@@ -30,7 +30,7 @@ Cerulean is aimed at teams that want systems-level control and C ABI interoperab
 | Build determinism | Specified and tested by the reference implementation | Requires deliberate setup | Requires deliberate setup |
 | Maturity | v0.1 reference implementation, declared subset, pre-production | Mature ecosystem | Mature ecosystem |
 
-The practical differentiator is the combination: **C-like code and C ABI reachability, memory safety without lifetime annotations, capability-confined authority, executable contracts, and a machine-readable compiler protocol in one language.** The reference implementation already exercises that combination with a source standard library, JSON/HTTP/networking, process interop, GTK4 bindings, and two native GUI applications.
+The practical differentiator is the combination: **C-like code and C ABI reachability, memory safety without lifetime annotations, capability-confined authority, executable contracts, and a machine-readable compiler protocol in one language.** The reference implementation already exercises that combination with a source standard library, JSON/HTTP/networking, process interop, native bindings, and two pure Cerulean software-rendered applications.
 
 Performance is measured, not assumed, and the current answer is deliberately uncomfortable. The separate [`benchmark/comparative/`](benchmark/comparative/) suite runs the same 19 workloads in the ten major general-purpose languages plus Cerulean. On the reference host, the self-hosted C backend is **0.032x C, 0.031x C++, 0.029x Rust, and 0.036x Go** on the geometric mean: roughly **28–34x slower** than those compiled baselines. It is faster than Python on the geometric mean (Python 1.159x), but Python wins all ten Benchmarks Game kernels; Cerulean's geometric mean is helped by Python's process startup and process-pool costs. The reference LLVM pipeline is measured separately by the legacy [`benchmark/`](benchmark/) suite and is near the C/Rust point estimate; the self-hosted C backend is a bootstrap runtime, not native-performance parity.
 
@@ -219,10 +219,10 @@ self-hosted C backend MUST NOT be substituted for it.
 │   ├── diagnostics/
 │   │   └── catalog.md               initial stable diagnostic codes
 │   └── fixtures/                    schema and diagnostic fixtures
-├── examples/                         illustrative Cerulean programs
-│   ├── gui_studio/                   high-complexity GTK4 desktop application
-│   ├── vlc_cerulean/                 native GTK4 VLC-style media player
-│   └── call_interop.ceru             process interop driver
+├── examples/                         illustrative pure Cerulean programs
+│   ├── gui_studio/                   pure Cerulean software-rendered dashboard
+│   ├── vlc_cerulean/                 pure Cerulean software media cockpit
+│   └── call_interop.ceru             pure Cerulean command dispatch example
 ├── stdlib/                           source standard library (`std.*`)
 ├── legacy/compiler/                  first-generation Python compiler and tests
 ├── bootstrap/                        self-hosted compiler written in Cerulean
@@ -266,10 +266,9 @@ self-hosted C backend MUST NOT be substituted for it.
 ./ceru run examples/hello.ceru --native
 ./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
 ./ceru build examples/gui_studio --out build/gui_studio
-./ceru build examples/gui_studio --out build/gui_studio --backend c
+./build/gui_studio --self-test
 ./ceru build examples/vlc_cerulean --out build/vlc_cerulean
 build/vlc_cerulean --self-test --fixtures tests/fixtures/media --screenshot /tmp/vlc.png
-python3 -m unittest discover -s legacy/compiler/tests -p 'test_ffi_languages.py' -v
 ./ceru build examples/hello.ceru --backend wasm --out build/hello.wasm
 ./ceru run examples/hello.ceru --backend wasm
 ./ceru prove examples/proofs.ceru --json
@@ -289,11 +288,11 @@ C runtime or libc. `bootstrap/bootstrap.sh` reaches a byte-identical C-free
 machine ELF fixpoint using the checked-in self-hosted seed. The textual LLVM IR
 backend and portable C backend (`--backend llvm` / `--backend c`) remain
 available for cross-platform and foreign forms outside the machine subset;
-`--link-c` opts into the checked-in host C runtime explicitly. The GUI example
-uses GTK4 through the standard library's `std.gui` native bindings and supports
-`--self-test` for headless verification. The VLC-style example uses
-`std.media`/libvlc for decoding while its playlist, transport, state machine,
-and drawing remain Cerulean.
+`--link-c` opts into the checked-in host C runtime explicitly. The examples
+under `examples/` are pure Cerulean and build on the same C-free machine
+backend without external libraries or native bindings. The GUI studio and
+VLC-style cockpit use self-contained software canvases and indexed-PNG writers
+with headless `--self-test` support.
 
 See [`legacy/compiler/README.md`](legacy/compiler/README.md) for the implemented subset,
 known deviations, commands, and test instructions.
@@ -305,8 +304,8 @@ known deviations, commands, and test instructions.
 - A Level 8 self-hosting **profile** is provided by `bootstrap/`: a compiler written in Cerulean. `./ceru` executes the installed self-hosted binary for every command; the first-generation Python compiler is retained under `legacy/` as an optional stage-0 seed and differential parity oracle. On x86_64 Linux the compiler bootstraps through the C-free machine backend to a byte-identical static ELF fixpoint (23 modules, 1329 functions, 4,521,032 bytes; `stage1 == stage2 == stage3`), with no C runtime, libc, assembler, or linker involved. The profile includes stdlib and examples-tree compilation, C/C++ foreign modules, a self-hosted LLVM IR backend, closures, native run/test harnesses, GUI/VLC application builds, a positive corpus, and catalogued negative diagnostics. Schema-validated compiler and runtime benchmarks are checked in under `benchmark/`. Level 8 is a profile, not a cumulative language level; see [`spec/17-self-hosting.md`](spec/17-self-hosting.md) and [`bootstrap/README.md`](bootstrap/README.md).
 - The LLVM-backed self-hosted compiler's current comparative result (19 workloads, 11 languages, 21 timed rounds) is 1.37× slower than the per-workload best of C/C++/Rust and 1.15–1.25× slower than C, C++, and Rust on the geometric mean, 176.3× better than its pre-optimization baseline. C, C++, Rust, and Go remain faster; Cerulean leads Python, R, PHP, Java, C#, and JavaScript. The current table and historical raw reports are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`benchmark/comparative/results/optimized-latest.md`](benchmark/comparative/results/optimized-latest.md), and [`optimized-latest.json`](benchmark/comparative/results/optimized-latest.json).
 - On x86_64 Linux the native pipeline emits static C-free machine-code ELFs with direct syscalls as its primary backend and uses no C runtime or libc; the retained LLVM IR and C backends keep the checked-in C runtime for cross-platform and foreign forms outside the machine subset.
-- The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. A native VLC-style player under `examples/vlc_cerulean/` exercises WAV, OGG, and MP4 playback.
-- `examples/gui_studio/` is a high-complexity GTK4 desktop dashboard written in Cerulean; it builds through the retained LLVM/C pipeline and has a headless `--self-test` mode.
+- The source standard library under `stdlib/src/std/` covers core utilities, math, text, collections, sorting, encoding, paths, IO/FS, time, randomness, environment/args, processes, networking/HTTP, JSON, logging, testing, interop, media, and GTK4 GUI bindings. The VLC-style cockpit under `examples/vlc_cerulean/` is pure Cerulean, validates checked-in WAV, OGG, and MP4 headers, and renders a software media interface and PNG screenshots.
+- `examples/gui_studio/` is a pure Cerulean software-rendered dashboard; it builds as a static C-free ELF and has a headless `--self-test` mode.
 - WASM currently targets the checked core subset (primitive values, calls, locals, arithmetic, control flow, string/int/float printing); structs, closures, and foreign blocks are reported as `E0809`. The manifest/lockfile resolver supports local path dependencies and deterministic content hashes; registry/network fetching is deliberately absent. The prover handles straight-line linear arithmetic and returns `unknown` outside that subset. Native task scopes run on pthread workers; cancellation remains cooperative. Rust/assembly execution and inline asm execution remain unimplemented. Fake capabilities and some library methods remain interpreter-only.
 - Two benchmark layers exist. [`benchmark/native/`](benchmark/native/) records absolute self-hosted Cerulean performance on 19 workloads; [`benchmark/comparative/`](benchmark/comparative/) runs the same 19 workloads in the TIOBE top-ten general-purpose languages plus Cerulean, validates every checksum, and publishes per-language medians and geometric-mean slowdown. The optimized LLVM-backed self-hosted compiler is 1.15–1.25× slower than C/C++/Rust and 1.37× slower than the per-workload best on the geometric mean, while leading Python, R, PHP, Java, C#, and JavaScript; C, C++, Rust, and Go remain faster. That is a performance record, not a dominance claim. The older [`benchmark/`](benchmark/) suite compares the reference LLVM pipeline with C and Rust across startup, integer, floating-point, memory, sorting, text, map, concurrency, and file-I/O domains; C++ is contextual. The self-hosted compiler is measured separately under [`benchmark/compiler/`](benchmark/compiler/). Its legacy results remain in [`benchmark/results/latest.md`](benchmark/results/latest.md).
 - Normative text is under `spec/`; external references and rationale are informative unless explicitly marked normative.

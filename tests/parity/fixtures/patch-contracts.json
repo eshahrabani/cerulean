@@ -1,7 +1,7 @@
 {
   "schema": "cerulean.patch.v1",
   "base": {
-    "program_hash": "sha256:4b4dc8e9854c05a55a335ea3348452dcbd7e8dfeb64d656483d01caa74f33d47",
+    "program_hash": "sha256:afa4b9b89143856916acbf3a69243000c5b7f73458cb006fce9759b06780f39e",
     "symbols": {
       "contracts.withdraw": "sha256:550485e7867a915779a71a2f26b85a60674d37f735246ed8dacf4f3db9554cea",
       "contracts::test::withdraw rejects overdraft": "sha256:24c989d3fc008dbe1758ca24b9cfbfae975ba5172cafe0f074ab86f06181565f"
