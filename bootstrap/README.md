@@ -51,12 +51,20 @@ It maps and calls `/usr/lib/x86_64-linux-gnu/libc.so.6` `getpid` without libc
 startup. The
 M4 gate assembles two shared objects byte-for-byte (SysV and GNU hash, with a
 RELATIVE-relocated GOT slot) and calls their exports with poisoned C tools.
-Known limits: no `DT_NEEDED` recursion or constructors/init arrays yet;
-single-library TLS only; unresolved imported symbols are not globally resolved
-(libc `malloc` therefore crashes on ld-linux imports); foreign blocks with
-inline C still fall back to the LLVM/C path; multi-module imports,
-pure-Cerulean GTK/VLC bindings, and the self-hosted machine-code fixpoint
-remain open. Milestone-3 limits also stand: closures take at most one parameter;
+`DT_NEEDED` is loaded recursively through a 32-object registry, skipping
+`ld-linux`, with relative and `/lib`/`/usr/lib` soname search, a basename-hash
+registry that deduplicates sonames and terminates dependency cycles, global
+SysV lookup with a GNU-hash fallback for undefined `GLOB_DAT`/`JUMP_SLOT`
+relocations, a shared multi-object static-TLS area, dependent constructors, and
+two-pass `IRELATIVE` resolvers. The M4 gate resolves `dep_value` through a
+GNU-hash-only dependency whose constructor writes 88, invokes a cyclic
+dependency without reloading it, and calls an IFUNC-resolved function returning
+42. Objects that need `ld-linux` (for example glibc) still skip constructors and
+IFUNC resolvers, so glibc allocation is not yet initialized. Remaining limits:
+no symbol versioning, hash-only (not full-path) soname dedup, glibc
+initialization, pure-Cerulean GTK/VLC bindings, multi-module constants and
+foreign blocks, and the self-hosted machine-code fixpoint. Foreign blocks with
+inline C still fall back to the LLVM/C path. Milestone-3 limits also stand: closures take at most one parameter;
 threads use clone/futex with synchronous scope joins; sockets accept loopback
 `host:port` endpoints and return one read per `read_text`; process execution
 runs an absolute program path with inherited environment; float formatting

@@ -1,0 +1,10 @@
+module ffi_dep;
+
+foreign "c" demo {
+    link "ceru_main";
+    pub fn call_dep() -> i32;
+}
+
+fn main(_caps: Caps) {
+    print(demo.call_dep());
+}

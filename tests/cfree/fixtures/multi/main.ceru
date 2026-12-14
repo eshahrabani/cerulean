@@ -1,0 +1,7 @@
+module main;
+
+import mathx;
+
+fn main(_caps: Caps) {
+    print(mathx.add(20, 22));
+}

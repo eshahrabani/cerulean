@@ -4,9 +4,11 @@ foreign "c" demo {
     link "ceru_demo";
     pub fn add(a: i32, b: i32) -> i32;
     pub fn get() -> i64;
+    pub fn call_ifunc() -> i32;
 }
 
 fn main(_caps: Caps) {
     print(demo.add(20, 22));
     print(demo.get());
+    print(demo.call_ifunc());
 }

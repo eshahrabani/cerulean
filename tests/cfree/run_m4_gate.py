@@ -108,7 +108,7 @@ def main() -> None:
     executed = run([str(binary)], env, cwd=WORK)
     if executed.returncode != 0:
         fail(f"loader fixture: exit {executed.returncode}\n{executed.stdout!r}\n{executed.stderr!r}")
-    if executed.stdout != b"42\n124\n":
+    if executed.stdout != b"42\n124\n42\n":
         fail(f"loader fixture: stdout {executed.stdout!r} != b'42\\n123\\n'")
 
     build_demo_shared_object(WORK / "libceru_gnu.so", gnu=True)
@@ -131,6 +131,48 @@ def main() -> None:
     executed = run([str(gnu_binary)], env, cwd=WORK)
     if executed.returncode != 0 or executed.stdout != b"42\n124\n":
         fail(f"GNU-hash fixture: exit {executed.returncode}, stdout {executed.stdout!r}")
+
+    from elf_fixture import build_dependency_objects
+    build_dependency_objects(WORK / "libceru_dep.so", WORK / "libceru_main.so")
+    dep_binary = WORK / "ffi-dep"
+    dep_source = WORK / "ffi-dep.c"
+    for path in (dep_binary, dep_source):
+        if path.exists():
+            path.unlink()
+    built = run(
+        [str(compiler), "build", "tests/cfree/fixtures/ffi_dep.ceru", "--out",
+         str(dep_binary.relative_to(ROOT)), "--backend", "machine"],
+        env,
+    )
+    output = (built.stdout + built.stderr).decode(errors="replace")
+    if built.returncode != 0:
+        fail(f"DT_NEEDED fixture: build failed:\n{output}")
+    if dep_source.exists():
+        fail("DT_NEEDED fixture: emitted a C source file")
+    check_static(dep_binary, env)
+    executed = run([str(dep_binary)], env, cwd=WORK)
+    if executed.returncode != 0 or executed.stdout != b"88\n":
+        fail(f"DT_NEEDED fixture: exit {executed.returncode}, stdout {executed.stdout!r}")
+
+    multi_binary = WORK / "multi"
+    multi_source = WORK / "multi.c"
+    for path in (multi_binary, multi_source):
+        if path.exists():
+            path.unlink()
+    built = run(
+        [str(compiler), "build", "tests/cfree/fixtures/multi", "--out",
+         str(multi_binary.relative_to(ROOT)), "--backend", "machine"],
+        env,
+    )
+    output = (built.stdout + built.stderr).decode(errors="replace")
+    if built.returncode != 0:
+        fail(f"multi-module: build failed:\n{output}")
+    if multi_source.exists():
+        fail("multi-module: emitted a C source file")
+    check_static(multi_binary, env)
+    executed = run([str(multi_binary)], env, cwd=WORK)
+    if executed.returncode != 0 or executed.stdout != b"42\n":
+        fail(f"multi-module: exit {executed.returncode}, stdout {executed.stdout!r}")
 
     libc = Path("/usr/lib/x86_64-linux-gnu/libc.so.6")
     if libc.exists():
