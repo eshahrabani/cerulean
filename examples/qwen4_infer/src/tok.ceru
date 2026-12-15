@@ -1,0 +1,622 @@
+module tok;
+
+import gguf;
+
+struct Tok {
+    n_tokens: i64,
+    arena: i64,
+    offs: i64,
+    lens: i64,
+    hash_slots: i64,
+    hash_mask: i64,
+    special_ids: i64,
+    special_count: i64,
+    sym_starts: i64,
+    pair_keys: i64,
+    pair_vals: i64,
+    pair_mask: i64,
+    byte_ids: i64,
+}
+
+struct TokIds {
+    ptr: i64,
+    len: i64,
+}
+
+fn token_type_at(mm: gguf.GgufModel, id: i64) -> i64 {
+    let t = mm.types_type;
+    if (t == 0 || t == 7) {
+        return Raw.load_u8((mm.types_array + id) as usize);
+    }
+    if (t == 2 || t == 3) {
+        return Raw.load_u16((mm.types_array + id * 2) as usize);
+    }
+    if (t == 4 || t == 5 || t == 6) {
+        return Raw.load_u32((mm.types_array + id * 4) as usize);
+    }
+    return Raw.load_i64((mm.types_array + id * 8) as usize);
+}
+
+fn hash_bytes(ptr: i64, len: i64) -> i64 {
+    var h: i64 = 1469598103934665603;
+    var i: i64 = 0;
+    while (i < len) {
+        let b = Raw.load_u8((ptr + i) as usize);
+        h = (h ^ b) * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn cp_to_byte(cp: i64) -> i64 {
+    if ((cp >= 33 && cp <= 126) || (cp >= 161 && cp <= 172) || (cp >= 174 && cp <= 255)) {
+        return cp;
+    }
+    if (cp >= 256 && cp <= 288) {
+        return cp - 256;
+    }
+    if (cp >= 289 && cp <= 322) {
+        return cp - 289 + 127;
+    }
+    if (cp == 323) {
+        return 173;
+    }
+    return 63;
+}
+
+fn store_u32_at(ptr: i64, value: i64) {
+    Raw.store_u32(ptr as usize, value);
+}
+
+fn pair_slot(td: Tok, left: i64, right: i64) -> i64 {
+    var h = (left * 1315423911) ^ (right * 2654435761);
+    h = h ^ (h >> 29);
+    return h & td.pair_mask;
+}
+
+fn pair_put(td: inout Tok, left: i64, right: i64, merged: i64, rank: i64) {
+    let key = ((left << 32) | (right & 4294967295)) + 1;
+    let val = (merged << 32) | (rank & 4294967295);
+    var slot = pair_slot(td, left, right);
+    var done = false;
+    while (!done) {
+        let cur = Raw.load_i64((td.pair_keys + slot * 8) as usize);
+        if (cur == 0) {
+            Raw.store_i64((td.pair_keys + slot * 8) as usize, key);
+            Raw.store_i64((td.pair_vals + slot * 8) as usize, val);
+            done = true;
+        } else if (cur == key) {
+            Raw.store_i64((td.pair_vals + slot * 8) as usize, val);
+            done = true;
+        } else {
+            slot = (slot + 1) & td.pair_mask;
+        }
+    }
+}
+
+fn pair_get(td: Tok, left: i64, right: i64) -> i64 {
+    let key = ((left << 32) | (right & 4294967295)) + 1;
+    var slot = pair_slot(td, left, right);
+    var done = false;
+    while (!done) {
+        let cur = Raw.load_i64((td.pair_keys + slot * 8) as usize);
+        if (cur == 0) {
+            return 0;
+        }
+        if (cur == key) {
+            return Raw.load_i64((td.pair_vals + slot * 8) as usize);
+        }
+        slot = (slot + 1) & td.pair_mask;
+    }
+    return 0;
+}
+
+fn decode_mapped(ptr: i64, start: i64, end: i64, dst: i64) -> i64 {
+    var p = start;
+    var outn: i64 = 0;
+    while (p < end) {
+        let b0 = Raw.load_u8((ptr + p) as usize);
+        var cp: i64 = b0;
+        var adv: i64 = 1;
+        if (b0 < 128) {
+            cp = b0;
+            adv = 1;
+        } else if (b0 >= 194 && b0 < 224 && p + 1 < end) {
+            let b1 = Raw.load_u8((ptr + p + 1) as usize);
+            cp = ((b0 & 31) << 6) | (b1 & 63);
+            adv = 2;
+        } else if (b0 >= 224 && b0 < 240 && p + 2 < end) {
+            let b1 = Raw.load_u8((ptr + p + 1) as usize);
+            let b2 = Raw.load_u8((ptr + p + 2) as usize);
+            cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
+            adv = 3;
+        } else if (b0 >= 240 && p + 3 < end) {
+            let b1 = Raw.load_u8((ptr + p + 1) as usize);
+            let b2 = Raw.load_u8((ptr + p + 2) as usize);
+            let b3 = Raw.load_u8((ptr + p + 3) as usize);
+            cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
+            adv = 4;
+        }
+        Raw.store_u8((dst + outn) as usize, cp_to_byte(cp));
+        outn += 1;
+        p += adv;
+    }
+    return outn;
+}
+
+fn insert_token(td: inout Tok, id: i64) {
+    let off = Raw.load_u32((td.offs + id * 4) as usize);
+    let len = Raw.load_u32((td.lens + id * 4) as usize);
+    let h = hash_bytes(td.arena + off, len);
+    var slot = h & td.hash_mask;
+    var placed = false;
+    while (!placed) {
+        let cur = Raw.load_u32((td.hash_slots + slot * 4) as usize);
+        if (cur == 0) {
+            Raw.store_u32((td.hash_slots + slot * 4) as usize, id + 1);
+            placed = true;
+        } else {
+            slot = (slot + 1) & td.hash_mask;
+        }
+    }
+}
+
+pub fn init(mm: gguf.GgufModel) -> Tok {
+    var td = Tok { n_tokens: mm.tokens_count, arena: Raw.alloc(32 * 1024 * 1024), offs: Raw.alloc(mm.tokens_count * 4), lens: Raw.alloc(mm.tokens_count * 4), hash_slots: Raw.alloc((1 << 20) * 4), hash_mask: (1 << 20) - 1, special_ids: Raw.alloc(2048 * 8), special_count: 0, sym_starts: Raw.alloc((1 << 20) * 4), pair_keys: Raw.alloc((1 << 20) * 8), pair_vals: Raw.alloc((1 << 20) * 8), pair_mask: (1 << 20) - 1, byte_ids: Raw.alloc(256 * 8) };
+    var cur = mm.tokens_array;
+    var apos: i64 = 0;
+    var ti: i64 = 0;
+    while (ti < mm.tokens_count) {
+        let slen = Raw.load_i64(cur as usize);
+        let sptr = cur + 8;
+        cur = sptr + slen;
+        let start = apos;
+        var p = sptr;
+        let end = sptr + slen;
+        while (p < end) {
+            let b0 = Raw.load_u8(p as usize);
+            var cp: i64 = b0;
+            var adv: i64 = 1;
+            if (b0 < 128) {
+                cp = b0;
+                adv = 1;
+            } else if (b0 >= 194 && b0 < 224 && p + 1 < end) {
+                let b1 = Raw.load_u8((p + 1) as usize);
+                cp = ((b0 & 31) << 6) | (b1 & 63);
+                adv = 2;
+            } else if (b0 >= 224 && b0 < 240 && p + 2 < end) {
+                let b1 = Raw.load_u8((p + 1) as usize);
+                let b2 = Raw.load_u8((p + 2) as usize);
+                cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
+                adv = 3;
+            } else if (b0 >= 240 && p + 3 < end) {
+                let b1 = Raw.load_u8((p + 1) as usize);
+                let b2 = Raw.load_u8((p + 2) as usize);
+                let b3 = Raw.load_u8((p + 3) as usize);
+                cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
+                adv = 4;
+            }
+            let ob = cp_to_byte(cp);
+            Raw.store_u8((td.arena + apos) as usize, ob);
+            apos += 1;
+            p += adv;
+        }
+        store_u32_at(td.offs + ti * 4, start);
+        store_u32_at(td.lens + ti * 4, apos - start);
+        if (apos - start == 1) {
+            let b = Raw.load_u8((td.arena + start) as usize);
+            Raw.store_i64((td.byte_ids + b * 8) as usize, ti);
+        }
+        let typ = token_type_at(mm, ti);
+        if (typ == 1) {
+            insert_token(inout td, ti);
+        } else if (typ == 3) {
+            if (td.special_count < 2048) {
+                Raw.store_i64((td.special_ids + td.special_count * 8) as usize, ti);
+                td.special_count += 1;
+            }
+        }
+        ti += 1;
+    }
+    let merge_buf = Raw.alloc(65536);
+    var mp = mm.merges_array;
+    var mi: i64 = 0;
+    while (mi < mm.merges_count) {
+        let slen = Raw.load_i64(mp as usize);
+        let sp = mp + 8;
+        var sep: i64 = -1;
+        var k: i64 = 0;
+        while (k < slen) {
+            if (Raw.load_u8((sp + k) as usize) == 32) {
+                sep = k;
+                k = slen;
+            } else {
+                k += 1;
+            }
+        }
+        if (sep > 0 && sep + 1 < slen) {
+            let llen = decode_mapped(sp, 0, sep, merge_buf);
+            let rlen = decode_mapped(sp, sep + 1, slen, merge_buf + llen);
+            let lid = tok_lookup(td, merge_buf, llen);
+            let rid = tok_lookup(td, merge_buf + llen, rlen);
+            let mid = tok_lookup(td, merge_buf, llen + rlen);
+            if (lid >= 0 && rid >= 0 && mid >= 0) {
+                pair_put(inout td, lid, rid, mid, mi);
+            }
+        }
+        mp = sp + slen;
+        mi += 1;
+    }
+    return td;
+}
+
+pub fn token_ptr(td: Tok, id: i64) -> i64 {
+    let off = Raw.load_u32((td.offs + id * 4) as usize);
+    return td.arena + off;
+}
+
+pub fn token_len(td: Tok, id: i64) -> i64 {
+    return Raw.load_u32((td.lens + id * 4) as usize);
+}
+
+fn tok_lookup(td: Tok, ptr: i64, len: i64) -> i64 {
+    let h = hash_bytes(ptr, len);
+    var slot = h & td.hash_mask;
+    var found: i64 = -1;
+    var done = false;
+    while (!done) {
+        let cur = Raw.load_u32((td.hash_slots + slot * 4) as usize);
+        if (cur == 0) {
+            done = true;
+        } else {
+            let id = cur - 1;
+            let tl = Raw.load_u32((td.lens + id * 4) as usize);
+            if (tl == len) {
+                let off = Raw.load_u32((td.offs + id * 4) as usize);
+                var i: i64 = 0;
+                var same = true;
+                while (i < len) {
+                    let a = Raw.load_u8((ptr + i) as usize);
+                    let b = Raw.load_u8((td.arena + off + i) as usize);
+                    if (a != b) {
+                        same = false;
+                        i = len;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if (same) {
+                    found = id;
+                    done = true;
+                }
+            }
+            if (!done) {
+                slot = (slot + 1) & td.hash_mask;
+            }
+        }
+    }
+    return found;
+}
+
+fn uc_at(ptr: i64, pos: i64, end: i64) -> i64 {
+    let b0 = Raw.load_u8((ptr + pos) as usize);
+    if (b0 < 128) {
+        return (b0 << 8) | 1;
+    }
+    if (b0 >= 194 && b0 < 224 && pos + 1 < end) {
+        let b1 = Raw.load_u8((ptr + pos + 1) as usize);
+        let cp = ((b0 & 31) << 6) | (b1 & 63);
+        return (cp << 8) | 2;
+    }
+    if (b0 >= 224 && b0 < 240 && pos + 2 < end) {
+        let b1 = Raw.load_u8((ptr + pos + 1) as usize);
+        let b2 = Raw.load_u8((ptr + pos + 2) as usize);
+        let cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63);
+        return (cp << 8) | 3;
+    }
+    if (b0 >= 240 && pos + 3 < end) {
+        let b1 = Raw.load_u8((ptr + pos + 1) as usize);
+        let b2 = Raw.load_u8((ptr + pos + 2) as usize);
+        let b3 = Raw.load_u8((ptr + pos + 3) as usize);
+        let cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63);
+        return (cp << 8) | 4;
+    }
+    return (b0 << 8) | 1;
+}
+
+fn uc_class(cp: i64) -> i64 {
+    if (cp == 10 || cp == 13) {
+        return 4;
+    }
+    if (cp == 32 || cp == 9 || cp == 11 || cp == 12) {
+        return 3;
+    }
+    if (cp >= 48 && cp <= 57) {
+        return 2;
+    }
+    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+        return 1;
+    }
+    if (cp >= 128) {
+        return 1;
+    }
+    return 0;
+}
+
+fn ascii_lower(c: i64) -> i64 {
+    if (c >= 65 && c <= 90) {
+        return c + 32;
+    }
+    return c;
+}
+
+fn match_special(td: Tok, inp: i64, pos: i64, n: i64) -> i64 {
+    var best_id: i64 = -1;
+    var best_len: i64 = 0;
+    var si: i64 = 0;
+    while (si < td.special_count) {
+        let sid = Raw.load_i64((td.special_ids + si * 8) as usize);
+        let slen = token_len(td, sid);
+        if (slen > 0 && slen <= n - pos && slen > best_len) {
+            let sp = token_ptr(td, sid);
+            var same = true;
+            var k: i64 = 0;
+            while (k < slen) {
+                if (Raw.load_u8((inp + pos + k) as usize) != Raw.load_u8((sp + k) as usize)) {
+                    same = false;
+                    k = slen;
+                } else {
+                    k += 1;
+                }
+            }
+            if (same) {
+                best_id = sid;
+                best_len = slen;
+            }
+        }
+        si += 1;
+    }
+    return best_id;
+}
+
+fn match_piece(ptr: i64, pos: i64, end: i64) -> i64 {
+    let u0 = uc_at(ptr, pos, end);
+    let cp = u0 >> 8;
+    let clen = u0 & 255;
+    let cls = uc_class(cp);
+    let next0 = pos + clen;
+    if (cp == 39 && next0 < end) {
+        let u1 = uc_at(ptr, next0, end);
+        let c1 = ascii_lower(u1 >> 8);
+        let l1 = u1 & 255;
+        if (c1 == 115 || c1 == 116 || c1 == 109 || c1 == 100) {
+            return next0 + l1;
+        }
+        if (c1 == 114 || c1 == 118 || c1 == 108) {
+            if (next0 + l1 < end) {
+                let u2 = uc_at(ptr, next0 + l1, end);
+                let c2 = ascii_lower(u2 >> 8);
+                let l2 = u2 & 255;
+                if ((c1 == 114 || c1 == 118) && c2 == 101) {
+                    return next0 + l1 + l2;
+                }
+                if (c1 == 108 && c2 == 108) {
+                    return next0 + l1 + l2;
+                }
+            }
+        }
+    }
+    if (cls == 1) {
+        var q = next0;
+        while (q < end) {
+            let u = uc_at(ptr, q, end);
+            if (uc_class(u >> 8) == 1) {
+                q += u & 255;
+            } else {
+                return q;
+            }
+        }
+        return q;
+    }
+    if ((cls == 0 || cls == 3) && next0 < end) {
+        let u2 = uc_at(ptr, next0, end);
+        if (uc_class(u2 >> 8) == 1) {
+            var q2 = next0 + (u2 & 255);
+            while (q2 < end) {
+                let u = uc_at(ptr, q2, end);
+                if (uc_class(u >> 8) == 1) {
+                    q2 += u & 255;
+                } else {
+                    return q2;
+                }
+            }
+            return q2;
+        }
+    }
+    if (cls == 2) {
+        return next0;
+    }
+    if (cls == 0 || (cp == 32 && next0 < end && uc_class(uc_at(ptr, next0, end) >> 8) == 0)) {
+        var q = pos;
+        if (cp == 32) {
+            q = next0;
+        }
+        if (uc_class(uc_at(ptr, q, end) >> 8) == 0) {
+            while (q < end) {
+                let u = uc_at(ptr, q, end);
+                if (uc_class(u >> 8) == 0) {
+                    q += u & 255;
+                } else {
+                    break;
+                }
+            }
+            while (q < end) {
+                let u = uc_at(ptr, q, end);
+                let c = u >> 8;
+                if (c == 10 || c == 13) {
+                    q += u & 255;
+                } else {
+                    break;
+                }
+            }
+            return q;
+        }
+    }
+    if (cls == 3 || cls == 4) {
+        var q = pos;
+        var last_nl_end: i64 = -1;
+        while (q < end) {
+            let u = uc_at(ptr, q, end);
+            let c = u >> 8;
+            let cl = uc_class(c);
+            if (cl == 3 || cl == 4) {
+                if (c == 10 || c == 13) {
+                    last_nl_end = q + (u & 255);
+                }
+                q += u & 255;
+            } else {
+                break;
+            }
+        }
+        if (last_nl_end > pos) {
+            return last_nl_end;
+        }
+        var r = pos;
+        var prev = pos;
+        while (r < end) {
+            let u = uc_at(ptr, r, end);
+            let cl = uc_class(u >> 8);
+            if (cl == 3 || cl == 4) {
+                prev = r;
+                r += u & 255;
+            } else {
+                break;
+            }
+        }
+        if (r >= end) {
+            return r;
+        }
+        if (prev > pos) {
+            return prev;
+        }
+        return r;
+    }
+    return next0;
+}
+
+fn append_bpe(td: Tok, ptr: i64, start: i64, end: i64, out: i64, out_len: i64) -> i64 {
+    let plen = end - start;
+    var olen = out_len;
+    if (plen <= 0) {
+        return olen;
+    }
+    let whole = tok_lookup(td, ptr + start, plen);
+    if (whole >= 0) {
+        Raw.store_i64((out + olen * 8) as usize, whole);
+        return olen + 1;
+    }
+    var n: i64 = 0;
+    while (n < plen) {
+        let b = Raw.load_u8((ptr + start + n) as usize);
+        let tid = Raw.load_i64((td.byte_ids + b * 8) as usize);
+        Raw.store_u32((td.sym_starts + n * 4) as usize, tid);
+        n += 1;
+    }
+    var alive = true;
+    while (n > 1 && alive) {
+        var best_rank: i64 = 1 << 62;
+        var best_i: i64 = -1;
+        var best_merged: i64 = 0;
+        var i: i64 = 0;
+        while (i + 1 < n) {
+            let a = Raw.load_u32((td.sym_starts + i * 4) as usize) as i64;
+            let b = Raw.load_u32((td.sym_starts + (i + 1) * 4) as usize) as i64;
+            let pv = pair_get(td, a, b);
+            if (pv != 0) {
+                let rank = pv & 4294967295;
+                if (rank < best_rank) {
+                    best_rank = rank;
+                    best_i = i;
+                    best_merged = pv >> 32;
+                }
+            }
+            i += 1;
+        }
+        if (best_i < 0) {
+            alive = false;
+        } else {
+            Raw.store_u32((td.sym_starts + best_i * 4) as usize, best_merged);
+            var k = best_i + 1;
+            while (k + 1 < n) {
+                Raw.store_u32((td.sym_starts + k * 4) as usize, Raw.load_u32((td.sym_starts + (k + 1) * 4) as usize));
+                k += 1;
+            }
+            n -= 1;
+        }
+    }
+    var j: i64 = 0;
+    while (j < n) {
+        let tid = Raw.load_u32((td.sym_starts + j * 4) as usize) as i64;
+        Raw.store_i64((out + olen * 8) as usize, tid);
+        olen += 1;
+        j += 1;
+    }
+    return olen;
+}
+
+fn append_regular(td: Tok, inp: i64, start: i64, length: i64, out: i64, out_len: i64) -> i64 {
+    var pos = start;
+    let end = start + length;
+    var olen = out_len;
+    while (pos < end) {
+        var pe = match_piece(inp, pos, end);
+        if (pe <= pos) {
+            pe = pos + 1;
+        }
+        olen = append_bpe(td, inp, pos, pe, out, olen);
+        pos = pe;
+    }
+    return olen;
+}
+
+pub fn encode(td: Tok, text: Text) -> TokIds {
+    let bytes = text.bytes();
+    let n = bytes.len() as i64;
+    let inp = Raw.alloc((n + 1) * 1);
+    var i: i64 = 0;
+    while (i < n) {
+        Raw.store_u8((inp + i) as usize, (bytes.get(i as usize) ?? 0) as i64);
+        i += 1;
+    }
+    Raw.store_u8((inp + n) as usize, 0);
+    let out = Raw.alloc((n + 64) * 8);
+    var pos: i64 = 0;
+    var reg_start: i64 = 0;
+    var out_len: i64 = 0;
+    while (pos < n) {
+        let sid = match_special(td, inp, pos, n);
+        if (sid >= 0) {
+            if (pos > reg_start) {
+                out_len = append_regular(td, inp, reg_start, pos - reg_start, out, out_len);
+            }
+            Raw.store_i64((out + out_len * 8) as usize, sid);
+            out_len += 1;
+            pos += token_len(td, sid);
+            reg_start = pos;
+        } else {
+            pos += 1;
+        }
+    }
+    if (n > reg_start) {
+        out_len = append_regular(td, inp, reg_start, n - reg_start, out, out_len);
+    }
+    return TokIds { ptr: out, len: out_len };
+}
+
+pub fn write_token(td: Tok, id: i64) {
+    let p = token_ptr(td, id);
+    let l = token_len(td, id);
+    if (l > 0) {
+        Raw.write(1, p, l);
+    }
+}

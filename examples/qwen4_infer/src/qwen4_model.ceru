@@ -1,0 +1,896 @@
+module qwen4_model;
+
+import gguf;
+import gpu;
+import ops;
+
+struct QState {
+    weights: i64,
+    n_layer: i64,
+    n_embd: i64,
+    n_head: i64,
+    n_head_kv: i64,
+    head_dim: i64,
+    rope_dim: i64,
+    n_experts: i64,
+    n_expert_used: i64,
+    n_ff: i64,
+    n_ff_shexp: i64,
+    hc: i64,
+    hc_lr: i64,
+    rms_eps: f64,
+    vocab_size: i64,
+    eos_id: i64,
+    ple_layer: i64,
+    ngram_size: i64,
+    heads_per_ngram: i64,
+    ple_eos: i64,
+    ple_head_dim: i64,
+    n_ple_heads: i64,
+    ple_conv_kernel: i64,
+    ssm_state_dim: i64,
+    ssm_groups: i64,
+    ssm_inner: i64,
+    ssm_rank: i64,
+    ssm_conv_kernel: i64,
+    recurrent_ptr: i64,
+    head_sizes_ptr: i64,
+    head_offsets_ptr: i64,
+    multipliers_ptr: i64,
+    res: i64,
+    xnorm: i64,
+    cur: i64,
+    buf1: i64,
+    buf2: i64,
+    buf3: i64,
+    buf4: i64,
+    buf5: i64,
+    inject: i64,
+    beta: i64,
+    logits: i64,
+    scratch: i64,
+    rope_inv: i64,
+    cos_buf: i64,
+    sin_buf: i64,
+    conv_state: i64,
+    gdn_state: i64,
+    kv_k: i64,
+    kv_v: i64,
+    full_idx: i64,
+    max_seq: i64,
+    ple_hist: i64,
+    ple_prev1: i64,
+    ple_prev2: i64,
+    route_ids: i64,
+    route_w: i64,
+    pos: i64,
+    n_full: i64,
+    spawn: Spawn,
+    gpu: i64,
+    expert_jobs: i64,
+    expert_work: i64,
+    compress_ptr: i64,
+    idx_head: i64,
+    idx_dim: i64,
+    idx_topk: i64,
+    n_blocks: i64,
+    idx_raw_tail: i64,
+    idx_pooled: i64,
+    idx_q: i64,
+    idx_k: i64,
+    idx_pool_tmp: i64,
+    idx_cos: i64,
+    idx_sin: i64,
+    idx_scores: i64,
+    idx_block_sel: i64,
+    idx_sel: i64,
+    attn_scores: i64,
+}
+
+fn w_index(layer: i64, role: i64) -> i64 {
+    if (layer < 0) {
+        return role;
+    }
+    return 6 + layer * 32 + role;
+}
+
+fn wp(st: QState, layer: i64, role: i64) -> i64 {
+    return Raw.load_i64((st.weights + w_index(layer, role) * 16) as usize);
+}
+
+fn wt(st: QState, layer: i64, role: i64) -> i64 {
+    return Raw.load_i64((st.weights + w_index(layer, role) * 16 + 8) as usize);
+}
+
+pub fn init(mm: gguf.GgufModel, max_seq: i64, spawn: Spawn, gpu_h: i64) -> QState {
+    let full_idx = Raw.alloc(mm.n_layer * 8);
+    var nf: i64 = 0;
+    var li: i64 = 0;
+    while (li < mm.n_layer) {
+        let rec = Raw.load_i64((mm.recurrent_ptr + li * 8) as usize);
+        if (rec == 0) {
+            Raw.store_i64((full_idx + li * 8) as usize, nf);
+            nf += 1;
+        } else {
+            Raw.store_i64((full_idx + li * 8) as usize, -1);
+        }
+        li += 1;
+    }
+    let hdim = mm.hc * mm.n_embd;
+    let hc = mm.hc;
+    let ne = mm.n_embd;
+    let kv_dim = mm.n_head_kv * mm.head_dim;
+    var kv_bytes = nf * max_seq * kv_dim * 4;
+    if (kv_bytes < 4096) {
+        kv_bytes = 4096;
+    }
+    let kv_k = Raw.alloc(kv_bytes);
+    let kv_v = Raw.alloc(kv_bytes);
+    let conv_dim = mm.ssm_inner + 2 * mm.ssm_groups * mm.ssm_state_dim;
+    let conv_state = Raw.alloc(mm.n_layer * conv_dim * 4 * 4);
+    let vheads = mm.ssm_inner / mm.ssm_state_dim;
+    let gdn_state = Raw.alloc(mm.n_layer * vheads * mm.ssm_state_dim * mm.ssm_state_dim * 4);
+    let rope_half = mm.rope_dim / 2;
+    let rope_inv = Raw.alloc(rope_half * 4);
+    let theta = mm.rope_theta;
+    var root: f64 = theta;
+    var rq: i64 = 0;
+    while (rq < 5) {
+        root = Raw.sqrt(root) as f64;
+        rq += 1;
+    }
+    let inv_step = 1.0 / root;
+    var pwr: f64 = 1.0;
+    var rj: i64 = 0;
+    while (rj < rope_half) {
+        Raw.store_f32(rope_inv, rj, pwr);
+        pwr = pwr * inv_step;
+        rj += 1;
+    }
+    let ple_hist = Raw.alloc(hdim * 9 * 4);
+    let n_blocks = max_seq / 4 + 2;
+    return QState { weights: mm.weights_ptr, n_layer: mm.n_layer, n_embd: ne, n_head: mm.n_head, n_head_kv: mm.n_head_kv, head_dim: mm.head_dim, rope_dim: mm.rope_dim, n_experts: mm.n_experts, n_expert_used: mm.n_expert_used, n_ff: mm.n_ff, n_ff_shexp: mm.n_ff_shexp, hc: hc, hc_lr: mm.hc_lr, rms_eps: mm.rms_eps, vocab_size: mm.vocab_size, eos_id: mm.eos_id, ple_layer: mm.ple_layer, ngram_size: mm.ngram_size, heads_per_ngram: mm.heads_per_ngram, ple_eos: mm.ple_eos, ple_head_dim: mm.ple_head_dim, n_ple_heads: mm.n_ple_heads, ple_conv_kernel: mm.ple_conv_kernel, ssm_state_dim: mm.ssm_state_dim, ssm_groups: mm.ssm_groups, ssm_inner: mm.ssm_inner, ssm_rank: mm.ssm_rank, ssm_conv_kernel: mm.ssm_conv_kernel, recurrent_ptr: mm.recurrent_ptr, head_sizes_ptr: mm.head_sizes_ptr, head_offsets_ptr: mm.head_offsets_ptr, multipliers_ptr: mm.multipliers_ptr, res: Raw.alloc(hdim * 4), xnorm: Raw.alloc(hdim * 4), cur: Raw.alloc(ne * 4), buf1: Raw.alloc(16384 * 4), buf2: Raw.alloc(16384 * 4), buf3: Raw.alloc(8192 * 4), buf4: Raw.alloc(8192 * 4), buf5: Raw.alloc(8192 * 4), inject: Raw.alloc(64 * 4), beta: Raw.alloc(64 * 4), logits: Raw.alloc(mm.vocab_size * 4), scratch: Raw.alloc(8 * 65536), rope_inv: rope_inv, cos_buf: Raw.alloc(mm.rope_dim * 4), sin_buf: Raw.alloc(mm.rope_dim * 4), conv_state: conv_state, gdn_state: gdn_state, kv_k: kv_k, kv_v: kv_v, full_idx: full_idx, max_seq: max_seq, ple_hist: ple_hist, ple_prev1: -1, ple_prev2: -1, route_ids: Raw.alloc(64 * 8), route_w: Raw.alloc(64 * 4), pos: 0, n_full: nf, spawn: spawn, gpu: gpu_h, expert_jobs: Raw.alloc(8 * 128), expert_work: Raw.alloc(8 * 81920), compress_ptr: mm.compress_ptr, idx_head: mm.idx_head, idx_dim: mm.idx_dim, idx_topk: mm.idx_topk, n_blocks: n_blocks, idx_raw_tail: Raw.alloc(nf * 4 * mm.idx_dim * 4), idx_pooled: Raw.alloc(nf * n_blocks * mm.idx_dim * 4), idx_q: Raw.alloc(mm.idx_head * mm.idx_dim * 4), idx_k: Raw.alloc(mm.idx_dim * 4), idx_pool_tmp: Raw.alloc(mm.idx_dim * 4), idx_cos: Raw.alloc(rope_half * 4), idx_sin: Raw.alloc(rope_half * 4), idx_scores: Raw.alloc(n_blocks * 4), idx_block_sel: Raw.alloc(n_blocks), idx_sel: Raw.alloc((max_seq + 4) * 4), attn_scores: Raw.alloc((max_seq + 4) * 4) };
+}
+
+fn build_rope_into(st: QState, pos: i64, cosp: i64, sinp: i64) {
+    let half = st.rope_dim / 2;
+    var j: i64 = 0;
+    while (j < half) {
+        let inv = Raw.load_f32(st.rope_inv, j) as f64;
+        let ang = (pos as f64) * inv;
+        Raw.store_f32(cosp, j, ops.cosf(ang));
+        Raw.store_f32(sinp, j, ops.sinf(ang));
+        j += 1;
+    }
+}
+
+fn build_rope(st: inout QState, pos: i64) {
+    build_rope_into(st, pos, st.cos_buf, st.sin_buf);
+}
+
+fn hc_mix(st: inout QState, layer: i64, nrole: i64, drole: i64, urole: i64, has_inject: bool) {
+    let hc = st.hc;
+    let ne = st.n_embd;
+    let hdim = hc * ne;
+    let nptr = wp(st, layer, nrole);
+    let dptr = wp(st, layer, drole);
+    let dtyp = wt(st, layer, drole);
+    let uptr = wp(st, layer, urole);
+    let utyp = wt(st, layer, urole);
+    ops.rmsnorm_groups(st.xnorm, st.res, nptr, hc, ne, st.rms_eps);
+    var rows = st.hc_lr;
+    if (has_inject) {
+        rows = rows + hc;
+    }
+    ops.matvec(st.gpu, st.spawn, dptr, dtyp, hdim, rows, st.buf2, st.xnorm, st.scratch);
+    let inv_hc = 1.0 / (hc as f64);
+    var i: i64 = 0;
+    while (i < rows) {
+        let v = Raw.load_f32(st.buf2, i) as f64;
+        Raw.store_f32(st.buf2, i, v * inv_hc);
+        i += 1;
+    }
+    ops.silu_inplace(st.buf2, st.hc_lr);
+    ops.matvec(st.gpu, st.spawn, uptr, utyp, st.hc_lr, hdim, st.buf1, st.buf2, st.scratch);
+    ops.sigmoid_vec(st.buf1, st.buf1, hdim);
+    i = 0;
+    while (i < ne) {
+        var sum: f64 = 0.0;
+        var s: i64 = 0;
+        while (s < hc) {
+            let xn = Raw.load_f32(st.xnorm, s * ne + i) as f64;
+            let gv = Raw.load_f32(st.buf1, s * ne + i) as f64;
+            sum += xn * gv;
+            s += 1;
+        }
+        Raw.store_f32(st.cur, i, sum * inv_hc);
+        i += 1;
+    }
+    if (has_inject) {
+        var s2: i64 = 0;
+        while (s2 < hc) {
+            let v = Raw.load_f32(st.buf2, st.hc_lr + s2) as f64;
+            Raw.store_f32(st.inject, s2, 2.0 * ops.sigmoid(v));
+            s2 += 1;
+        }
+    }
+}
+
+fn hc_combine(st: inout QState, src: i64) {
+    let ne = st.n_embd;
+    var s: i64 = 0;
+    while (s < st.hc) {
+        let w = Raw.load_f32(st.inject, s) as f64;
+        let off = st.res + s * ne * 4;
+        Raw.lin2(off, off, src, 1.0, w, ne);
+        s += 1;
+    }
+}
+
+fn ple_forward(st: inout QState, layer: i64, token: i64) {
+    let hc = st.hc;
+    let ne = st.n_embd;
+    let hdim = hc * ne;
+    let pdim = st.n_ple_heads * st.ple_head_dim;
+    let eos = st.ple_eos;
+    let c0 = token;
+    var c1 = eos;
+    var c2 = eos;
+    if (st.ple_prev1 >= 0 && st.ple_prev1 != eos) {
+        c1 = st.ple_prev1;
+        if (st.ple_prev2 >= 0 && st.ple_prev2 != eos) {
+            c2 = st.ple_prev2;
+        }
+    }
+    let tbl = wp(st, -1, 5);
+    let ttyp = wt(st, -1, 5);
+    let m0 = Raw.load_i64((st.multipliers_ptr + 0) as usize);
+    let m1 = Raw.load_i64((st.multipliers_ptr + 8) as usize);
+    let m2 = Raw.load_i64((st.multipliers_ptr + 16) as usize);
+    let rb = gguf.row_bytes(ttyp, st.ple_head_dim);
+    var h: i64 = 0;
+    while (h < st.n_ple_heads) {
+        var mixed = c0 * m0;
+        mixed = mixed ^ (c1 * m1);
+        if (h >= st.heads_per_ngram) {
+            mixed = mixed ^ (c2 * m2);
+        }
+        let vsize = Raw.load_i64((st.head_sizes_ptr + h * 8) as usize);
+        let hoff = Raw.load_i64((st.head_offsets_ptr + h * 8) as usize);
+        var rem = mixed % vsize;
+        if (rem < 0) {
+            rem += vsize;
+        }
+        let row = hoff + rem;
+        Raw.dequant(ttyp, tbl + row * rb, st.buf1 + h * st.ple_head_dim * 4, st.ple_head_dim);
+        h += 1;
+    }
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 26), wt(st, layer, 26), pdim, hdim, st.buf2, st.buf1, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 27), wt(st, layer, 27), pdim, ne, st.buf3, st.buf1, st.scratch);
+    ops.rmsnorm_groups(st.xnorm, st.res, wp(st, layer, 29), hc, ne, st.rms_eps);
+    ops.rmsnorm_groups(st.buf2, st.buf2, wp(st, layer, 28), hc, ne, st.rms_eps);
+    let inv_sqrt_ne = 1.0 / (Raw.sqrt(ne as f64) as f64);
+    var s: i64 = 0;
+    while (s < hc) {
+        let kp = st.buf2 + s * ne * 4;
+        let qp = st.xnorm + s * ne * 4;
+        let dot = Raw.dot_f32(kp, qp, ne) as f64;
+        let raw_gate = dot * inv_sqrt_ne;
+        var sign: f64 = 0.0;
+        var av = raw_gate;
+        if (raw_gate > 0.0) {
+            sign = 1.0;
+        } else if (raw_gate < 0.0) {
+            sign = -1.0;
+            av = -raw_gate;
+        }
+        if (av < 0.000001) {
+            av = 0.000001;
+        }
+        let mag = Raw.sqrt(av) as f64;
+        let gate = ops.sigmoid(sign * mag);
+        var i: i64 = 0;
+        while (i < ne) {
+            let vv = Raw.load_f32(st.buf3, i) as f64;
+            Raw.store_f32(st.buf4, s * ne + i, gate * vv);
+            i += 1;
+        }
+        s += 1;
+    }
+    ops.rmsnorm_groups(st.buf5, st.buf4, wp(st, layer, 30), hc, ne, st.rms_eps);
+    let wbase = wp(st, layer, 31);
+    let wtyp = wt(st, layer, 31);
+    let slot0 = st.pos % 9;
+    let slot1 = (st.pos + 3) % 9;
+    let slot2 = (st.pos + 6) % 9;
+    var c: i64 = 0;
+    while (c < hdim) {
+        let hb = st.ple_hist + c * 9 * 4;
+        let h0 = Raw.load_f32(hb, slot0) as f64;
+        let h1 = Raw.load_f32(hb, slot1) as f64;
+        let h2 = Raw.load_f32(hb, slot2) as f64;
+        let curval = Raw.load_f32(st.buf5, c) as f64;
+        var w0: f64 = 0.0;
+        var w1: f64 = 0.0;
+        var w2: f64 = 0.0;
+        var w3: f64 = 0.0;
+        if (wtyp == 30) {
+            w0 = Raw.load_bf16(wbase, c * 4 + 0) as f64;
+            w1 = Raw.load_bf16(wbase, c * 4 + 1) as f64;
+            w2 = Raw.load_bf16(wbase, c * 4 + 2) as f64;
+            w3 = Raw.load_bf16(wbase, c * 4 + 3) as f64;
+        } else {
+            w0 = Raw.load_f32(wbase, c * 4 + 0) as f64;
+            w1 = Raw.load_f32(wbase, c * 4 + 1) as f64;
+            w2 = Raw.load_f32(wbase, c * 4 + 2) as f64;
+            w3 = Raw.load_f32(wbase, c * 4 + 3) as f64;
+        }
+        let conv = w0 * h0 + w1 * h1 + w2 * h2 + w3 * curval;
+        Raw.store_f32(hb, slot0, curval);
+        let gval = Raw.load_f32(st.buf4, c) as f64;
+        let rv = Raw.load_f32(st.res, c) as f64;
+        Raw.store_f32(st.res, c, rv + gval + ops.silu(conv));
+        c += 1;
+    }
+}
+
+fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
+    let ne = st.n_embd;
+    let key_dim = st.ssm_groups * st.ssm_state_dim;
+    let state_dim = st.ssm_state_dim;
+    let vheads = st.ssm_inner / state_dim;
+    let conv_dim = st.ssm_inner + 2 * key_dim;
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 0), wt(st, layer, 0), ne, conv_dim + st.ssm_inner, st.buf1, st.cur, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 8), wt(st, layer, 8), ne, 64, st.buf2, st.cur, st.scratch);
+    let aptr = wp(st, layer, 7);
+    let dptr = wp(st, layer, 9);
+    var h: i64 = 0;
+    while (h < vheads) {
+        let bv = Raw.load_f32(st.buf2, h) as f64;
+        let av = Raw.load_f32(st.buf2, vheads + h) as f64;
+        let dtv = Raw.load_f32(dptr, h) as f64;
+        let sv = Raw.load_f32(aptr, h) as f64;
+        let beta = ops.sigmoid(bv);
+        let gate = sv * ops.softplus(av + dtv);
+        let decay = ops.expf(gate);
+        Raw.store_f32(st.beta, h, decay);
+        Raw.store_f32(st.beta, vheads + h, beta);
+        h += 1;
+    }
+    let wbase = wp(st, layer, 6);
+    let wtyp = wt(st, layer, 6);
+    let hist_layer = st.conv_state + layer * conv_dim * 4 * 4;
+    let slot_cur = st.pos % 4;
+    let slot0 = (st.pos + 1) % 4;
+    let slot1 = (st.pos + 2) % 4;
+    let slot2 = (st.pos + 3) % 4;
+    var c: i64 = 0;
+    while (c < conv_dim) {
+        let hb = hist_layer + c * 4 * 4;
+        let x0 = Raw.load_f32(hb, slot0) as f64;
+        let x1 = Raw.load_f32(hb, slot1) as f64;
+        let x2 = Raw.load_f32(hb, slot2) as f64;
+        let x3 = Raw.load_f32(st.buf1, c) as f64;
+        var w0: f64 = 0.0;
+        var w1: f64 = 0.0;
+        var w2: f64 = 0.0;
+        var w3: f64 = 0.0;
+        if (wtyp == 30) {
+            w0 = Raw.load_bf16(wbase, c * 4 + 0) as f64;
+            w1 = Raw.load_bf16(wbase, c * 4 + 1) as f64;
+            w2 = Raw.load_bf16(wbase, c * 4 + 2) as f64;
+            w3 = Raw.load_bf16(wbase, c * 4 + 3) as f64;
+        } else {
+            w0 = Raw.load_f32(wbase, c * 4 + 0) as f64;
+            w1 = Raw.load_f32(wbase, c * 4 + 1) as f64;
+            w2 = Raw.load_f32(wbase, c * 4 + 2) as f64;
+            w3 = Raw.load_f32(wbase, c * 4 + 3) as f64;
+        }
+        let cv = w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3;
+        Raw.store_f32(hb, slot_cur, x3);
+        Raw.store_f32(st.buf2, c, ops.silu(cv));
+        c += 1;
+    }
+    let qptr = st.buf2;
+    let kptr = st.buf2 + key_dim * 4;
+    let vptr = st.buf2 + key_dim * 8;
+    let qscale = 1.0 / (Raw.sqrt(state_dim as f64) as f64);
+    ops.l2norm_heads(qptr, st.ssm_groups, state_dim, qscale, 0.000001);
+    ops.l2norm_heads(kptr, st.ssm_groups, state_dim, 1.0, 0.000001);
+    let sb = st.gdn_state + layer * vheads * state_dim * state_dim * 4;
+    let zbuf = st.buf1 + conv_dim * 4;
+    let core = st.buf4;
+    var vh: i64 = 0;
+    while (vh < vheads) {
+        let kh = vh % st.ssm_groups;
+        let qp = qptr + kh * state_dim * 4;
+        let kp = kptr + kh * state_dim * 4;
+        let vp = vptr + vh * state_dim * 4;
+        let decay = Raw.load_f32(st.beta, vh) as f64;
+        let beta = Raw.load_f32(st.beta, vheads + vh) as f64;
+        var vd: i64 = 0;
+        while (vd < state_dim) {
+            let row = sb + (vh * state_dim + vd) * state_dim * 4;
+            let raw_dot = Raw.dot_f32(row, kp, state_dim) as f64;
+            let kv_mem = raw_dot * decay;
+            let vval = Raw.load_f32(vp, vd) as f64;
+            let delta = (vval - kv_mem) * beta;
+            Raw.lin2(row, row, kp, decay, delta, state_dim);
+            let ov = Raw.dot_f32(row, qp, state_dim) as f64;
+            Raw.store_f32(core, vh * state_dim + vd, ov);
+            vd += 1;
+        }
+        vh += 1;
+    }
+    ops.rmsnorm_heads(core, wp(st, layer, 10), vheads, state_dim, st.rms_eps);
+    var i: i64 = 0;
+    while (i < st.ssm_inner) {
+        let cv = Raw.load_f32(core, i) as f64;
+        let zv = Raw.load_f32(zbuf, i) as f64;
+        Raw.store_f32(core, i, cv * ops.sigmoid(zv));
+        i += 1;
+    }
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 11), wt(st, layer, 11), st.ssm_inner, ne, outptr, core, st.scratch);
+}
+
+fn indexer_select(st: inout QState, layer: i64) -> i64 {
+    let pos = st.pos;
+    let n_kv = pos + 1;
+    let ratio = Raw.load_i64((st.compress_ptr + layer * 8) as usize);
+    if (ratio <= 0) {
+        var d: i64 = 0;
+        while (d < n_kv) {
+            Raw.store_u32((st.idx_sel + d * 4) as usize, d);
+            d += 1;
+        }
+        return n_kv;
+    }
+    let r = ratio;
+    let idim = st.idx_dim;
+    let iheads = st.idx_head;
+    let ne = st.n_embd;
+    let fi = Raw.load_i64((st.full_idx + layer * 8) as usize);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 6), wt(st, layer, 6), ne, iheads * idim, st.idx_q, st.cur, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 7), wt(st, layer, 7), ne, idim, st.idx_k, st.cur, st.scratch);
+    ops.rmsnorm_heads(st.idx_q, wp(st, layer, 8), iheads, idim, st.rms_eps);
+    ops.rope_apply(st.idx_q, iheads, idim, st.rope_dim, st.cos_buf, st.sin_buf);
+    let tail_layer = st.idx_raw_tail + fi * r * idim * 4;
+    let tail_slot = pos % r;
+    Raw.dequant(0, st.idx_k, tail_layer + tail_slot * idim * 4, idim);
+    if (n_kv % r == 0) {
+        let b = n_kv / r - 1;
+        var d: i64 = 0;
+        while (d < idim) {
+            var sum: f64 = 0.0;
+            var s: i64 = 0;
+            while (s < r) {
+                sum += Raw.load_f32(tail_layer + s * idim * 4, d) as f64;
+                s += 1;
+            }
+            Raw.store_f32(st.idx_pool_tmp, d, sum / (r as f64));
+            d += 1;
+        }
+        ops.rmsnorm(st.idx_pool_tmp, st.idx_pool_tmp, wp(st, layer, 9), idim, st.rms_eps);
+        build_rope_into(st, b * r, st.idx_cos, st.idx_sin);
+        ops.rope_apply(st.idx_pool_tmp, 1, idim, st.rope_dim, st.idx_cos, st.idx_sin);
+        let pool_ptr = st.idx_pooled + (fi * st.n_blocks + b) * idim * 4;
+        Raw.dequant(0, st.idx_pool_tmp, pool_ptr, idim);
+    }
+    // Flat top-k over block-scored cells: width = top_k + r - 1, ties ascending.
+    let width = st.idx_topk + r - 1;
+    if (n_kv <= width) {
+        var d: i64 = 0;
+        while (d < n_kv) {
+            Raw.store_u32((st.idx_sel + d * 4) as usize, d);
+            d += 1;
+        }
+        return n_kv;
+    }
+    let tail_count = n_kv % r;
+    let full_blocks = n_kv / r;
+    let pool_layer = st.idx_pooled + fi * st.n_blocks * idim * 4;
+    var b: i64 = 0;
+    while (b < full_blocks) {
+        let pp = pool_layer + b * idim * 4;
+        var score: f64 = 0.0;
+        var h: i64 = 0;
+        while (h < iheads) {
+            let qp = st.idx_q + h * idim * 4;
+            let v = Raw.dot_f32(qp, pp, idim) as f64;
+            if (v > 0.0) {
+                score += v;
+            }
+            h += 1;
+        }
+        Raw.store_f32(st.idx_scores, b, score);
+        Raw.store_u8((st.idx_block_sel + b) as usize, 0);
+        b += 1;
+    }
+    let budget = width - tail_count;
+    let num_full = budget / r;
+    let rem = budget % r;
+    var bi: i64 = 0;
+    while (bi < num_full) {
+        var best_b: i64 = 0;
+        var best_s: f64 = -1000000000000.0;
+        b = 0;
+        while (b < full_blocks) {
+            let s = Raw.load_f32(st.idx_scores, b) as f64;
+            if (s > best_s) {
+                best_s = s;
+                best_b = b;
+            }
+            b += 1;
+        }
+        Raw.store_u8((st.idx_block_sel + best_b) as usize, 1);
+        Raw.store_f32(st.idx_scores, best_b, -1000000000000.0);
+        bi += 1;
+    }
+    var partial_b: i64 = -1;
+    if (rem > 0) {
+        var best_b2: i64 = 0;
+        var best_s2: f64 = -1000000000000.0;
+        b = 0;
+        while (b < full_blocks) {
+            let s = Raw.load_f32(st.idx_scores, b) as f64;
+            if (s > best_s2) {
+                best_s2 = s;
+                best_b2 = b;
+            }
+            b += 1;
+        }
+        partial_b = best_b2;
+    }
+    let tail_start = full_blocks * r;
+    var count: i64 = 0;
+    var j: i64 = 0;
+    while (j < n_kv) {
+        if (j >= tail_start) {
+            Raw.store_u32((st.idx_sel + count * 4) as usize, j);
+            count += 1;
+        } else {
+            let jb = j / r;
+            var take_cell = false;
+            if (Raw.load_u8((st.idx_block_sel + jb) as usize) != 0) {
+                take_cell = true;
+            } else if (jb == partial_b && (j % r) < rem) {
+                take_cell = true;
+            }
+            if (take_cell) {
+                Raw.store_u32((st.idx_sel + count * 4) as usize, j);
+                count += 1;
+            }
+        }
+        j += 1;
+    }
+    return count;
+}
+
+fn attention_forward(st: inout QState, layer: i64, outptr: i64) {
+    let ne = st.n_embd;
+    let hd = st.head_dim;
+    let nh = st.n_head;
+    let nkv = st.n_head_kv;
+    let kv_dim = nkv * hd;
+    let sel_count = indexer_select(inout st, layer);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 0), wt(st, layer, 0), ne, nh * hd * 2, st.buf1, st.cur, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 1), wt(st, layer, 1), ne, kv_dim, st.buf2, st.cur, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 2), wt(st, layer, 2), ne, kv_dim, st.buf2 + kv_dim * 4, st.cur, st.scratch);
+    var h: i64 = 0;
+    while (h < nh) {
+        let srcq = st.buf1 + h * hd * 2 * 4;
+        let srcg = srcq + hd * 4;
+        let dstq = st.buf3 + h * hd * 4;
+        let dstg = st.buf4 + h * hd * 4;
+        Raw.dequant(0, srcq, dstq, hd);
+        Raw.dequant(0, srcg, dstg, hd);
+        h += 1;
+    }
+    ops.rmsnorm_heads(st.buf3, wp(st, layer, 4), nh, hd, st.rms_eps);
+    ops.rmsnorm_heads(st.buf2, wp(st, layer, 5), nkv, hd, st.rms_eps);
+    ops.rope_apply(st.buf3, nh, hd, st.rope_dim, st.cos_buf, st.sin_buf);
+    ops.rope_apply(st.buf2, nkv, hd, st.rope_dim, st.cos_buf, st.sin_buf);
+    let fi = Raw.load_i64((st.full_idx + layer * 8) as usize);
+    let pos = st.pos;
+    let slot = fi * st.max_seq + pos;
+    let kcur = st.kv_k + slot * kv_dim * 4;
+    let vcur = st.kv_v + slot * kv_dim * 4;
+    Raw.dequant(0, st.buf2, kcur, kv_dim);
+    Raw.dequant(0, st.buf2 + kv_dim * 4, vcur, kv_dim);
+    let kbase = st.kv_k + fi * st.max_seq * kv_dim * 4;
+    let vbase = st.kv_v + fi * st.max_seq * kv_dim * 4;
+    let group = nh / nkv;
+    let scale = 1.0 / (Raw.sqrt(hd as f64) as f64);
+    let rawout = st.buf1;
+    h = 0;
+    while (h < nh) {
+        let qp = st.buf3 + h * hd * 4;
+        let kvh = h / group;
+        var si: i64 = 0;
+        while (si < sel_count) {
+            let j = Raw.load_u32((st.idx_sel + si * 4) as usize);
+            let kp = kbase + (j * kv_dim + kvh * hd) * 4;
+            let dot = Raw.dot_f32(qp, kp, hd) as f64;
+            Raw.store_f32(st.attn_scores, si, dot * scale);
+            si += 1;
+        }
+        ops.softmax_inplace(st.attn_scores, sel_count);
+        let oh = rawout + h * hd * 4;
+        Raw.fill_f32(oh, 0.0, hd);
+        si = 0;
+        while (si < sel_count) {
+            let j = Raw.load_u32((st.idx_sel + si * 4) as usize);
+            let w = Raw.load_f32(st.attn_scores, si) as f64;
+            if (w != 0.0) {
+                let vp = vbase + (j * kv_dim + kvh * hd) * 4;
+                Raw.lin2(oh, oh, vp, 1.0, w, hd);
+            }
+            si += 1;
+        }
+        h += 1;
+    }
+    var i: i64 = 0;
+    while (i < nh * hd) {
+        let av = Raw.load_f32(rawout, i) as f64;
+        let gv = Raw.load_f32(st.buf4, i) as f64;
+        Raw.store_f32(rawout, i, av * ops.sigmoid(gv));
+        i += 1;
+    }
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 3), wt(st, layer, 3), nh * hd, ne, outptr, rawout, st.scratch);
+}
+
+fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
+    let ne = st.n_embd;
+    let nff = st.n_ff;
+    let nffs = st.n_ff_shexp;
+    let n_exp = st.n_experts;
+    let topk = st.n_expert_used;
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 12), wt(st, layer, 12), ne, n_exp, st.buf5, st.cur, st.scratch);
+    ops.softmax_inplace(st.buf5, n_exp);
+    var k: i64 = 0;
+    while (k < topk) {
+        var best_idx: i64 = 0;
+        var best_val: f64 = -1000000000.0;
+        var i: i64 = 0;
+        while (i < n_exp) {
+            let pv = Raw.load_f32(st.buf5, i) as f64;
+            if (pv > best_val) {
+                best_val = pv;
+                best_idx = i;
+            }
+            i += 1;
+        }
+        Raw.store_i64((st.route_ids + k * 8) as usize, best_idx);
+        Raw.store_f32(st.route_w, k, best_val);
+        Raw.store_f32(st.buf5, best_idx, -1000000000.0);
+        k += 1;
+    }
+    var sumw: f64 = 0.0;
+    k = 0;
+    while (k < topk) {
+        sumw += Raw.load_f32(st.route_w, k) as f64;
+        k += 1;
+    }
+    if (sumw > 0.0) {
+        let inv = 1.0 / sumw;
+        k = 0;
+        while (k < topk) {
+            let wv = Raw.load_f32(st.route_w, k) as f64;
+            Raw.store_f32(st.route_w, k, wv * inv);
+            k += 1;
+        }
+    }
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 14), wt(st, layer, 14), ne, nffs, st.buf1, st.cur, st.scratch);
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 15), wt(st, layer, 15), ne, nffs, st.buf1 + nffs * 4, st.cur, st.scratch);
+    var i: i64 = 0;
+    while (i < nffs) {
+        let gv = Raw.load_f32(st.buf1, i) as f64;
+        let uv = Raw.load_f32(st.buf1, nffs + i) as f64;
+        Raw.store_f32(st.buf1, i, ops.silu(gv) * uv);
+        i += 1;
+    }
+    ops.matvec(st.gpu, st.spawn, wp(st, layer, 16), wt(st, layer, 16), nffs, ne, st.buf4, st.buf1, st.scratch);
+    let sglog = Raw.dot_f32(st.cur, wp(st, layer, 13), ne) as f64;
+    let sgate = ops.sigmoid(sglog);
+    Raw.fill_f32(st.buf2, 0.0, ne);
+    var routed_done = false;
+    if (topk == 8) {
+        let pgptr = wp(st, layer, 17);
+        let pgtyp = wt(st, layer, 17);
+        let pgstride = gguf.row_bytes(pgtyp, ne) * nff;
+        let puptr = wp(st, layer, 18);
+        let putyp = wt(st, layer, 18);
+        let pustride = gguf.row_bytes(putyp, ne) * nff;
+        let pdptr = wp(st, layer, 19);
+        let pdtyp = wt(st, layer, 19);
+        let pdstride = gguf.row_bytes(pdtyp, nff) * ne;
+        let px = st.cur;
+        if (st.gpu != 0) {
+            var gok = true;
+            var gi: i64 = 0;
+            while (gi < 8 && gok) {
+                let geid = Raw.load_i64((st.route_ids + gi * 8) as usize);
+                let gw = Raw.load_f32(st.route_w, gi) as f64;
+                if (!gpu.matvec_stream(st.gpu, pgptr + geid * pgstride, pgtyp, ne, nff, st.buf1, px)) {
+                    gok = false;
+                }
+                if (gok && !gpu.matvec_stream(st.gpu, puptr + geid * pustride, putyp, ne, nff, st.buf1 + nff * 4, px)) {
+                    gok = false;
+                }
+                if (gok) {
+                    var gj: i64 = 0;
+                    while (gj < nff) {
+                        let gv = Raw.load_f32(st.buf1, gj) as f64;
+                        let uv = Raw.load_f32(st.buf1, nff + gj) as f64;
+                        Raw.store_f32(st.buf1, gj, ops.silu(gv) * uv);
+                        gj += 1;
+                    }
+                    if (!gpu.matvec_stream(st.gpu, pdptr + geid * pdstride, pdtyp, nff, ne, st.buf3, st.buf1)) {
+                        gok = false;
+                    }
+                }
+                if (gok) {
+                    Raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, gw, ne);
+                }
+                gi += 1;
+            }
+            if (gok) {
+                routed_done = true;
+            } else {
+                Raw.fill_f32(st.buf2, 0.0, ne);
+            }
+        } else {
+            let pwork = st.expert_work;
+            let pjobs = st.expert_jobs;
+            var ji: i64 = 0;
+            while (ji < 8) {
+                let jb = pjobs + ji * 128;
+                let peid = Raw.load_i64((st.route_ids + ji * 8) as usize);
+                Raw.store_i64(jb as usize, pgptr);
+                Raw.store_i64((jb + 8) as usize, pgtyp);
+                Raw.store_i64((jb + 16) as usize, pgstride);
+                Raw.store_i64((jb + 24) as usize, puptr);
+                Raw.store_i64((jb + 32) as usize, putyp);
+                Raw.store_i64((jb + 40) as usize, pustride);
+                Raw.store_i64((jb + 48) as usize, pdptr);
+                Raw.store_i64((jb + 56) as usize, pdtyp);
+                Raw.store_i64((jb + 64) as usize, pdstride);
+                Raw.store_i64((jb + 72) as usize, peid);
+                Raw.store_i64((jb + 80) as usize, ne);
+                Raw.store_i64((jb + 88) as usize, nff);
+                Raw.store_i64((jb + 96) as usize, px);
+                Raw.store_i64((jb + 104) as usize, pwork + ji * 81920);
+                Raw.store_i64((jb + 112) as usize, pwork + ji * 81920 + 4096);
+                Raw.store_i64((jb + 120) as usize, pwork + ji * 81920 + 12288);
+                ji += 1;
+            }
+            let pspawn = st.spawn;
+            let pres = pspawn.scope(|s|             {
+                let t0 = s.task(|| ops.expert_task(pjobs));
+                let t1 = s.task(|| ops.expert_task(pjobs + 128));
+                let t2 = s.task(|| ops.expert_task(pjobs + 256));
+                let t3 = s.task(|| ops.expert_task(pjobs + 384));
+                let t4 = s.task(|| ops.expert_task(pjobs + 512));
+                let t5 = s.task(|| ops.expert_task(pjobs + 640));
+                let t6 = s.task(|| ops.expert_task(pjobs + 768));
+                let t7 = s.task(|| ops.expert_task(pjobs + 896));
+                try t0.join();
+                try t1.join();
+                try t2.join();
+                try t3.join();
+                try t4.join();
+                try t5.join();
+                try t6.join();
+                try t7.join();
+                return Ok(());
+            });
+            match (pres) {
+                Ok(_) => {
+                    routed_done = true;
+                },
+                Err(_) => {
+                    routed_done = false;
+                },
+            }
+            if (routed_done) {
+                var kk: i64 = 0;
+                while (kk < 8) {
+                    let wv = Raw.load_f32(st.route_w, kk) as f64;
+                    let down = pwork + kk * 81920 + 4096;
+                    Raw.lin2(st.buf2, st.buf2, down, 1.0, wv, ne);
+                    kk += 1;
+                }
+            }
+        }
+    }
+    if (!routed_done) {
+        k = 0;
+        while (k < topk) {
+            let eid = Raw.load_i64((st.route_ids + k * 8) as usize);
+            let w = Raw.load_f32(st.route_w, k) as f64;
+            let gptr = wp(st, layer, 17);
+            let gtyp = wt(st, layer, 17);
+            let gstride = gguf.row_bytes(gtyp, ne) * nff;
+            ops.matvec(st.gpu, st.spawn, gptr + eid * gstride, gtyp, ne, nff, st.buf1, st.cur, st.scratch);
+            let uptr = wp(st, layer, 18);
+            let utyp = wt(st, layer, 18);
+            let ustride = gguf.row_bytes(utyp, ne) * nff;
+            ops.matvec(st.gpu, st.spawn, uptr + eid * ustride, utyp, ne, nff, st.buf1 + nff * 4, st.cur, st.scratch);
+            var j: i64 = 0;
+            while (j < nff) {
+                let gv = Raw.load_f32(st.buf1, j) as f64;
+                let uv = Raw.load_f32(st.buf1, nff + j) as f64;
+                Raw.store_f32(st.buf1, j, ops.silu(gv) * uv);
+                j += 1;
+            }
+            let dptr = wp(st, layer, 19);
+            let dtyp = wt(st, layer, 19);
+            let dstride = gguf.row_bytes(dtyp, nff) * ne;
+            ops.matvec(st.gpu, st.spawn, dptr + eid * dstride, dtyp, nff, ne, st.buf3, st.buf1, st.scratch);
+            Raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, w, ne);
+            k += 1;
+        }
+    }
+    i = 0;
+    while (i < ne) {
+        let eo = Raw.load_f32(st.buf2, i) as f64;
+        let so = Raw.load_f32(st.buf4, i) as f64;
+        Raw.store_f32(outptr, i, eo + sgate * so);
+        i += 1;
+    }
+}
+
+pub fn forward_token(st: inout QState, token: i64, want_logits: bool) {
+    if (st.pos >= st.max_seq) {
+        Raw.exit(2);
+    }
+    let ne = st.n_embd;
+    let hc = st.hc;
+    let emb = wp(st, -1, 0);
+    let etyp = wt(st, -1, 0);
+    let rb = gguf.row_bytes(etyp, ne);
+    Raw.dequant(etyp, emb + token * rb, st.res, ne);
+    var s: i64 = 1;
+    while (s < hc) {
+        Raw.dequant(0, st.res, st.res + s * ne * 4, ne);
+        s += 1;
+    }
+    build_rope(inout st, st.pos);
+    var li: i64 = 0;
+    while (li < st.n_layer) {
+        if (li == st.ple_layer) {
+            ple_forward(inout st, li, token);
+        }
+        let rec = Raw.load_i64((st.recurrent_ptr + li * 8) as usize);
+        hc_mix(inout st, li, 20, 21, 22, true);
+        if (rec != 0) {
+            gdn_forward(inout st, li, st.buf3);
+        } else {
+            attention_forward(inout st, li, st.buf3);
+        }
+        hc_combine(inout st, st.buf3);
+        hc_mix(inout st, li, 23, 24, 25, true);
+        moe_forward(inout st, li, st.buf3);
+        hc_combine(inout st, st.buf3);
+        li += 1;
+    }
+    hc_mix(inout st, -1, 2, 3, 4, false);
+    if (want_logits) {
+        ops.matvec(st.gpu, st.spawn, wp(st, -1, 1), wt(st, -1, 1), ne, st.vocab_size, st.logits, st.cur, st.scratch);
+    }
+    st.ple_prev2 = st.ple_prev1;
+    st.ple_prev1 = token;
+    st.pos = st.pos + 1;
+}
+
+pub fn logit(st: QState, idx: i64) -> f64 {
+    return Raw.load_f32(st.logits, idx) as f64;
+}
+
+pub fn token_pos(st: QState) -> i64 {
+    return st.pos;
+}
+
+pub fn max_seq_of(st: QState) -> i64 {
+    return st.max_seq;
+}

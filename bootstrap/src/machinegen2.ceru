@@ -275,7 +275,12 @@ fn mov_rm_base(g: inout Asm, dst: usize, base: usize, disp: usize) {
     }
     a8(inout g, rex);
     a8(inout g, 0x8B);
-    a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((dst % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    }
     a32(inout g, disp);
 }
 
@@ -468,7 +473,12 @@ fn mov_rm32_base(g: inout Asm, dst: usize, base: usize, disp: usize) {
         a8(inout g, 0x40 + rex);
     }
     a8(inout g, 0x8B);
-    a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((dst % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    }
     a32(inout g, disp);
 }
 
@@ -485,7 +495,12 @@ fn movzx_r_byte(g: inout Asm, dst: usize, base: usize, disp: usize) {
     }
     a8(inout g, 0x0F);
     a8(inout g, 0xB6);
-    a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((dst % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    }
     a32(inout g, disp);
 }
 
@@ -732,6 +747,387 @@ fn movq_r_xmm0(g: inout Asm, reg: usize) {
     a8(inout g, 0xC0 + (reg % 8));
 }
 
+fn movzx_r_word(g: inout Asm, dst: usize, base: usize, disp: usize) {
+    var rex: usize = 0;
+    if (dst >= 8) {
+        rex = rex | 4;
+    }
+    if (base >= 8) {
+        rex = rex | 1;
+    }
+    if (rex != 0) {
+        a8(inout g, 0x40 + rex);
+    }
+    a8(inout g, 0x0F);
+    a8(inout g, 0xB7);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((dst % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    }
+    a32(inout g, disp);
+}
+
+fn mov_mr32_base(g: inout Asm, src: usize, base: usize, disp: usize) {
+    var rex: usize = 0;
+    if (src >= 8) {
+        rex = rex | 4;
+    }
+    if (base >= 8) {
+        rex = rex | 1;
+    }
+    if (rex != 0) {
+        a8(inout g, 0x40 + rex);
+    }
+    a8(inout g, 0x89);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((src % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((src % 8) << 3) + (base % 8));
+    }
+    a32(inout g, disp);
+}
+
+fn sse_rex_base(g: inout Asm, base: usize, prefix: usize) {
+    a8(inout g, prefix);
+    if (base >= 8) {
+        a8(inout g, 0x41);
+    }
+}
+
+fn sse_movss_load(g: inout Asm, xmm: usize, base: usize) {
+    sse_rex_base(inout g, base, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x10);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + 4);
+        a8(inout g, 0x24);
+    } else if ((base % 8) == 5) {
+        a8(inout g, 0x40 + ((xmm % 8) << 3) + 5);
+        a8(inout g, 0);
+    } else {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + (base % 8));
+    }
+}
+
+fn sse_movss_store(g: inout Asm, xmm: usize, base: usize) {
+    sse_rex_base(inout g, base, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x11);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + 4);
+        a8(inout g, 0x24);
+    } else if ((base % 8) == 5) {
+        a8(inout g, 0x40 + ((xmm % 8) << 3) + 5);
+        a8(inout g, 0);
+    } else {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + (base % 8));
+    }
+}
+
+fn sse_movups_load(g: inout Asm, xmm: usize, base: usize) {
+    if (base >= 8) {
+        a8(inout g, 0x41);
+    }
+    a8(inout g, 0x0F);
+    a8(inout g, 0x10);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + 4);
+        a8(inout g, 0x24);
+    } else if ((base % 8) == 5) {
+        a8(inout g, 0x40 + ((xmm % 8) << 3) + 5);
+        a8(inout g, 0);
+    } else {
+        a8(inout g, 0x00 + ((xmm % 8) << 3) + (base % 8));
+    }
+}
+
+fn sse_cvtss2sd(g: inout Asm, xmm: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5A);
+    a8(inout g, 0xC0 + ((xmm % 8) << 3) + (xmm % 8));
+}
+
+fn sse_cvtsd2ss(g: inout Asm, xmm: usize) {
+    a8(inout g, 0xF2);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5A);
+    a8(inout g, 0xC0 + ((xmm % 8) << 3) + (xmm % 8));
+}
+
+fn sse_pshufd(g: inout Asm, dst: usize, src: usize, imm: usize) {
+    a8(inout g, 0x66);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x70);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+    a8(inout g, imm);
+}
+
+fn sse_movaps(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0x0F);
+    a8(inout g, 0x28);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_pxor(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0x66);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xEF);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_xorps(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0x0F);
+    a8(inout g, 0x57);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_mulps(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0x0F);
+    a8(inout g, 0x59);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_addps(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0x0F);
+    a8(inout g, 0x58);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_mulsd(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF2);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x59);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_addsd(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF2);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x58);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn movsx_r_byte(g: inout Asm, dst: usize, base: usize, disp: usize) {
+    var rex: usize = 0;
+    if (dst >= 8) {
+        rex = rex | 4;
+    }
+    if (base >= 8) {
+        rex = rex | 1;
+    }
+    if (rex != 0) {
+        a8(inout g, 0x40 + rex);
+    }
+    a8(inout g, 0x0F);
+    a8(inout g, 0xBE);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((dst % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((dst % 8) << 3) + (base % 8));
+    }
+    a32(inout g, disp);
+}
+
+fn sse_movss_load_disp(g: inout Asm, xmm: usize, base: usize, disp: usize) {
+    sse_rex_base(inout g, base, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x10);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((xmm % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((xmm % 8) << 3) + (base % 8));
+    }
+    a32(inout g, disp);
+}
+
+fn sse_movss_store_disp(g: inout Asm, xmm: usize, base: usize, disp: usize) {
+    sse_rex_base(inout g, base, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x11);
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((xmm % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((xmm % 8) << 3) + (base % 8));
+    }
+    a32(inout g, disp);
+}
+
+fn sse_cvtsi2ss(g: inout Asm, xmm: usize, reg: usize) {
+    a8(inout g, 0xF3);
+    if (reg >= 8) {
+        a8(inout g, 0x41);
+    }
+    a8(inout g, 0x0F);
+    a8(inout g, 0x2A);
+    a8(inout g, 0xC0 + ((xmm % 8) << 3) + (reg % 8));
+}
+
+fn sse_mulss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x59);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_addss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x58);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_subss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5C);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_divss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5E);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_maxss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5F);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_minss(g: inout Asm, dst: usize, src: usize) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x5D);
+    a8(inout g, 0xC0 + ((dst % 8) << 3) + (src % 8));
+}
+
+fn sse_cvtss2si(g: inout Asm, reg: usize, xmm: usize) {
+    a8(inout g, 0xF3);
+    var rex: usize = 0x48;
+    if (reg >= 8) {
+        rex = rex | 4;
+    }
+    if (xmm >= 8) {
+        rex = rex | 1;
+    }
+    a8(inout g, rex);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x2D);
+    a8(inout g, 0xC0 + ((reg % 8) << 3) + (xmm % 8));
+}
+
+fn rep_movsb(g: inout Asm) {
+    a8(inout g, 0xF3);
+    a8(inout g, 0xA4);
+}
+
+fn emit_fp16_to_f32_bits(g: inout Asm) {
+    // input: eax = fp16 bits; output: eax = f32 bits; clobbers rcx, rdx, r10, r11.
+    mov_rr(inout g, 2, 0);
+    and_ri(inout g, 2, 0x8000);
+    shl_ri(inout g, 2, 16);
+    mov_rr(inout g, 1, 0);
+    and_ri(inout g, 1, 0x7FFF);
+    mov_rr(inout g, 10, 1);
+    shr_ri(inout g, 10, 10);
+    mov_rr(inout g, 11, 1);
+    and_ri(inout g, 11, 0x3FF);
+    let l_inf = fresh_label(inout g, "fp16_inf");
+    let l_sub = fresh_label(inout g, "fp16_sub");
+    let l_sub_loop = fresh_label(inout g, "fp16_sub_loop");
+    let l_sub_found = fresh_label(inout g, "fp16_sub_found");
+    let l_done = fresh_label(inout g, "fp16_done");
+    cmp_ri(inout g, 10, 31);
+    jcc_label(inout g, 4, l_inf);
+    cmp_ri(inout g, 10, 0);
+    jcc_label(inout g, 4, l_sub);
+    add_ri(inout g, 10, 112);
+    shl_ri(inout g, 10, 23);
+    shl_ri(inout g, 11, 13);
+    or_rr(inout g, 2, 10);
+    or_rr(inout g, 2, 11);
+    jmp_label(inout g, l_done);
+    mark(inout g, l_inf);
+    mov_ri(inout g, 10, 0x7F800000);
+    or_rr(inout g, 2, 10);
+    shl_ri(inout g, 11, 13);
+    or_rr(inout g, 2, 11);
+    jmp_label(inout g, l_done);
+    mark(inout g, l_sub);
+    test_reg(inout g, 11);
+    jcc_label(inout g, 4, l_done);
+    mov_ri(inout g, 10, 113);
+    mark(inout g, l_sub_loop);
+    mov_rr(inout g, 0, 11);
+    and_ri(inout g, 0, 0x400);
+    test_rax(inout g);
+    jcc_label(inout g, 5, l_sub_found);
+    shl_ri(inout g, 11, 1);
+    dec_r(inout g, 10);
+    jmp_label(inout g, l_sub_loop);
+    mark(inout g, l_sub_found);
+    shl_ri(inout g, 10, 23);
+    and_ri(inout g, 11, 0x3FF);
+    shl_ri(inout g, 11, 13);
+    or_rr(inout g, 2, 10);
+    or_rr(inout g, 2, 11);
+    mark(inout g, l_done);
+    mov_rr(inout g, 0, 2);
+}
+
+fn emit_fp16_load_xmm(g: inout Asm, base: usize, disp: usize, xmm: usize) {
+    movzx_r_word(inout g, 0, base, disp);
+    emit_fp16_to_f32_bits(inout g);
+    movq_xmm0_r(inout g, 0);
+    if (xmm != 0) {
+        // caller uses xmm0 directly for the common case
+    }
+}
+
+fn emit_scale_min_k4(g: inout Asm, j: usize, base: usize, scales_disp: usize) {
+    // returns sc in eax, m in ecx
+    if (j < 4) {
+        movzx_r_byte(inout g, 0, base, scales_disp + j);
+        and_ri(inout g, 0, 63);
+        movzx_r_byte(inout g, 1, base, scales_disp + j + 4);
+        and_ri(inout g, 1, 63);
+    } else {
+        movzx_r_byte(inout g, 0, base, scales_disp + j + 4);
+        mov_rr(inout g, 2, 0);
+        and_ri(inout g, 0, 0xF);
+        movzx_r_byte(inout g, 1, base, scales_disp + j - 4);
+        shr_ri(inout g, 1, 6);
+        shl_ri(inout g, 1, 4);
+        or_rr(inout g, 0, 1);
+        shr_ri(inout g, 2, 4);
+        movzx_r_byte(inout g, 1, base, scales_disp + j);
+        shr_ri(inout g, 1, 6);
+        shl_ri(inout g, 1, 4);
+        or_rr(inout g, 2, 1);
+        mov_rr(inout g, 1, 2);
+    }
+}
+
+fn raw_static_type(method: Text) -> Text {
+    if (method == "alloc" || method == "load_u8" || method == "load_u16" || method == "load_u32" || method == "load_i64" || method == "open" || method == "size" || method == "mmap" || method == "pread" || method == "pwrite" || method == "write" || method == "f32_bits") {
+        return "i64";
+    }
+    if (method == "load_f32" || method == "load_bf16" || method == "f32_from_bits" || method == "dot_f32" || method == "sqrt" || method == "exp" || method == "sigmoid" || method == "silu") {
+        return "f32";
+    }
+    return "()";
+}
+
 fn cvtsi2sd_xmm0_r(g: inout Asm, reg: usize) {
     a8(inout g, 0xF2);
     if (reg >= 8) {
@@ -838,7 +1234,12 @@ fn mov_mr_base(g: inout Asm, src: usize, base: usize, disp: usize) {
     }
     a8(inout g, rex);
     a8(inout g, 0x89);
-    a8(inout g, 0x80 + ((src % 8) << 3) + (base % 8));
+    if ((base % 8) == 4) {
+        a8(inout g, 0x84 + ((src % 8) << 3));
+        a8(inout g, 0x24);
+    } else {
+        a8(inout g, 0x80 + ((src % 8) << 3) + (base % 8));
+    }
     a32(inout g, disp);
 }
 
@@ -882,6 +1283,56 @@ fn add_float(g: inout Asm, bits: usize) -> usize {
     let address = data_base() + g.data.len();
     data_pos(inout g, bits, 8);
     return address;
+}
+
+fn emit_shim_cand(g: inout Asm, name_addr: usize, name_len: usize, value_addr: usize, next_label: Text) {
+    cmp_ri(inout g, 6, name_len);
+    jcc_label(inout g, 5, next_label);
+    mov_rm_local(inout g, 8, -8);
+    mov_ri(inout g, 9, name_addr + 8);
+    mov_ri(inout g, 10, name_len);
+    let cmp_loop = fresh_label(inout g, "shim_cmp");
+    let cmp_match = fresh_label(inout g, "shim_match");
+    mark(inout g, cmp_loop);
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, cmp_match);
+    movzx_r_byte(inout g, 0, 8, 0);
+    movzx_r_byte(inout g, 11, 9, 0);
+    cmp_rr(inout g, 0, 11);
+    jcc_label(inout g, 5, next_label);
+    inc_r(inout g, 8);
+    inc_r(inout g, 9);
+    dec_r(inout g, 10);
+    jmp_label(inout g, cmp_loop);
+    mark(inout g, cmp_match);
+    mov_ri(inout g, 0, value_addr);
+    leave_instr(inout g);
+    ret_instr(inout g);
+}
+
+fn emit_shim_cand_label(g: inout Asm, name_addr: usize, name_len: usize, value_label: Text, next_label: Text) {
+    cmp_ri(inout g, 6, name_len);
+    jcc_label(inout g, 5, next_label);
+    mov_rm_local(inout g, 8, -8);
+    mov_ri(inout g, 9, name_addr + 8);
+    mov_ri(inout g, 10, name_len);
+    let cmp_loop = fresh_label(inout g, "shim_cmp");
+    let cmp_match = fresh_label(inout g, "shim_match");
+    mark(inout g, cmp_loop);
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, cmp_match);
+    movzx_r_byte(inout g, 0, 8, 0);
+    movzx_r_byte(inout g, 11, 9, 0);
+    cmp_rr(inout g, 0, 11);
+    jcc_label(inout g, 5, next_label);
+    inc_r(inout g, 8);
+    inc_r(inout g, 9);
+    dec_r(inout g, 10);
+    jmp_label(inout g, cmp_loop);
+    mark(inout g, cmp_match);
+    mov_ri_abs_label(inout g, 0, value_label);
+    leave_instr(inout g);
+    ret_instr(inout g);
 }
 
 fn decode_text(raw: Text) -> Result[Text, Text] {
@@ -2506,6 +2957,9 @@ fn expr_kind(mod: ast.Module, fn_name: Text, scope: Scope, e: ast.Ex) -> Text {
                 }
                 if (ns == "Text" && method == "from_utf8") {
                     return "Result[Text, ParseError]";
+                }
+                if (ns == "Raw") {
+                    return raw_static_type(method);
                 }
                 for (fd in mod.foreigns) {
                     if (fd.name == ns) {
@@ -4648,6 +5102,133 @@ fn emit_is_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: a
     return Ok(());
 }
 
+fn emit_raw_args(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, args: List[ast.Ex]) -> Result[(), Text] {
+    for (arg in args) {
+        match (emit_expr(inout g, mod, fn_name, scope, arg)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
+        push_r(inout g, 0);
+    }
+    var i: usize = args.len();
+    while (i > 0) {
+        i -= 1;
+        pop_r(inout g, param_register(i));
+    }
+    return Ok(());
+}
+
+fn emit_raw_static(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, method: Text, args: List[ast.Ex]) -> Result[(), Text] {
+    var want: usize = 1;
+    var label = "";
+    if (method == "alloc") {
+        label = "rt_raw_alloc";
+    } else if (method == "free") {
+        want = 2;
+        label = "rt_raw_free";
+    } else if (method == "open") {
+        want = 2;
+        label = "rt_raw_open";
+    } else if (method == "close") {
+        label = "rt_raw_close";
+    } else if (method == "size") {
+        label = "rt_raw_size";
+    } else if (method == "mmap") {
+        want = 3;
+        label = "rt_raw_mmap_file";
+    } else if (method == "munmap") {
+        want = 2;
+        label = "rt_raw_munmap";
+    } else if (method == "pread") {
+        want = 4;
+        label = "rt_raw_pread";
+    } else if (method == "pwrite") {
+        want = 4;
+        label = "rt_raw_pwrite";
+    } else if (method == "write") {
+        want = 3;
+        label = "rt_raw_write";
+    } else if (method == "load_u8") {
+        label = "rt_raw_load_u8";
+    } else if (method == "load_u16") {
+        label = "rt_raw_load_u16";
+    } else if (method == "load_u32") {
+        label = "rt_raw_load_u32";
+    } else if (method == "load_i64") {
+        label = "rt_raw_load_i64";
+    } else if (method == "store_u8") {
+        want = 2;
+        label = "rt_raw_store_u8";
+    } else if (method == "store_u32") {
+        want = 2;
+        label = "rt_raw_store_u32";
+    } else if (method == "store_i64") {
+        want = 2;
+        label = "rt_raw_store_i64";
+    } else if (method == "load_f32") {
+        want = 2;
+        label = "rt_raw_load_f32";
+    } else if (method == "load_bf16") {
+        want = 2;
+        label = "rt_raw_load_bf16";
+    } else if (method == "store_f32") {
+        want = 3;
+        label = "rt_raw_store_f32";
+    } else if (method == "fill_f32") {
+        want = 3;
+        label = "rt_raw_fill_f32";
+    } else if (method == "dot_f32") {
+        want = 3;
+        label = "rt_raw_dot_f32";
+    } else if (method == "f32_from_bits") {
+        label = "rt_raw_f32_from_bits";
+    } else if (method == "f32_bits") {
+        label = "rt_raw_f32_bits";
+    } else if (method == "exit") {
+        label = "rt_raw_exit";
+    } else if (method == "dequant") {
+        want = 4;
+        label = "rt_dequant";
+    } else if (method == "sqrt") {
+        label = "rt_raw_sqrt";
+    } else if (method == "exp") {
+        want = 1;
+        label = "rt_raw_exp";
+    } else if (method == "sigmoid") {
+        want = 1;
+        label = "rt_raw_sigmoid";
+    } else if (method == "silu") {
+        want = 1;
+        label = "rt_raw_silu";
+    } else if (method == "sigmoid_vec") {
+        want = 3;
+        label = "rt_raw_sigmoid_vec";
+    } else if (method == "silu_vec") {
+        want = 3;
+        label = "rt_raw_silu_vec";
+    } else if (method == "lin2") {
+        want = 6;
+        label = "rt_raw_lin2";
+    } else {
+        return Err(f"machine2: unsupported Raw static `{method}`");
+    }
+    if (args.len() != want) {
+        return Err(f"machine2: Raw.{method} takes {want} argument(s)");
+    }
+    match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+    call_label(inout g, label);
+    return Ok(());
+}
+
 fn emit_method_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, recv: ast.Ex, method: Text, args: List[ast.Ex]) -> Result[(), Text] {
     let recv_ty = expr_kind(mod, fn_name, scope, recv);
     if (recv_ty == "Fs") {
@@ -5200,9 +5781,6 @@ fn emit_foreign_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: S
             return Err("machine2: inline foreign C code is not supported");
         }
     }
-    if (e.args.len() > 6) {
-        return Err("machine2: at most six foreign call arguments are supported");
-    }
     var fi: usize = 0;
     while (fi < e.args.len()) {
         match (emit_expr(inout g, mod, fn_name, scope, e.args.get(fi) ?? e)) {
@@ -5234,12 +5812,32 @@ fn emit_foreign_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: S
     jcc_label(inout g, 5, ok_label);
     call_label(inout g, "rt_fail");
     mark(inout g, ok_label);
-    var fr = e.args.len();
-    while (fr > 0) {
-        fr -= 1;
-        pop_r(inout g, param_register(fr));
+    let fn_args = e.args.len();
+    if (fn_args <= 6) {
+        var fr = fn_args;
+        while (fr > 0) {
+            fr -= 1;
+            pop_r(inout g, param_register(fr));
+        }
+        call_r(inout g, 0);
+        return Ok(());
+    }
+    mov_rr(inout g, 10, 4);
+    let extra_args = fn_args - 6;
+    sub_rsp(inout g, extra_args * 8);
+    var sj: usize = 6;
+    while (sj < fn_args) {
+        mov_rm_base(inout g, 11, 10, (fn_args - 1 - sj) * 8);
+        mov_mr_base(inout g, 11, 4, (sj - 6) * 8);
+        sj += 1;
+    }
+    var sri: usize = 0;
+    while (sri < 6) {
+        mov_rm_base(inout g, param_register(sri), 10, (fn_args - 1 - sri) * 8);
+        sri += 1;
     }
     call_r(inout g, 0);
+    add_rsp(inout g, extra_args * 8 + fn_args * 8);
     return Ok(());
 }
 
@@ -5514,6 +6112,9 @@ fn emit_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: ast.
                     call_label(inout g, "rt_text_from_utf8");
                     return Ok(());
                 }
+                if (ns == "Raw") {
+                    return emit_raw_static(inout g, mod, fn_name, scope, method, e.args);
+                }
                 var foreign_found = false;
                 var foreign_link = "";
                 for (fd in mod.foreigns) {
@@ -5535,6 +6136,9 @@ fn emit_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: ast.
             if (names.len() >= 2) {
                 let method = names.get(names.len() - 1) ?? "";
                 let recv = path_prefix(names, names.len() - 1, callee);
+                if (recv.kind == "path" && recv.names.len() == 1 && (recv.names.get(0) ?? "") == "Raw") {
+                    return emit_raw_static(inout g, mod, fn_name, scope, method, e.args);
+                }
                 return emit_method_call_expr(inout g, mod, fn_name, scope, recv, method, e.args);
             }
             let name = callee_name(e);
@@ -5936,6 +6540,9 @@ fn emit_expr_old(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: 
             mov_ri(inout g, 1, 0);
             mov_mr_base(inout g, 1, 0, 0);
             return Ok(());
+        }
+        if (callee.kind == "path" && callee.names.len() == 2 && (callee.names.get(0) ?? "") == "Raw") {
+            return emit_raw_static(inout g, mod, fn_name, scope, callee.names.get(1) ?? "", e.args);
         }
         if (callee.kind == "path" && callee.names.len() == 2) {
             let ns = callee.names.get(0) ?? "";
@@ -8554,6 +9161,75 @@ pub fn generate(prog: ast.Program) -> Result[Bytes, Text] {
     var g = new_asm();
     emit_runtime(inout g);
     mark(inout g, "_start");
+    sub_rsp(inout g, 8);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xAE);
+    a8(inout g, 0x1C);
+    a8(inout g, 0x24);
+    a8(inout g, 0x81);
+    a8(inout g, 0x0C);
+    a8(inout g, 0x24);
+    a32(inout g, 0x8040);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xAE);
+    a8(inout g, 0x14);
+    a8(inout g, 0x24);
+    add_rsp(inout g, 8);
+    mov_rr(inout g, 0, 4);
+    mov_ri(inout g, 9, data_base() + 36864);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_rr(inout g, 0, 4);
+    add_ri(inout g, 0, 8);
+    mov_ri(inout g, 9, data_base() + 36888);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 36896);
+    mov_ri(inout g, 0, 0xc0);
+    neg_r(inout g, 0);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 24600);
+    mov_ri(inout g, 0, 4096);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 24664);
+    mov_ri(inout g, 0, 0x37f);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25248);
+    mov_ri(inout g, 0, 4096);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25256);
+    mov_ri(inout g, 0, 4096);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25056);
+    mov_ri(inout g, 0, 0x8000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25064);
+    mov_ri(inout g, 0, 0x800000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25072);
+    mov_ri(inout g, 0, 0x40000000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25080);
+    mov_ri(inout g, 0, 0x40000000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25088);
+    mov_ri(inout g, 0, 0x40000000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25096);
+    mov_ri(inout g, 0, 0x40000000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 25104);
+    mov_ri(inout g, 0, 0x40000000);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base() + 30752);
+    mov_rr(inout g, 0, 9);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_mr_base(inout g, 0, 9, 8);
+    mov_ri(inout g, 9, data_base() + 30720);
+    mov_rr(inout g, 0, 9);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_mr_base(inout g, 0, 9, 8);
+    mov_ri(inout g, 9, data_base() + 30648);
+    mov_ri(inout g, 0, 3);
+    mov_mr_base(inout g, 0, 9, 0);
     mov_rr(inout g, 0, 4);
     mov_rm_base(inout g, 1, 0, 0);
     mov_ri(inout g, 9, data_base());
@@ -8617,13 +9293,396 @@ fn data_pos_image(image: inout Bytes, value: usize, width: usize) {
     }
 }
 
+fn emit_rt_dequant(g: inout Asm) {
+    mark(inout g, "rt_dequant");
+    prologue(inout g, 128);
+    push_r(inout g, 3);
+    push_r(inout g, 12);
+    push_r(inout g, 13);
+    push_r(inout g, 14);
+    push_r(inout g, 15);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -24);
+    mov_mr_local(inout g, 1, -32);
+    cmp_ri(inout g, 7, 0);
+    jcc_label(inout g, 4, "dq_f32");
+    cmp_ri(inout g, 7, 30);
+    jcc_label(inout g, 4, "dq_bf16");
+    cmp_ri(inout g, 7, 8);
+    jcc_label(inout g, 4, "dq_q8_0");
+    cmp_ri(inout g, 7, 6);
+    jcc_label(inout g, 4, "dq_q5_0");
+    cmp_ri(inout g, 7, 12);
+    jcc_label(inout g, 4, "dq_q4_k");
+    cmp_ri(inout g, 7, 13);
+    jcc_label(inout g, 4, "dq_q5_k");
+    cmp_ri(inout g, 7, 14);
+    jcc_label(inout g, 4, "dq_q6_k");
+    jmp_label(inout g, "dq_done");
+    mark(inout g, "dq_f32");
+    mov_rm_local(inout g, 6, -16);
+    mov_rm_local(inout g, 7, -24);
+    mov_rm_local(inout g, 1, -32);
+    shl_ri(inout g, 1, 2);
+    rep_movsb(inout g);
+    jmp_label(inout g, "dq_done");
+    mark(inout g, "dq_bf16");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 14, -32);
+    mark(inout g, "dq_bf16_loop");
+    test_reg(inout g, 14);
+    jcc_label(inout g, 4, "dq_done");
+    movzx_r_word(inout g, 0, 12, 0);
+    shl_ri(inout g, 0, 16);
+    mov_mr32_base(inout g, 0, 13, 0);
+    add_ri(inout g, 12, 2);
+    add_ri(inout g, 13, 4);
+    dec_r(inout g, 14);
+    jmp_label(inout g, "dq_bf16_loop");
+    mark(inout g, "dq_q8_0");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 3, -32);
+    shr_ri(inout g, 3, 5);
+    mark(inout g, "dq_q8_block");
+    test_reg(inout g, 3);
+    jcc_label(inout g, 4, "dq_done");
+    emit_fp16_load_xmm(inout g, 12, 0, 0);
+    mov_rr(inout g, 8, 12);
+    add_ri(inout g, 8, 2);
+    mov_ri(inout g, 15, 32);
+    mark(inout g, "dq_q8_inner");
+    test_reg(inout g, 15);
+    jcc_label(inout g, 4, "dq_q8_next");
+    movsx_r_byte(inout g, 0, 8, 0);
+    sse_cvtsi2ss(inout g, 1, 0);
+    sse_mulss(inout g, 1, 0);
+    sse_movss_store(inout g, 1, 13);
+    inc_r(inout g, 8);
+    add_ri(inout g, 13, 4);
+    dec_r(inout g, 15);
+    jmp_label(inout g, "dq_q8_inner");
+    mark(inout g, "dq_q8_next");
+    add_ri(inout g, 12, 34);
+    dec_r(inout g, 3);
+    jmp_label(inout g, "dq_q8_block");
+    mark(inout g, "dq_q5_0");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 3, -32);
+    shr_ri(inout g, 3, 5);
+    mark(inout g, "dq_q50_block");
+    test_reg(inout g, 3);
+    jcc_label(inout g, 4, "dq_done");
+    emit_fp16_load_xmm(inout g, 12, 0, 0);
+    mov_rm32_base(inout g, 10, 12, 2);
+    mov_mr_local(inout g, 10, -40);
+    mov_rr(inout g, 8, 12);
+    add_ri(inout g, 8, 6);
+    mov_rr(inout g, 9, 13);
+    mov_rr(inout g, 10, 13);
+    add_ri(inout g, 10, 64);
+    xor_rr(inout g, 15, 15);
+    mark(inout g, "dq_q50_inner");
+    cmp_ri(inout g, 15, 16);
+    jcc_label(inout g, 4, "dq_q50_next");
+    movzx_r_byte(inout g, 0, 8, 0);
+    mov_rr(inout g, 2, 0);
+    and_ri(inout g, 2, 0xF);
+    mov_rr(inout g, 1, 15);
+    mov_rm_local(inout g, 11, -40);
+    shr_r_cl(inout g, 11);
+    and_ri(inout g, 11, 1);
+    shl_ri(inout g, 11, 4);
+    or_rr(inout g, 2, 11);
+    sub_ri(inout g, 2, 16);
+    sse_cvtsi2ss(inout g, 1, 2);
+    sse_mulss(inout g, 1, 0);
+    sse_movss_store(inout g, 1, 9);
+    mov_rr(inout g, 2, 0);
+    shr_ri(inout g, 2, 4);
+    and_ri(inout g, 2, 0xF);
+    mov_rr(inout g, 1, 15);
+    add_ri(inout g, 1, 16);
+    mov_rm_local(inout g, 11, -40);
+    shr_r_cl(inout g, 11);
+    and_ri(inout g, 11, 1);
+    shl_ri(inout g, 11, 4);
+    or_rr(inout g, 2, 11);
+    sub_ri(inout g, 2, 16);
+    sse_cvtsi2ss(inout g, 1, 2);
+    sse_mulss(inout g, 1, 0);
+    sse_movss_store(inout g, 1, 10);
+    inc_r(inout g, 8);
+    add_ri(inout g, 9, 4);
+    add_ri(inout g, 10, 4);
+    inc_r(inout g, 15);
+    jmp_label(inout g, "dq_q50_inner");
+    mark(inout g, "dq_q50_next");
+    add_ri(inout g, 13, 128);
+    add_ri(inout g, 12, 22);
+    dec_r(inout g, 3);
+    jmp_label(inout g, "dq_q50_block");
+    mark(inout g, "dq_q4_k");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 3, -32);
+    shr_ri(inout g, 3, 8);
+    mark(inout g, "dq_q4k_block");
+    test_reg(inout g, 3);
+    jcc_label(inout g, 4, "dq_done");
+    emit_fp16_load_xmm(inout g, 12, 0, 0);
+    sse_movaps(inout g, 6, 0);
+    emit_fp16_load_xmm(inout g, 12, 2, 0);
+    sse_movaps(inout g, 7, 0);
+    var c: usize = 0;
+    while (c < 4) {
+        let lab_loop = fresh_label(inout g, "dq_q4k_l");
+        let lab_done = fresh_label(inout g, "dq_q4k_c");
+        emit_scale_min_k4(inout g, 2 * c, 12, 4);
+        sse_cvtsi2ss(inout g, 1, 0);
+        sse_mulss(inout g, 1, 6);
+        sse_cvtsi2ss(inout g, 2, 1);
+        sse_mulss(inout g, 2, 7);
+        sse_movaps(inout g, 3, 1);
+        sse_movaps(inout g, 4, 2);
+        emit_scale_min_k4(inout g, 2 * c + 1, 12, 4);
+        sse_cvtsi2ss(inout g, 1, 0);
+        sse_mulss(inout g, 1, 6);
+        sse_cvtsi2ss(inout g, 2, 1);
+        sse_mulss(inout g, 2, 7);
+        mov_rr(inout g, 15, 12);
+        add_ri(inout g, 15, 16 + 32 * c);
+        mov_rr(inout g, 9, 13);
+        add_ri(inout g, 9, 256 * c);
+        mov_ri(inout g, 14, 32);
+        mark(inout g, lab_loop);
+        test_reg(inout g, 14);
+        jcc_label(inout g, 4, lab_done);
+        movzx_r_byte(inout g, 0, 15, 0);
+        mov_rr(inout g, 2, 0);
+        and_ri(inout g, 2, 0xF);
+        sse_cvtsi2ss(inout g, 0, 2);
+        sse_mulss(inout g, 0, 3);
+        sse_subss(inout g, 0, 4);
+        sse_movss_store(inout g, 0, 9);
+        shr_ri(inout g, 0, 4);
+        sse_cvtsi2ss(inout g, 0, 0);
+        sse_mulss(inout g, 0, 1);
+        sse_subss(inout g, 0, 2);
+        sse_movss_store_disp(inout g, 0, 9, 128);
+        inc_r(inout g, 15);
+        add_ri(inout g, 9, 4);
+        dec_r(inout g, 14);
+        jmp_label(inout g, lab_loop);
+        mark(inout g, lab_done);
+        c += 1;
+    }
+    add_ri(inout g, 13, 1024);
+    add_ri(inout g, 12, 144);
+    dec_r(inout g, 3);
+    jmp_label(inout g, "dq_q4k_block");
+    mark(inout g, "dq_q5_k");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 3, -32);
+    shr_ri(inout g, 3, 8);
+    mark(inout g, "dq_q5k_block");
+    test_reg(inout g, 3);
+    jcc_label(inout g, 4, "dq_done");
+    emit_fp16_load_xmm(inout g, 12, 0, 0);
+    sse_movaps(inout g, 6, 0);
+    emit_fp16_load_xmm(inout g, 12, 2, 0);
+    sse_movaps(inout g, 7, 0);
+    c = 0;
+    while (c < 4) {
+        let lab_loop = fresh_label(inout g, "dq_q5k_l");
+        let lab_done = fresh_label(inout g, "dq_q5k_c");
+        let lab_skip1 = fresh_label(inout g, "dq_q5k_s1");
+        let lab_skip2 = fresh_label(inout g, "dq_q5k_s2");
+        emit_scale_min_k4(inout g, 2 * c, 12, 4);
+        sse_cvtsi2ss(inout g, 1, 0);
+        sse_mulss(inout g, 1, 6);
+        sse_cvtsi2ss(inout g, 2, 1);
+        sse_mulss(inout g, 2, 7);
+        sse_movaps(inout g, 3, 1);
+        sse_movaps(inout g, 4, 2);
+        emit_scale_min_k4(inout g, 2 * c + 1, 12, 4);
+        sse_cvtsi2ss(inout g, 1, 0);
+        sse_mulss(inout g, 1, 6);
+        sse_cvtsi2ss(inout g, 2, 1);
+        sse_mulss(inout g, 2, 7);
+        mov_rr(inout g, 15, 12);
+        add_ri(inout g, 15, 48 + 32 * c);
+        mov_rr(inout g, 10, 12);
+        add_ri(inout g, 10, 16);
+        mov_rr(inout g, 9, 13);
+        add_ri(inout g, 9, 256 * c);
+        mov_ri(inout g, 14, 32);
+        mark(inout g, lab_loop);
+        test_reg(inout g, 14);
+        jcc_label(inout g, 4, lab_done);
+        movzx_r_byte(inout g, 0, 15, 0);
+        movzx_r_byte(inout g, 11, 10, 0);
+        mov_rr(inout g, 2, 0);
+        and_ri(inout g, 2, 0xF);
+        mov_rr(inout g, 7, 11);
+        and_ri(inout g, 7, 1 << (2 * c));
+        test_reg(inout g, 7);
+        jcc_label(inout g, 4, lab_skip1);
+        add_ri(inout g, 2, 16);
+        mark(inout g, lab_skip1);
+        sse_cvtsi2ss(inout g, 0, 2);
+        sse_mulss(inout g, 0, 3);
+        sse_subss(inout g, 0, 4);
+        sse_movss_store(inout g, 0, 9);
+        mov_rr(inout g, 2, 0);
+        shr_ri(inout g, 2, 4);
+        and_ri(inout g, 2, 0xF);
+        mov_rr(inout g, 7, 11);
+        and_ri(inout g, 7, 2 << (2 * c));
+        test_reg(inout g, 7);
+        jcc_label(inout g, 4, lab_skip2);
+        add_ri(inout g, 2, 16);
+        mark(inout g, lab_skip2);
+        sse_cvtsi2ss(inout g, 0, 2);
+        sse_mulss(inout g, 0, 1);
+        sse_subss(inout g, 0, 2);
+        sse_movss_store_disp(inout g, 0, 9, 128);
+        inc_r(inout g, 15);
+        inc_r(inout g, 10);
+        add_ri(inout g, 9, 4);
+        dec_r(inout g, 14);
+        jmp_label(inout g, lab_loop);
+        mark(inout g, lab_done);
+        c += 1;
+    }
+    add_ri(inout g, 13, 1024);
+    add_ri(inout g, 12, 176);
+    dec_r(inout g, 3);
+    jmp_label(inout g, "dq_q5k_block");
+    mark(inout g, "dq_q6_k");
+    mov_rm_local(inout g, 12, -16);
+    mov_rm_local(inout g, 13, -24);
+    mov_rm_local(inout g, 3, -32);
+    shr_ri(inout g, 3, 8);
+    mark(inout g, "dq_q6k_block");
+    test_reg(inout g, 3);
+    jcc_label(inout g, 4, "dq_done");
+    emit_fp16_load_xmm(inout g, 12, 208, 0);
+    sse_movaps(inout g, 6, 0);
+    var half: usize = 0;
+    while (half < 2) {
+        var qi: usize = 0;
+        while (qi < 2) {
+            let off0 = 192 + half * 8 + qi;
+            movsx_r_byte(inout g, 0, 12, off0);
+            sse_cvtsi2ss(inout g, 1, 0);
+            sse_mulss(inout g, 1, 6);
+            sse_movaps(inout g, 2, 1);
+            movsx_r_byte(inout g, 0, 12, off0 + 2);
+            sse_cvtsi2ss(inout g, 1, 0);
+            sse_mulss(inout g, 1, 6);
+            sse_movaps(inout g, 3, 1);
+            movsx_r_byte(inout g, 0, 12, off0 + 4);
+            sse_cvtsi2ss(inout g, 1, 0);
+            sse_mulss(inout g, 1, 6);
+            sse_movaps(inout g, 4, 1);
+            movsx_r_byte(inout g, 0, 12, off0 + 6);
+            sse_cvtsi2ss(inout g, 1, 0);
+            sse_mulss(inout g, 1, 6);
+            sse_movaps(inout g, 5, 1);
+            mov_rr(inout g, 15, 12);
+            add_ri(inout g, 15, half * 64 + qi * 16);
+            mov_rr(inout g, 10, 12);
+            add_ri(inout g, 10, 128 + half * 32 + qi * 16);
+            mov_rr(inout g, 9, 13);
+            add_ri(inout g, 9, half * 512 + qi * 64);
+            mov_ri(inout g, 14, 16);
+            let lab_loop = fresh_label(inout g, "dq_q6k_l");
+            let lab_done = fresh_label(inout g, "dq_q6k_c");
+            mark(inout g, lab_loop);
+            test_reg(inout g, 14);
+            jcc_label(inout g, 4, lab_done);
+            movzx_r_byte(inout g, 0, 15, 0);
+            movzx_r_byte(inout g, 1, 15, 32);
+            movzx_r_byte(inout g, 2, 10, 0);
+            mov_rr(inout g, 7, 0);
+            and_ri(inout g, 7, 0xF);
+            mov_rr(inout g, 11, 2);
+            and_ri(inout g, 11, 3);
+            shl_ri(inout g, 11, 4);
+            or_rr(inout g, 7, 11);
+            sub_ri(inout g, 7, 32);
+            sse_cvtsi2ss(inout g, 0, 7);
+            sse_mulss(inout g, 0, 2);
+            sse_movss_store(inout g, 0, 9);
+            mov_rr(inout g, 7, 1);
+            and_ri(inout g, 7, 0xF);
+            mov_rr(inout g, 11, 2);
+            shr_ri(inout g, 11, 2);
+            and_ri(inout g, 11, 3);
+            shl_ri(inout g, 11, 4);
+            or_rr(inout g, 7, 11);
+            sub_ri(inout g, 7, 32);
+            sse_cvtsi2ss(inout g, 0, 7);
+            sse_mulss(inout g, 0, 3);
+            sse_movss_store_disp(inout g, 0, 9, 128);
+            mov_rr(inout g, 7, 0);
+            shr_ri(inout g, 7, 4);
+            mov_rr(inout g, 11, 2);
+            shr_ri(inout g, 11, 4);
+            and_ri(inout g, 11, 3);
+            shl_ri(inout g, 11, 4);
+            or_rr(inout g, 7, 11);
+            sub_ri(inout g, 7, 32);
+            sse_cvtsi2ss(inout g, 0, 7);
+            sse_mulss(inout g, 0, 4);
+            sse_movss_store_disp(inout g, 0, 9, 256);
+            mov_rr(inout g, 7, 1);
+            shr_ri(inout g, 7, 4);
+            mov_rr(inout g, 11, 2);
+            shr_ri(inout g, 11, 6);
+            and_ri(inout g, 11, 3);
+            shl_ri(inout g, 11, 4);
+            or_rr(inout g, 7, 11);
+            sub_ri(inout g, 7, 32);
+            sse_cvtsi2ss(inout g, 0, 7);
+            sse_mulss(inout g, 0, 5);
+            sse_movss_store_disp(inout g, 0, 9, 384);
+            inc_r(inout g, 15);
+            inc_r(inout g, 10);
+            add_ri(inout g, 9, 4);
+            dec_r(inout g, 14);
+            jmp_label(inout g, lab_loop);
+            mark(inout g, lab_done);
+            qi += 1;
+        }
+        half += 1;
+    }
+    add_ri(inout g, 13, 1024);
+    add_ri(inout g, 12, 210);
+    dec_r(inout g, 3);
+    jmp_label(inout g, "dq_q6k_block");
+    mark(inout g, "dq_done");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
+    pop_r(inout g, 3);
+    leave_instr(inout g);
+    ret_instr(inout g);
+}
+
 fn emit_runtime(g: inout Asm) {
     // data globals: [0]=argc, [8]=argv, [16]=envp, [32]=arena current, [40]=arena end
     while (g.data.len() < 64) {
         g.data.push(0);
     }
     var reserved: usize = 0;
-    while (reserved < 32768) {
+    while (reserved < 49152) {
         g.data.push(0);
         reserved += 1;
     }
@@ -9633,12 +10692,13 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rt_task_start");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
-    mov_ri(inout g, 7, 24);
+    mov_ri(inout g, 7, 32);
     call_label(inout g, "rt_alloc");
     mov_mr_local(inout g, 0, -16);
     xor_rr(inout g, 1, 1);
     mov_mr_base(inout g, 1, 0, 0);
     mov_mr_base(inout g, 1, 0, 8);
+    mov_mr_base(inout g, 1, 0, 24);
     mov_rm_local(inout g, 1, -8);
     mov_mr_base(inout g, 1, 0, 16);
     xor_rr(inout g, 7, 7);
@@ -9653,6 +10713,8 @@ fn emit_runtime(g: inout Asm) {
     test_rax(inout g);
     jcc_label(inout g, 8, "task_start_fail");
     mov_mr_local(inout g, 0, -24);
+    mov_rm_local(inout g, 1, -16);
+    mov_mr_base(inout g, 0, 1, 24);
     add_ri(inout g, 0, 65536);
     sub_ri(inout g, 0, 16);
     mov_mr_local(inout g, 0, -32);
@@ -9709,6 +10771,14 @@ fn emit_runtime(g: inout Asm) {
     syscall_instr(inout g);
     jmp_label(inout g, "task_join_loop");
     mark(inout g, "task_join_done");
+    mov_rm_local(inout g, 1, -8);
+    mov_rm_base(inout g, 7, 1, 24);
+    test_reg(inout g, 7);
+    jcc_label(inout g, 4, "task_join_stack_free");
+    mov_ri(inout g, 6, 65536);
+    mov_eax(inout g, 11);
+    syscall_instr(inout g);
+    mark(inout g, "task_join_stack_free");
     mov_rm_local(inout g, 1, -8);
     mov_rm_base(inout g, 6, 1, 8);
     xor_rr(inout g, 7, 7);
@@ -10880,6 +11950,369 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 6, 0, 8);
     leave_instr(inout g);
     ret_instr(inout g);
+    // Raw runtime primitives.
+    mark(inout g, "rt_raw_alloc");
+    prologue(inout g, 32);
+    add_ri(inout g, 7, 4095);
+    and_ri(inout g, 7, 0xFFFFF000);
+    mov_rr(inout g, 6, 7);
+    xor_rr(inout g, 7, 7);
+    mov_ri(inout g, 2, 3);
+    mov_ri(inout g, 10, 0x22);
+    mov_ri(inout g, 8, 0xFFFFFFFFFFFFFFFF);
+    xor_rr(inout g, 9, 9);
+    mov_eax(inout g, 9);
+    syscall_instr(inout g);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_free");
+    mov_eax(inout g, 11);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_open");
+    mov_rr(inout g, 10, 6);
+    mov_rr(inout g, 2, 6);
+    mov_rr(inout g, 6, 7);
+    mov_ri(inout g, 7, 0xFFFFFFFFFFFFFF9C);
+    mov_ri(inout g, 10, 420);
+    mov_eax(inout g, 257);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_close");
+    mov_eax(inout g, 3);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_size");
+    xor_rr(inout g, 6, 6);
+    mov_ri(inout g, 2, 2);
+    mov_eax(inout g, 8);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_mmap_file");
+    mov_rr(inout g, 8, 7);
+    mov_rr(inout g, 9, 6);
+    mov_rr(inout g, 6, 2);
+    xor_rr(inout g, 7, 7);
+    mov_ri(inout g, 2, 1);
+    mov_ri(inout g, 10, 2);
+    mov_eax(inout g, 9);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_munmap");
+    mov_eax(inout g, 11);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_pread");
+    mov_rr(inout g, 10, 1);
+    mov_eax(inout g, 17);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_pwrite");
+    mov_rr(inout g, 10, 1);
+    mov_eax(inout g, 18);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_write");
+    mov_eax(inout g, 1);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_exit");
+    mov_eax(inout g, 60);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_u8");
+    movzx_r_byte(inout g, 0, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_u16");
+    movzx_r_word(inout g, 0, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_u32");
+    mov_rm32_base(inout g, 0, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_i64");
+    mov_rm_base(inout g, 0, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_store_u8");
+    mov_mr8_base(inout g, 6, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_store_u32");
+    mov_mr32_base(inout g, 6, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_store_i64");
+    mov_mr_base(inout g, 6, 7, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_f32");
+    shl_ri(inout g, 6, 2);
+    add_rr(inout g, 7, 6);
+    sse_movss_load(inout g, 0, 7);
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_load_bf16");
+    shl_ri(inout g, 6, 1);
+    add_rr(inout g, 7, 6);
+    movzx_r_word(inout g, 0, 7, 0);
+    shl_ri(inout g, 0, 16);
+    movq_xmm0_r(inout g, 0);
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_store_f32");
+    shl_ri(inout g, 6, 2);
+    add_rr(inout g, 7, 6);
+    movq_xmm0_r(inout g, 2);
+    sse_cvtsd2ss(inout g, 0);
+    sse_movss_store(inout g, 0, 7);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_fill_f32");
+    mov_rr(inout g, 8, 7);
+    mov_rr(inout g, 9, 2);
+    movq_xmm0_r(inout g, 6);
+    sse_cvtsd2ss(inout g, 0);
+    mark(inout g, "raw_fill_loop");
+    test_reg(inout g, 9);
+    jcc_label(inout g, 4, "raw_fill_done");
+    sse_movss_store(inout g, 0, 8);
+    add_ri(inout g, 8, 4);
+    dec_r(inout g, 9);
+    jmp_label(inout g, "raw_fill_loop");
+    mark(inout g, "raw_fill_done");
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_dot_f32");
+    mov_rr(inout g, 8, 7);
+    mov_rr(inout g, 9, 6);
+    mov_rr(inout g, 10, 2);
+    sse_pxor(inout g, 0, 0);
+    mark(inout g, "raw_dot_vec_loop");
+    cmp_ri(inout g, 10, 4);
+    jcc_label(inout g, 0xC, "raw_dot_vec_done");
+    sse_movups_load(inout g, 1, 8);
+    sse_movups_load(inout g, 2, 9);
+    sse_mulps(inout g, 1, 2);
+    sse_addps(inout g, 0, 1);
+    add_ri(inout g, 8, 16);
+    add_ri(inout g, 9, 16);
+    sub_ri(inout g, 10, 4);
+    jmp_label(inout g, "raw_dot_vec_loop");
+    mark(inout g, "raw_dot_vec_done");
+    sse_movaps(inout g, 1, 0);
+    sse_pshufd(inout g, 2, 0, 0x4E);
+    sse_addps(inout g, 0, 2);
+    sse_movaps(inout g, 1, 0);
+    sse_pshufd(inout g, 2, 0, 0xB1);
+    sse_addps(inout g, 0, 2);
+    sse_cvtss2sd(inout g, 0);
+    mark(inout g, "raw_dot_tail");
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, "raw_dot_done");
+    sse_movss_load(inout g, 1, 8);
+    sse_cvtss2sd(inout g, 1);
+    sse_movss_load(inout g, 2, 9);
+    sse_cvtss2sd(inout g, 2);
+    sse_mulsd(inout g, 1, 2);
+    sse_addsd(inout g, 0, 1);
+    add_ri(inout g, 8, 4);
+    add_ri(inout g, 9, 4);
+    dec_r(inout g, 10);
+    jmp_label(inout g, "raw_dot_tail");
+    mark(inout g, "raw_dot_done");
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_f32_from_bits");
+    movq_xmm0_r(inout g, 7);
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_f32_bits");
+    movq_xmm0_r(inout g, 7);
+    sse_cvtsd2ss(inout g, 0);
+    a8(inout g, 0x66);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x7E);
+    a8(inout g, 0xC0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_sqrt");
+    movq_xmm0_r(inout g, 7);
+    a8(inout g, 0xF2);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x51);
+    a8(inout g, 0xC0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_exp");
+    movq_xmm0_r(inout g, 7);
+    sse_cvtsd2ss(inout g, 0);
+    call_label(inout g, "rt_exp_f32_core");
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_exp_f32_core");
+    mov_ri(inout g, 0, 0xC2A00000);
+    movq_xmm1_r(inout g, 0);
+    sse_maxss(inout g, 0, 1);
+    mov_ri(inout g, 0, 0x42A00000);
+    movq_xmm1_r(inout g, 0);
+    sse_minss(inout g, 0, 1);
+    sse_movaps(inout g, 2, 0);
+    mov_ri(inout g, 0, 0x3FB8AA3B);
+    movq_xmm1_r(inout g, 0);
+    sse_mulss(inout g, 2, 1);
+    sse_cvtss2si(inout g, 11, 2);
+    sse_cvtsi2ss(inout g, 3, 11);
+    mov_ri(inout g, 0, 0x3F317200);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 4, 3);
+    sse_mulss(inout g, 4, 1);
+    sse_subss(inout g, 0, 4);
+    mov_ri(inout g, 0, 0x35BFBE8E);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 4, 3);
+    sse_mulss(inout g, 4, 1);
+    sse_subss(inout g, 0, 4);
+    mov_ri(inout g, 0, 0x39500D01);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3AB60B61);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3C088889);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3D2AAAAB);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3E2AAAAB);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3F000000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    mov_ri(inout g, 0, 0x3F800000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 5, 1);
+    sse_mulss(inout g, 5, 0);
+    sse_addss(inout g, 5, 1);
+    add_ri(inout g, 11, 127);
+    shl_ri(inout g, 11, 23);
+    mov_rr(inout g, 0, 11);
+    movq_xmm1_r(inout g, 0);
+    sse_mulss(inout g, 5, 1);
+    sse_movaps(inout g, 0, 5);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_sigmoid");
+    movq_xmm0_r(inout g, 7);
+    sse_cvtsd2ss(inout g, 0);
+    mov_ri(inout g, 0, 0x80000000);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 6, 1);
+    sse_xorps(inout g, 0, 6);
+    call_label(inout g, "rt_exp_f32_core");
+    mov_ri(inout g, 0, 0x3F800000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 0, 1);
+    sse_divss(inout g, 1, 0);
+    sse_movaps(inout g, 0, 1);
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_silu");
+    movq_xmm0_r(inout g, 7);
+    sse_cvtsd2ss(inout g, 0);
+    sse_movaps(inout g, 7, 0);
+    mov_ri(inout g, 0, 0x80000000);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 6, 1);
+    sse_xorps(inout g, 0, 6);
+    call_label(inout g, "rt_exp_f32_core");
+    mov_ri(inout g, 0, 0x3F800000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 0, 1);
+    sse_divss(inout g, 1, 0);
+    sse_mulss(inout g, 7, 1);
+    sse_movaps(inout g, 0, 7);
+    sse_cvtss2sd(inout g, 0);
+    movq_r_xmm0(inout g, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_sigmoid_vec");
+    mov_rr(inout g, 8, 7);
+    mov_rr(inout g, 9, 6);
+    mov_rr(inout g, 10, 2);
+    mov_ri(inout g, 0, 0x80000000);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 6, 1);
+    mark(inout g, "sigmoid_vec_loop");
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, "sigmoid_vec_done");
+    sse_movss_load(inout g, 0, 8);
+    sse_xorps(inout g, 0, 6);
+    call_label(inout g, "rt_exp_f32_core");
+    mov_ri(inout g, 0, 0x3F800000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 0, 1);
+    sse_divss(inout g, 1, 0);
+    sse_movss_store(inout g, 1, 9);
+    add_ri(inout g, 8, 4);
+    add_ri(inout g, 9, 4);
+    dec_r(inout g, 10);
+    jmp_label(inout g, "sigmoid_vec_loop");
+    mark(inout g, "sigmoid_vec_done");
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_silu_vec");
+    mov_rr(inout g, 8, 7);
+    mov_rr(inout g, 9, 6);
+    mov_rr(inout g, 10, 2);
+    mov_ri(inout g, 0, 0x80000000);
+    movq_xmm1_r(inout g, 0);
+    sse_movaps(inout g, 6, 1);
+    mark(inout g, "silu_vec_loop");
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, "silu_vec_done");
+    sse_movss_load(inout g, 0, 8);
+    sse_movaps(inout g, 7, 0);
+    sse_xorps(inout g, 0, 6);
+    call_label(inout g, "rt_exp_f32_core");
+    mov_ri(inout g, 0, 0x3F800000);
+    movq_xmm1_r(inout g, 0);
+    sse_addss(inout g, 0, 1);
+    sse_divss(inout g, 1, 0);
+    sse_mulss(inout g, 7, 1);
+    sse_movss_store(inout g, 7, 9);
+    add_ri(inout g, 8, 4);
+    add_ri(inout g, 9, 4);
+    dec_r(inout g, 10);
+    jmp_label(inout g, "silu_vec_loop");
+    mark(inout g, "silu_vec_done");
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_lin2");
+    movq_xmm0_r(inout g, 1);
+    sse_cvtsd2ss(inout g, 0);
+    sse_movaps(inout g, 3, 0);
+    movq_xmm0_r(inout g, 8);
+    sse_cvtsd2ss(inout g, 0);
+    sse_movaps(inout g, 4, 0);
+    mark(inout g, "raw_lin2_loop");
+    test_reg(inout g, 9);
+    jcc_label(inout g, 4, "raw_lin2_done");
+    sse_movss_load(inout g, 0, 6);
+    sse_mulss(inout g, 0, 3);
+    sse_movss_load(inout g, 1, 2);
+    sse_mulss(inout g, 1, 4);
+    sse_addss(inout g, 0, 1);
+    sse_movss_store(inout g, 0, 7);
+    add_ri(inout g, 6, 4);
+    add_ri(inout g, 2, 4);
+    add_ri(inout g, 7, 4);
+    dec_r(inout g, 9);
+    jmp_label(inout g, "raw_lin2_loop");
+    mark(inout g, "raw_lin2_done");
+    ret_instr(inout g);
+    emit_rt_dequant(inout g);
     // rt_map_new() -> Map { len, cap, entries }
     mark(inout g, "rt_map_new");
     prologue(inout g, 32);
@@ -11603,11 +13036,11 @@ fn emit_runtime(g: inout Asm) {
     syscall_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_exit0");
-    mov_eax(inout g, 60);
+    mov_eax(inout g, 231);
     xor_rr(inout g, 7, 7);
     syscall_instr(inout g);
     mark(inout g, "rt_exit1");
-    mov_eax(inout g, 60);
+    mov_eax(inout g, 231);
     mov_edi(inout g, 1);
     syscall_instr(inout g);
     let fail_message = "cerulean: contract failed\n";
@@ -11780,7 +13213,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 1, -40);
     mark(inout g, "gh_name_loop");
     test_rcx(inout g);
-    jcc_label(inout g, 4, "gh_name_match");
+    jcc_label(inout g, 4, "gh_name_done");
     movzx_r_byte(inout g, 0, 7, 0);
     movzx_r_byte(inout g, 11, 6, 0);
     cmp_rr(inout g, 0, 11);
@@ -11789,6 +13222,10 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 6);
     dec_r(inout g, 1);
     jmp_label(inout g, "gh_name_loop");
+    mark(inout g, "gh_name_done");
+    movzx_r_byte(inout g, 0, 6, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "gh_sym_next");
     mark(inout g, "gh_name_match");
     mov_rm_local(inout g, 10, -144);
     mov_rm32_base(inout g, 0, 10, 4);
@@ -11815,11 +13252,363 @@ fn emit_runtime(g: inout Asm) {
     pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
+    let shim_ro_text = "_rtld_global_ro";
+    let shim_ro_name = add_text(inout g, shim_ro_text);
+    let shim_gl_text = "_rtld_global";
+    let shim_gl_name = add_text(inout g, shim_gl_text);
+    let shim_stack_text = "__libc_stack_end";
+    let shim_stack_name = add_text(inout g, shim_stack_text);
+    let shim_secure_text = "__libc_enable_secure";
+    let shim_secure_name = add_text(inout g, shim_secure_text);
+    let shim_argv_text = "_dl_argv";
+    let shim_argv_name = add_text(inout g, shim_argv_text);
+    let shim_tunable_text = "__tunable_get_val";
+    let shim_tunable_name = add_text(inout g, shim_tunable_text);
+    let shim_tunable_init_text = "__tunable_is_initialized";
+    let shim_tunable_init_name = add_text(inout g, shim_tunable_init_text);
+    let shim_rseq_offset_text = "__rseq_offset";
+    let shim_rseq_offset_name = add_text(inout g, shim_rseq_offset_text);
+    let shim_rseq_size_text = "__rseq_size";
+    let shim_rseq_size_name = add_text(inout g, shim_rseq_size_text);
+    let shim_early_text = "__libc_early_init";
+    let shim_early_name = add_text(inout g, shim_early_text);
+    let shim_dlopen_text = "dlopen";
+    let shim_dlopen_name = add_text(inout g, shim_dlopen_text);
+    let shim_dlmopen_text = "dlmopen";
+    let shim_dlmopen_name = add_text(inout g, shim_dlmopen_text);
+    let shim_dlsym_text = "dlsym";
+    let shim_dlsym_name = add_text(inout g, shim_dlsym_text);
+    let shim_dlvsym_text = "dlvsym";
+    let shim_dlvsym_name = add_text(inout g, shim_dlvsym_text);
+    let shim_dlclose_text = "dlclose";
+    let shim_dlclose_name = add_text(inout g, shim_dlclose_text);
+    let shim_dlerror_text = "dlerror";
+    let shim_dlerror_name = add_text(inout g, shim_dlerror_text);
+    let shim_alloc_tls_text = "_dl_allocate_tls";
+    let shim_alloc_tls_name = add_text(inout g, shim_alloc_tls_text);
+    let shim_alloc_tls_init_text = "_dl_allocate_tls_init";
+    let shim_alloc_tls_init_name = add_text(inout g, shim_alloc_tls_init_text);
+    let shim_find_dso_text = "_dl_find_dso_for_object";
+    let shim_find_dso_name = add_text(inout g, shim_find_dso_text);
+    mark(inout g, "rt_shim_tunable_get_val");
+    prologue(inout g, 64);
+    test_reg(inout g, 6);
+    jcc_label(inout g, 4, "shim_tunable_no_val");
+    xor_rr(inout g, 0, 0);
+    mov_mr32_base(inout g, 0, 6, 0);
+    mark(inout g, "shim_tunable_no_val");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_tunable_is_initialized");
+    xor_rr(inout g, 0, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dlerror");
+    xor_rr(inout g, 0, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dl_allocate_tls");
+    mark(inout g, "rt_shim_dl_allocate_tls_init");
+    prologue(inout g, 128);
+    push_r(inout g, 12);
+    push_r(inout g, 13);
+    push_r(inout g, 14);
+    push_r(inout g, 15);
+    mov_mr_local(inout g, 7, -8);
+    test_reg(inout g, 7);
+    jcc_label(inout g, 4, "tls_alloc_fail");
+    mov_ri(inout g, 9, 0x432040);
+    mov_rm_base(inout g, 10, 9, 0);
+    mov_mr_local(inout g, 10, -16);
+    mov_ri(inout g, 9, 0x432048);
+    mov_rm_base(inout g, 8, 9, 0);
+    sub_rr(inout g, 8, 10);
+    mov_rm_local(inout g, 7, -8);
+    sub_rr(inout g, 7, 10);
+    mov_rr(inout g, 6, 8);
+    mov_rm_local(inout g, 1, -16);
+    mark(inout g, "tls_alloc_copy");
+    test_rcx(inout g);
+    jcc_label(inout g, 4, "tls_alloc_copy_done");
+    mov_r10b_rm_rsi(inout g);
+    mov_rm_rdi_r10b(inout g);
+    inc_r(inout g, 6);
+    inc_r(inout g, 7);
+    dec_r(inout g, 1);
+    jmp_label(inout g, "tls_alloc_copy");
+    mark(inout g, "tls_alloc_copy_done");
+    xor_rr(inout g, 7, 7);
+    mov_ri(inout g, 6, 0x2000);
+    mov_ri(inout g, 2, 3);
+    mov_ri(inout g, 10, 0x22);
+    mov_ri(inout g, 8, 1);
+    neg_r(inout g, 8);
+    xor_rr(inout g, 9, 9);
+    mov_eax(inout g, 9);
+    syscall_instr(inout g);
+    mov_mr_local(inout g, 0, -24);
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 10, -16);
+    sub_rr(inout g, 7, 10);
+    add_ri(inout g, 7, 32);
+    mov_mr_base(inout g, 0, 7, 0);
+    mov_rm_local(inout g, 8, -8);
+    mov_rr(inout g, 0, 8);
+    mov_mr_base(inout g, 0, 8, 0);
+    mov_mr_base(inout g, 0, 8, 16);
+    mov_ri(inout g, 0, 1);
+    mov_mr32_base(inout g, 0, 8, 24);
+    mov_rm_local(inout g, 0, -24);
+    add_ri(inout g, 0, 0x1000);
+    mov_rm_local(inout g, 7, -8);
+    mov_mr_base(inout g, 0, 7, 8);
+    mov_ri(inout g, 10, 1);
+    mov_mr_base(inout g, 10, 0, 0);
+    mov_ri(inout g, 10, 0x123456789abcdef0);
+    mov_mr_base(inout g, 10, 7, 40);
+    mov_ri(inout g, 10, 0xdeadbeefcafebabe);
+    mov_mr_base(inout g, 10, 7, 48);
+    mov_rm_local(inout g, 0, -8);
+    jmp_label(inout g, "tls_alloc_done");
+    mark(inout g, "tls_alloc_fail");
+    xor_rr(inout g, 0, 0);
+    mark(inout g, "tls_alloc_done");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dl_find_dso_for_object");
+    prologue(inout g, 64);
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dlclose");
+    xor_rr(inout g, 0, 0);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dlsym");
+    mark(inout g, "rt_shim_dlvsym");
+    prologue(inout g, 64);
+    push_r(inout g, 12);
+    push_r(inout g, 13);
+    push_r(inout g, 14);
+    push_r(inout g, 15);
+    mov_mr_local(inout g, 6, -16);
+    test_reg(inout g, 6);
+    jcc_label(inout g, 4, "dlsym_fail");
+    mov_rr(inout g, 8, 6);
+    xor_rr(inout g, 1, 1);
+    mark(inout g, "dlsym_strlen");
+    movzx_r_byte(inout g, 0, 8, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlsym_strlen_done");
+    inc_r(inout g, 8);
+    inc_r(inout g, 1);
+    jmp_label(inout g, "dlsym_strlen");
+    mark(inout g, "dlsym_strlen_done");
+    mov_rm_local(inout g, 7, -16);
+    mov_rr(inout g, 6, 1);
+    call_label(inout g, "rt_global_lookup");
+    jmp_label(inout g, "dlsym_ret");
+    mark(inout g, "dlsym_fail");
+    xor_rr(inout g, 0, 0);
+    mark(inout g, "dlsym_ret");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_dlmopen");
+    mov_rr(inout g, 7, 6);
+    mov_rr(inout g, 6, 2);
+    jmp_label(inout g, "rt_shim_dlopen_body");
+    mark(inout g, "rt_shim_dlopen");
+    mark(inout g, "rt_shim_dlopen_body");
+    prologue(inout g, 128);
+    push_r(inout g, 12);
+    push_r(inout g, 13);
+    push_r(inout g, 14);
+    push_r(inout g, 15);
+    mov_mr_local(inout g, 7, -8);
+    test_reg(inout g, 7);
+    jcc_label(inout g, 4, "dlopen_null");
+    mov_rr(inout g, 8, 7);
+    xor_rr(inout g, 1, 1);
+    mark(inout g, "dlopen_strlen");
+    movzx_r_byte(inout g, 0, 8, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlopen_strlen_done");
+    inc_r(inout g, 8);
+    inc_r(inout g, 1);
+    jmp_label(inout g, "dlopen_strlen");
+    mark(inout g, "dlopen_strlen_done");
+    mov_mr_local(inout g, 1, -16);
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    xor_rr(inout g, 2, 2);
+    xor_rr(inout g, 1, 1);
+    call_label(inout g, "rt_dlopen");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "dlopen_ret");
+    mov_rm_local(inout g, 8, -8);
+    mov_rm_local(inout g, 1, -16);
+    mark(inout g, "dlopen_slash_loop");
+    test_rcx(inout g);
+    jcc_label(inout g, 4, "dlopen_no_slash");
+    movzx_r_byte(inout g, 0, 8, 0);
+    cmp_ri(inout g, 0, 47);
+    jcc_label(inout g, 4, "dlopen_fail");
+    inc_r(inout g, 8);
+    dec_r(inout g, 1);
+    jmp_label(inout g, "dlopen_slash_loop");
+    mark(inout g, "dlopen_no_slash");
+    mov_ri(inout g, 7, dl_dir1_addr + 8);
+    mov_ri(inout g, 6, dl_dir1.len());
+    mov_rm_local(inout g, 2, -8);
+    mov_rm_local(inout g, 1, -16);
+    call_label(inout g, "rt_search_path");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlopen_dir2");
+    mov_ri(inout g, 7, 0x432100);
+    mov_rm_local(inout g, 6, -16);
+    add_ri(inout g, 6, dl_dir1.len());
+    xor_rr(inout g, 2, 2);
+    xor_rr(inout g, 1, 1);
+    call_label(inout g, "rt_dlopen");
+    jmp_label(inout g, "dlopen_ret");
+    mark(inout g, "dlopen_dir2");
+    mov_ri(inout g, 7, dl_dir2_addr + 8);
+    mov_ri(inout g, 6, dl_dir2.len());
+    mov_rm_local(inout g, 2, -8);
+    mov_rm_local(inout g, 1, -16);
+    call_label(inout g, "rt_search_path");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlopen_dir3");
+    mov_ri(inout g, 7, 0x432100);
+    mov_rm_local(inout g, 6, -16);
+    add_ri(inout g, 6, dl_dir2.len());
+    xor_rr(inout g, 2, 2);
+    xor_rr(inout g, 1, 1);
+    call_label(inout g, "rt_dlopen");
+    jmp_label(inout g, "dlopen_ret");
+    mark(inout g, "dlopen_dir3");
+    mov_ri(inout g, 7, dl_dir3_addr + 8);
+    mov_ri(inout g, 6, dl_dir3.len());
+    mov_rm_local(inout g, 2, -8);
+    mov_rm_local(inout g, 1, -16);
+    call_label(inout g, "rt_search_path");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlopen_dir4");
+    mov_ri(inout g, 7, 0x432100);
+    mov_rm_local(inout g, 6, -16);
+    add_ri(inout g, 6, dl_dir3.len());
+    xor_rr(inout g, 2, 2);
+    xor_rr(inout g, 1, 1);
+    call_label(inout g, "rt_dlopen");
+    jmp_label(inout g, "dlopen_ret");
+    mark(inout g, "dlopen_dir4");
+    mov_ri(inout g, 7, dl_dir4_addr + 8);
+    mov_ri(inout g, 6, dl_dir4.len());
+    mov_rm_local(inout g, 2, -8);
+    mov_rm_local(inout g, 1, -16);
+    call_label(inout g, "rt_search_path");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dlopen_fail");
+    mov_ri(inout g, 7, 0x432100);
+    mov_rm_local(inout g, 6, -16);
+    add_ri(inout g, 6, dl_dir4.len());
+    xor_rr(inout g, 2, 2);
+    xor_rr(inout g, 1, 1);
+    call_label(inout g, "rt_dlopen");
+    jmp_label(inout g, "dlopen_ret");
+    jmp_label(inout g, "dlopen_ret");
+    mark(inout g, "dlopen_null");
+    mov_ri(inout g, 0, 1);
+    jmp_label(inout g, "dlopen_ret");
+    mark(inout g, "dlopen_fail");
+    xor_rr(inout g, 0, 0);
+    mark(inout g, "dlopen_ret");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_shim_lookup");
+    prologue(inout g, 64);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    let sn1 = fresh_label(inout g, "shim_next");
+    let sn2 = fresh_label(inout g, "shim_next");
+    let sn3 = fresh_label(inout g, "shim_next");
+    let sn4 = fresh_label(inout g, "shim_next");
+    let sn5 = fresh_label(inout g, "shim_next");
+    let sn6 = fresh_label(inout g, "shim_next");
+    let sn7 = fresh_label(inout g, "shim_next");
+    let sn8 = fresh_label(inout g, "shim_next");
+    let sn9 = fresh_label(inout g, "shim_next");
+    let sn10 = fresh_label(inout g, "shim_next");
+    let sn11 = fresh_label(inout g, "shim_next");
+    let sn12 = fresh_label(inout g, "shim_next");
+    let sn13 = fresh_label(inout g, "shim_next");
+    let sn14 = fresh_label(inout g, "shim_next");
+    let sn15 = fresh_label(inout g, "shim_next");
+    let sn16 = fresh_label(inout g, "shim_next");
+    let sn17 = fresh_label(inout g, "shim_next");
+    let sn18 = fresh_label(inout g, "shim_next");
+    emit_shim_cand(inout g, shim_ro_name, shim_ro_text.len(), data_base() + 24576, sn1);
+    mark(inout g, sn1);
+    emit_shim_cand(inout g, shim_gl_name, shim_gl_text.len(), data_base() + 28672, sn2);
+    mark(inout g, sn2);
+    emit_shim_cand(inout g, shim_stack_name, shim_stack_text.len(), data_base() + 36864, sn3);
+    mark(inout g, sn3);
+    emit_shim_cand(inout g, shim_secure_name, shim_secure_text.len(), data_base() + 36880, sn4);
+    mark(inout g, sn4);
+    emit_shim_cand(inout g, shim_argv_name, shim_argv_text.len(), data_base() + 36888, sn5);
+    mark(inout g, sn5);
+    emit_shim_cand_label(inout g, shim_tunable_name, shim_tunable_text.len(), "rt_shim_tunable_get_val", sn6);
+    mark(inout g, sn6);
+    emit_shim_cand_label(inout g, shim_tunable_init_name, shim_tunable_init_text.len(), "rt_shim_tunable_is_initialized", sn7);
+    mark(inout g, sn7);
+    emit_shim_cand(inout g, shim_rseq_offset_name, shim_rseq_offset_text.len(), data_base() + 36896, sn8);
+    mark(inout g, sn8);
+    emit_shim_cand(inout g, shim_rseq_size_name, shim_rseq_size_text.len(), data_base() + 36904, sn9);
+    mark(inout g, sn9);
+    emit_shim_cand_label(inout g, shim_dlopen_name, shim_dlopen_text.len(), "rt_shim_dlopen", sn10);
+    mark(inout g, sn10);
+    emit_shim_cand_label(inout g, shim_dlmopen_name, shim_dlmopen_text.len(), "rt_shim_dlmopen", sn11);
+    mark(inout g, sn11);
+    emit_shim_cand_label(inout g, shim_dlsym_name, shim_dlsym_text.len(), "rt_shim_dlsym", sn12);
+    mark(inout g, sn12);
+    emit_shim_cand_label(inout g, shim_dlvsym_name, shim_dlvsym_text.len(), "rt_shim_dlvsym", sn13);
+    mark(inout g, sn13);
+    emit_shim_cand_label(inout g, shim_dlclose_name, shim_dlclose_text.len(), "rt_shim_dlclose", sn14);
+    mark(inout g, sn14);
+    emit_shim_cand_label(inout g, shim_dlerror_name, shim_dlerror_text.len(), "rt_shim_dlerror", sn15);
+    mark(inout g, sn15);
+    emit_shim_cand_label(inout g, shim_alloc_tls_name, shim_alloc_tls_text.len(), "rt_shim_dl_allocate_tls", sn16);
+    mark(inout g, sn16);
+    emit_shim_cand_label(inout g, shim_alloc_tls_init_name, shim_alloc_tls_init_text.len(), "rt_shim_dl_allocate_tls_init", sn17);
+    mark(inout g, sn17);
+    emit_shim_cand_label(inout g, shim_find_dso_name, shim_find_dso_text.len(), "rt_shim_dl_find_dso_for_object", sn18);
+    mark(inout g, sn18);
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
     // rt_global_lookup(name=rdi, len=rsi) -> address or 0 (SysV records)
     mark(inout g, "rt_global_lookup");
     prologue(inout g, 256);
+    push_r(inout g, 12);
+    push_r(inout g, 13);
+    push_r(inout g, 14);
+    push_r(inout g, 15);
     mov_mr_local(inout g, 7, -8);
     mov_mr_local(inout g, 6, -16);
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    call_label(inout g, "rt_shim_lookup");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "grec_return");
     mov_ri(inout g, 9, data_base() + 56);
     mov_rm_base(inout g, 0, 9, 0);
     mov_mr_local(inout g, 0, -24);
@@ -11832,7 +13621,7 @@ fn emit_runtime(g: inout Asm) {
     jcc_label(inout g, 3, "grec_done");
     mov_rr(inout g, 9, 8);
     shl_ri(inout g, 9, 7);
-    mov_ri(inout g, 10, data_base() + 64);
+    mov_ri(inout g, 10, data_base() + 16512);
     add_rr(inout g, 9, 10);
     mov_mr_local(inout g, 9, -40);
     mov_rm_base(inout g, 0, 9, 24);
@@ -11886,7 +13675,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 7, 12);
     mark(inout g, "gname_loop");
     test_rcx(inout g);
-    jcc_label(inout g, 4, "gname_match");
+    jcc_label(inout g, 4, "gname_done");
     movzx_r_byte(inout g, 0, 7, 0);
     movzx_r_byte(inout g, 11, 6, 0);
     cmp_rr(inout g, 0, 11);
@@ -11895,16 +13684,36 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 6);
     dec_r(inout g, 1);
     jmp_label(inout g, "gname_loop");
+    mark(inout g, "gname_done");
+    movzx_r_byte(inout g, 0, 7, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "gsym_next");
     mark(inout g, "gname_match");
     mov_rm_local(inout g, 11, -80);
     mov_rm32_base(inout g, 0, 11, 4);
     and_ri(inout g, 0, 0xFFFF0000);
     test_rax(inout g);
     jcc_label(inout g, 4, "gsym_next");
+    movzx_r_byte(inout g, 0, 11, 4);
+    and_ri(inout g, 0, 15);
+    cmp_ri(inout g, 0, 10);
+    jcc_label(inout g, 4, "gsym_ifunc");
     mov_rm_base(inout g, 0, 11, 8);
     mov_rm_local(inout g, 9, -40);
     mov_rm_base(inout g, 1, 9, 0);
     add_rr(inout g, 0, 1);
+    jmp_label(inout g, "gsym_return");
+    mark(inout g, "gsym_ifunc");
+    mov_rm_base(inout g, 0, 11, 8);
+    mov_rm_local(inout g, 9, -40);
+    mov_rm_base(inout g, 1, 9, 0);
+    add_rr(inout g, 0, 1);
+    call_r(inout g, 0);
+    mark(inout g, "gsym_return");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "gsym_next");
@@ -11918,10 +13727,18 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 8, -32);
     jmp_label(inout g, "grec_loop");
     mark(inout g, "grec_return");
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "grec_done");
     xor_rr(inout g, 0, 0);
+    pop_r(inout g, 15);
+    pop_r(inout g, 14);
+    pop_r(inout g, 13);
+    pop_r(inout g, 12);
     leave_instr(inout g);
     ret_instr(inout g);
     // rt_apply_ifunc(rela=rdi, size=rsi, base=rdx)
@@ -12028,11 +13845,15 @@ fn emit_runtime(g: inout Asm) {
     jcc_label(inout g, 4, "rela_undef");
     mov_rm_base(inout g, 0, 13, 8);
     add_rr(inout g, 0, 12);
+    cmp_ri(inout g, 11, 7);
+    jcc_label(inout g, 4, "rela_symbol_store");
     add_rr(inout g, 0, 10);
+    mark(inout g, "rela_symbol_store");
     mov_rm_local(inout g, 7, -48);
     mov_mr_base(inout g, 0, 7, 0);
     jmp_label(inout g, "rela_next");
     mark(inout g, "rela_undef");
+    mov_mr_local(inout g, 11, -72);
     mov_mr_local(inout g, 10, -88);
     mov_rm32_base(inout g, 1, 13, 0);
     mov_ri(inout g, 9, data_base() + 48);
@@ -12054,14 +13875,18 @@ fn emit_runtime(g: inout Asm) {
     test_rax(inout g);
     jcc_label(inout g, 4, "rela_next");
     mov_rm_local(inout g, 10, -88);
+    mov_rm_local(inout g, 1, -72);
+    cmp_ri(inout g, 1, 7);
+    jcc_label(inout g, 4, "rela_undef_store");
     add_rr(inout g, 0, 10);
+    mark(inout g, "rela_undef_store");
     mov_rm_local(inout g, 7, -48);
     mov_mr_base(inout g, 0, 7, 0);
     jmp_label(inout g, "rela_next");
     mark(inout g, "rela_tpoff");
     mov_rr(inout g, 0, 8);
     test_rax(inout g);
-    jcc_label(inout g, 4, "rela_next");
+    jcc_label(inout g, 4, "rela_tpoff_zero");
     mov_ri(inout g, 14, 24);
     mov_rr(inout g, 13, 8);
     imul_rr(inout g, 13, 14);
@@ -12069,6 +13894,10 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 13, 14);
     mov_rm_base(inout g, 0, 13, 8);
     add_rr(inout g, 0, 10);
+    jmp_label(inout g, "rela_tpoff_sub");
+    mark(inout g, "rela_tpoff_zero");
+    mov_rr(inout g, 0, 10);
+    mark(inout g, "rela_tpoff_sub");
     mov_rm_local(inout g, 1, -56);
     sub_rr(inout g, 0, 1);
     mov_rm_local(inout g, 7, -48);
@@ -12077,7 +13906,7 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rela_dtpoff");
     mov_rr(inout g, 0, 8);
     test_rax(inout g);
-    jcc_label(inout g, 4, "rela_next");
+    jcc_label(inout g, 4, "rela_dtpoff_zero");
     mov_ri(inout g, 14, 24);
     mov_rr(inout g, 13, 8);
     imul_rr(inout g, 13, 14);
@@ -12085,6 +13914,10 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 13, 14);
     mov_rm_base(inout g, 0, 13, 8);
     add_rr(inout g, 0, 10);
+    jmp_label(inout g, "rela_dtpoff_store");
+    mark(inout g, "rela_dtpoff_zero");
+    mov_rr(inout g, 0, 10);
+    mark(inout g, "rela_dtpoff_store");
     mov_rm_local(inout g, 7, -48);
     mov_mr_base(inout g, 0, 7, 0);
     jmp_label(inout g, "rela_next");
@@ -12133,10 +13966,10 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 1, 0, 0);
     jmp_label(inout g, "relr_loop");
     mark(inout g, "relr_bitmap");
-    xor_rr(inout g, 8, 8);
-    mov_ri(inout g, 10, 1);
+    mov_ri(inout g, 8, 1);
+    mov_ri(inout g, 10, 2);
     mark(inout g, "relr_bit_loop");
-    cmp_ri(inout g, 8, 63);
+    cmp_ri(inout g, 8, 64);
     jcc_label(inout g, 3, "relr_bitmap_done");
     mov_rr(inout g, 0, 9);
     and_rr(inout g, 0, 10);
@@ -12144,7 +13977,6 @@ fn emit_runtime(g: inout Asm) {
     jcc_label(inout g, 4, "relr_bit_next");
     mov_rm_local(inout g, 0, -32);
     mov_rr(inout g, 1, 8);
-    inc_r(inout g, 1);
     shl_ri(inout g, 1, 3);
     add_rr(inout g, 0, 1);
     mov_rm_base(inout g, 1, 0, 0);
@@ -12187,7 +14019,10 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 1, 0);
     mov_rm_base(inout g, 0, 1, 0);
     mov_rm_local(inout g, 2, -32);
+    cmp_rr(inout g, 0, 2);
+    jcc_label(inout g, 3, "init_abs");
     add_rr(inout g, 0, 2);
+    mark(inout g, "init_abs");
     call_r(inout g, 0);
     inc_r(inout g, 8);
     jmp_label(inout g, "init_loop");
@@ -12231,7 +14066,7 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 2, -24);
     mov_mr_local(inout g, 1, -32);
     mov_ri(inout g, 9, 0x432100);
-    mov_rm_local(inout g, 7, 9);
+    mov_rr(inout g, 7, 9);
     mov_rm_local(inout g, 6, -8);
     mov_rm_local(inout g, 1, -16);
     mark(inout g, "search_prefix_copy");
@@ -12261,7 +14096,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -16);
     mov_rm_local(inout g, 1, -32);
     add_rr(inout g, 0, 1);
-    mov_rm_local(inout g, 6, 0);
+    mov_rr(inout g, 6, 0);
     mov_ri(inout g, 7, 0x432100);
     call_label(inout g, "rt_try_path");
     leave_instr(inout g);
@@ -12297,7 +14132,7 @@ fn emit_runtime(g: inout Asm) {
     jcc_label(inout g, 3, "needed_try");
     mov_rr(inout g, 11, 10);
     shl_ri(inout g, 11, 7);
-    mov_ri(inout g, 0, data_base() + 64);
+    mov_ri(inout g, 0, data_base() + 16512);
     add_rr(inout g, 11, 0);
     mov_rm_base(inout g, 0, 11, 112);
     mov_rm_local(inout g, 1, -24);
@@ -12349,6 +14184,44 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 6, -16);
     mov_mr_local(inout g, 2, -24);
     mov_mr_local(inout g, 1, -32);
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    call_label(inout g, "rt_base_hash");
+    mov_mr_local(inout g, 0, -408);
+    mov_ri(inout g, 8, data_base() + 56);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_mr_local(inout g, 9, -416);
+    xor_rr(inout g, 10, 10);
+    mark(inout g, "dl_cache_loop");
+    mov_rm_local(inout g, 9, -416);
+    cmp_rr(inout g, 10, 9);
+    jcc_label(inout g, 3, "dl_cache_miss");
+    mov_rr(inout g, 11, 10);
+    shl_ri(inout g, 11, 7);
+    mov_ri(inout g, 8, data_base() + 16512);
+    add_rr(inout g, 11, 8);
+    mov_rm_base(inout g, 0, 11, 112);
+    mov_rm_local(inout g, 1, -408);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 5, "dl_cache_next");
+    mov_rm_local(inout g, 0, -32);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "dl_cache_symbol");
+    mov_rm_base(inout g, 0, 11, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "dl_cache_symbol");
+    mov_rm_local(inout g, 7, -24);
+    mov_rm_local(inout g, 6, -32);
+    call_label(inout g, "rt_global_lookup");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dl_fail");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "dl_cache_next");
+    inc_r(inout g, 10);
+    jmp_label(inout g, "dl_cache_loop");
+    mark(inout g, "dl_cache_miss");
     mov_ri(inout g, 7, -100);
     mov_rm_local(inout g, 6, -8);
     xor_rr(inout g, 2, 2);
@@ -12587,9 +14460,7 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 1, -208);
     jmp_label(inout g, "dl_dyn_next");
     mark(inout g, "dl_dyn_init");
-    mov_rr(inout g, 14, 12);
-    add_rr(inout g, 14, 1);
-    mov_mr_local(inout g, 14, -216);
+    mov_mr_local(inout g, 1, -216);
     jmp_label(inout g, "dl_dyn_next");
     mark(inout g, "dl_dyn_init_array");
     mov_rr(inout g, 14, 12);
@@ -12620,7 +14491,7 @@ fn emit_runtime(g: inout Asm) {
     cmp_ri(inout g, 10, 32);
     jcc_label(inout g, 3, "dl_no_record");
     shl_ri(inout g, 10, 7);
-    mov_ri(inout g, 11, data_base() + 64);
+    mov_ri(inout g, 11, data_base() + 16512);
     add_rr(inout g, 10, 11);
     mov_mr_local(inout g, 10, -384);
     mov_mr_base(inout g, 12, 10, 0);
@@ -12734,6 +14605,22 @@ fn emit_runtime(g: inout Asm) {
     mov_ri(inout g, 9, 0x432040);
     xor_rr(inout g, 0, 0);
     mov_mr_base(inout g, 0, 9, 0);
+    mov_rr(inout g, 0, 11);
+    mov_mr_base(inout g, 0, 11, 0);
+    mov_ri(inout g, 0, 0x900);
+    add_rr(inout g, 0, 11);
+    mov_mr_base(inout g, 0, 11, 8);
+    mov_ri(inout g, 9, 0x900);
+    mov_rr(inout g, 0, 11);
+    add_rr(inout g, 0, 9);
+    mov_ri(inout g, 10, 1);
+    mov_mr_base(inout g, 10, 0, 0);
+    mov_rr(inout g, 0, 11);
+    mov_mr_base(inout g, 0, 11, 16);
+    mov_ri(inout g, 0, 0x123456789abcdef0);
+    mov_mr_base(inout g, 0, 11, 40);
+    mov_ri(inout g, 0, 0xdeadbeefcafebabe);
+    mov_mr_base(inout g, 0, 11, 48);
     mov_ri(inout g, 7, 0x1002);
     mov_rr(inout g, 6, 11);
     mov_eax(inout g, 158);
@@ -12776,6 +14663,16 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "dl_no_tls");
     mov_ri(inout g, 9, data_base() + 48);
     mov_mr_base(inout g, 14, 9, 0);
+    // Apply RELR before RELA so overlapping explicit relocations win.
+    mov_rm_local(inout g, 7, -200);
+    mov_rm_local(inout g, 6, -208);
+    mov_rr(inout g, 0, 7);
+    add_rr(inout g, 0, 6);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dl_no_relr");
+    mov_rr(inout g, 2, 12);
+    call_label(inout g, "rt_apply_relr");
+    mark(inout g, "dl_no_relr");
     mov_rm_local(inout g, 7, -168);
     mov_rm_local(inout g, 6, -176);
     mov_rr(inout g, 0, 7);
@@ -12787,9 +14684,6 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 8, -368);
     mov_rm_local(inout g, 9, -400);
     call_label(inout g, "rt_apply_rela");
-    mov_rm_local(inout g, 0, -404);
-    test_rax(inout g);
-    jcc_label(inout g, 5, "dl_skip_ifunc_rela");
     mov_rm_local(inout g, 7, -168);
     mov_rm_local(inout g, 6, -176);
     mov_rr(inout g, 2, 12);
@@ -12807,24 +14701,51 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 8, -368);
     mov_rm_local(inout g, 9, -400);
     call_label(inout g, "rt_apply_rela");
-    mov_rm_local(inout g, 0, -404);
-    test_rax(inout g);
-    jcc_label(inout g, 5, "dl_skip_ifunc_jmprel");
     mov_rm_local(inout g, 7, -184);
     mov_rm_local(inout g, 6, -192);
     mov_rr(inout g, 2, 12);
     call_label(inout g, "rt_apply_ifunc");
     mark(inout g, "dl_skip_ifunc_jmprel");
     mark(inout g, "dl_no_jmprel");
-    mov_rm_local(inout g, 7, -200);
-    mov_rm_local(inout g, 6, -208);
-    mov_rr(inout g, 0, 7);
-    add_rr(inout g, 0, 6);
+    // Relocations may update .tdata relative entries; refresh the TLS copy.
+    mov_rm_local(inout g, 0, -344);
     test_rax(inout g);
-    jcc_label(inout g, 4, "dl_no_relr");
-    mov_rr(inout g, 2, 12);
-    call_label(inout g, "rt_apply_relr");
-    mark(inout g, "dl_no_relr");
+    jcc_label(inout g, 4, "dl_tls_recopy_done");
+    mov_rm_local(inout g, 6, -328);
+    mov_rr(inout g, 3, 12);
+    add_rr(inout g, 6, 3);
+    mov_rm_local(inout g, 8, -368);
+    mov_ri(inout g, 9, 0x432048);
+    mov_rm_base(inout g, 7, 9, 0);
+    sub_rr(inout g, 7, 8);
+    mov_rm_local(inout g, 1, -336);
+    mark(inout g, "dl_tls_recopy_loop");
+    test_rcx(inout g);
+    jcc_label(inout g, 4, "dl_tls_recopy_done");
+    mov_r10b_rm_rsi(inout g);
+    mov_rm_rdi_r10b(inout g);
+    inc_r(inout g, 6);
+    inc_r(inout g, 7);
+    dec_r(inout g, 1);
+    jmp_label(inout g, "dl_tls_recopy_loop");
+    mark(inout g, "dl_tls_recopy_done");
+    mov_ri(inout g, 9, data_base() + 36912);
+    mov_rm_base(inout g, 0, 9, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "dl_early_done");
+    mov_ri(inout g, 7, shim_early_name + 8);
+    mov_ri(inout g, 6, shim_early_text.len());
+    call_label(inout g, "rt_global_lookup");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "dl_early_done");
+    mov_ri(inout g, 9, data_base() + 36912);
+    mov_ri(inout g, 10, 1);
+    mov_mr_base(inout g, 10, 9, 0);
+    mov_mr_local(inout g, 10, -424);
+    mov_ri(inout g, 7, 1);
+    call_r(inout g, 0);
+    mark(inout g, "dl_early_done");
+    mov_rm_local(inout g, 12, -392);
     mov_rm_local(inout g, 0, -404);
     test_rax(inout g);
     jcc_label(inout g, 5, "dl_no_init");
@@ -12840,6 +14761,13 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_call_init");
     mark(inout g, "dl_no_init");
     mov_rm_local(inout g, 12, -392);
+    mov_rm_local(inout g, 0, -32);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "dl_symbol_lookup");
+    mov_rm_local(inout g, 0, -392);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "dl_symbol_lookup");
     mov_ri(inout g, 9, data_base() + 48);
     mov_mr_base(inout g, 14, 9, 0);
     mov_rm_local(inout g, 14, -96);
@@ -12878,7 +14806,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 1, -32);
     mark(inout g, "dl_name_loop");
     test_rcx(inout g);
-    jcc_label(inout g, 4, "dl_sym_match");
+    jcc_label(inout g, 4, "dl_name_done");
     movzx_r_byte(inout g, 0, 6, 0);
     movzx_r_byte(inout g, 11, 7, 0);
     cmp_rr(inout g, 0, 11);
@@ -12887,6 +14815,10 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 7);
     dec_r(inout g, 1);
     jmp_label(inout g, "dl_name_loop");
+    mark(inout g, "dl_name_done");
+    movzx_r_byte(inout g, 0, 6, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "dl_sym_next");
     mark(inout g, "dl_sym_match");
     mov_rm_base(inout g, 0, 13, 8);
     add_rr(inout g, 0, 12);
@@ -13000,7 +14932,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 1, -32);
     mark(inout g, "gnu_name_loop");
     test_rcx(inout g);
-    jcc_label(inout g, 4, "gnu_name_match");
+    jcc_label(inout g, 4, "gnu_name_done");
     movzx_r_byte(inout g, 0, 6, 0);
     movzx_r_byte(inout g, 11, 7, 0);
     cmp_rr(inout g, 0, 11);
@@ -13009,6 +14941,10 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 7);
     dec_r(inout g, 1);
     jmp_label(inout g, "gnu_name_loop");
+    mark(inout g, "gnu_name_done");
+    movzx_r_byte(inout g, 0, 6, 0);
+    test_rax(inout g);
+    jcc_label(inout g, 5, "gnu_chain_next");
     mark(inout g, "gnu_name_match");
     mov_rm_local(inout g, 13, -312);
     mov_rm_base(inout g, 0, 13, 8);

@@ -734,6 +734,15 @@ fn method_type(ty: Text, name: Text) -> Text {
 }
 
 fn static_type(type_name: Text, method: Text) -> Text {
+    if (type_name == "Raw") {
+        if (method == "alloc" || method == "load_u8" || method == "load_u16" || method == "load_u32" || method == "load_i64" || method == "open" || method == "size" || method == "mmap" || method == "pread" || method == "pwrite" || method == "write" || method == "f32_bits") {
+            return "i64";
+        }
+        if (method == "load_f32" || method == "load_bf16" || method == "f32_from_bits" || method == "dot_f32" || method == "sqrt" || method == "exp" || method == "sigmoid" || method == "silu") {
+            return "f32";
+        }
+        return "()";
+    }
     if (type_name == "List") {
         if (method == "new" || method == "with_capacity" || method == "filled") {
             return "List[unknown]";

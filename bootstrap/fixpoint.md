@@ -9,11 +9,11 @@ stage 1:        stage 0 builds bootstrap/src/main.ceru with --backend machine
 stage 2:        stage 1 builds the same sources with --backend machine
 stage 3:        stage 2 builds the same sources with --backend machine
 modules:        23
-functions:      1329
-stage1 ELF:     4,521,032 bytes
-stage2 ELF:     4,521,032 bytes
-stage3 ELF:     4,521,032 bytes
-sha256:         2646e7e2f8e82629f6f8f30e04b5557080ca8fe83503a0664f5589abdb694b78
+functions:      1381
+stage1 ELF:     4,549,344 bytes
+stage2 ELF:     4,549,344 bytes
+stage3 ELF:     4,549,344 bytes
+sha256:         ddff4c0e28a6b8cea4346f0de948b0d88c76e1f6aa35d0195219495c6e33bc5c
 binary cmp:     stage1 == stage2 == stage3
 ```
 

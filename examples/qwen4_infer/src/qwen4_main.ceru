@@ -1,0 +1,373 @@
+module qwen4_main;
+
+import gguf;
+import gpu;
+import ops;
+import qwen4_model;
+import tok;
+
+const DEFAULT_MODEL: Text = "/home/elan/Strata-models/Qwen4-35B-A3B-Atomic-Uncensored-AD-Q4_K_M/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf";
+
+fn parse_i64(value: Text) -> i64 {
+    let bytes = value.bytes();
+    if (bytes.is_empty()) {
+        return 0;
+    }
+    var index: usize = 0;
+    var sign: i64 = 1;
+    let first = bytes.get(0) ?? 0u8;
+    if (first == 45u8) {
+        sign = -1;
+        index = 1;
+    } else if (first == 43u8) {
+        index = 1;
+    }
+    if (index >= bytes.len()) {
+        return 0;
+    }
+    var out: i64 = 0;
+    while (index < bytes.len()) {
+        let byte = bytes.get(index) ?? 0u8;
+        if (byte < 48u8 || byte > 57u8) {
+            return 0;
+        }
+        out = out * 10 + ((byte as i64) - 48);
+        index += 1;
+    }
+    return out * sign;
+}
+
+fn parse_f64(value: Text) -> f64 {
+    let bytes = value.bytes();
+    if (bytes.is_empty()) {
+        return 0.0;
+    }
+    var index: usize = 0;
+    var sign: f64 = 1.0;
+    let first = bytes.get(0) ?? 0u8;
+    if (first == 45u8) {
+        sign = -1.0;
+        index = 1;
+    } else if (first == 43u8) {
+        index = 1;
+    }
+    var int_part: f64 = 0.0;
+    while (index < bytes.len()) {
+        let b = bytes.get(index) ?? 0u8;
+        if (b < 48u8 || b > 57u8) {
+            break;
+        }
+        int_part = int_part * 10.0 + ((b as f64) - 48.0);
+        index += 1;
+    }
+    var frac: f64 = 0.0;
+    var scale: f64 = 1.0;
+    if (index < bytes.len() && (bytes.get(index) ?? 0u8) == 46u8) {
+        index += 1;
+        while (index < bytes.len()) {
+            let b = bytes.get(index) ?? 0u8;
+            if (b < 48u8 || b > 57u8) {
+                break;
+            }
+            frac = frac * 10.0 + ((b as f64) - 48.0);
+            scale = scale * 10.0;
+            index += 1;
+        }
+    }
+    return sign * (int_part + frac / scale);
+}
+
+fn usage() {
+    eprint("usage: qwen4_infer [--model PATH] [--prompt TEXT | --ids a,b,c] [--max-tokens N] [--max-seq N] [--temp F] [--top-k N] [--top-p F] [--seed N] [--chat] [--indexer-top-k N] [--logits FILE] [--no-gpu] [--verbose] [--tokenize]");
+}
+
+fn open_cstr(path: Text, flags: i64) -> i64 {
+    let bytes = path.bytes();
+    let p = Raw.alloc((bytes.len() + 1) as i64);
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        Raw.store_u8((p + (i as i64)) as usize, (bytes.get(i) ?? 0) as i64);
+        i += 1;
+    }
+    Raw.store_u8((p + (bytes.len() as i64)) as usize, 0);
+    let fd = Raw.open(p, flags);
+    Raw.free(p, (bytes.len() + 1) as i64);
+    return fd;
+}
+
+fn write_all(fd: i64, ptr: i64, count: i64) -> bool {
+    var done: i64 = 0;
+    while (done < count) {
+        let n = Raw.write(fd, ptr + done, count - done);
+        if (n <= 0) {
+            return false;
+        }
+        done += n;
+    }
+    return true;
+}
+
+struct Options {
+    model_path: Text,
+    prompt: Text,
+    has_prompt: bool,
+    ids_text: Text,
+    has_ids: bool,
+    max_tokens: i64,
+    max_seq: i64,
+    logits_path: Text,
+    tokenize_only: bool,
+    verbose: bool,
+    temp: f64,
+    top_k: i64,
+    top_p: f64,
+    seed: i64,
+    chat: bool,
+    indexer_top_k: i64,
+    no_gpu: bool,
+}
+
+fn parse_ids(text: Text, out: i64, cap: i64) -> i64 {
+    let bytes = text.bytes();
+    var n: i64 = 0;
+    var cur: i64 = 0;
+    var have = false;
+    var neg = false;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let b = bytes.get(i) ?? 0u8;
+        if (b >= 48u8 && b <= 57u8) {
+            cur = cur * 10 + ((b as i64) - 48);
+            have = true;
+        } else {
+            if (have) {
+                if (n < cap) {
+                    Raw.store_i64((out + n * 8) as usize, if (neg) {
+                        -cur
+                    } else {
+                        cur
+                    });
+                }
+                n += 1;
+                cur = 0;
+                have = false;
+                neg = false;
+            } else if (b == 45u8) {
+                neg = true;
+            }
+        }
+        i += 1;
+    }
+    if (have) {
+        if (n < cap) {
+            Raw.store_i64((out + n * 8) as usize, if (neg) {
+                -cur
+            } else {
+                cur
+            });
+        }
+        n += 1;
+    }
+    return n;
+}
+
+fn main(caps: Caps) {
+    var opt = Options { model_path: DEFAULT_MODEL, prompt: "", has_prompt: false, ids_text: "", has_ids: false, max_tokens: 16, max_seq: 128, logits_path: "", tokenize_only: false, verbose: false, temp: 0.0, top_k: 20, top_p: 0.95, seed: 1, chat: false, indexer_top_k: 0, no_gpu: false };
+    let values = caps.args.values();
+    var ai: usize = 0;
+    while (ai < values.len()) {
+        let arg = values.get(ai) ?? "";
+        if (arg == "--help" || arg == "-h") {
+            usage();
+            return;
+        } else if (arg == "--model") {
+            ai += 1;
+            opt.model_path = values.get(ai) ?? "";
+        } else if (arg == "--prompt") {
+            ai += 1;
+            opt.prompt = values.get(ai) ?? "";
+            opt.has_prompt = true;
+        } else if (arg == "--ids") {
+            ai += 1;
+            opt.ids_text = values.get(ai) ?? "";
+            opt.has_ids = true;
+        } else if (arg == "--max-tokens") {
+            ai += 1;
+            opt.max_tokens = parse_i64(values.get(ai) ?? "0");
+        } else if (arg == "--max-seq") {
+            ai += 1;
+            opt.max_seq = parse_i64(values.get(ai) ?? "0");
+        } else if (arg == "--logits") {
+            ai += 1;
+            opt.logits_path = values.get(ai) ?? "";
+        } else if (arg == "--tokenize") {
+            opt.tokenize_only = true;
+        } else if (arg == "--verbose") {
+            opt.verbose = true;
+        } else if (arg == "--temp") {
+            ai += 1;
+            opt.temp = parse_f64(values.get(ai) ?? "0");
+        } else if (arg == "--top-k") {
+            ai += 1;
+            opt.top_k = parse_i64(values.get(ai) ?? "20");
+        } else if (arg == "--top-p") {
+            ai += 1;
+            opt.top_p = parse_f64(values.get(ai) ?? "0.95");
+        } else if (arg == "--seed") {
+            ai += 1;
+            opt.seed = parse_i64(values.get(ai) ?? "1");
+        } else if (arg == "--no-gpu") {
+            opt.no_gpu = true;
+        } else if (arg == "--chat") {
+            opt.chat = true;
+        } else if (arg == "--indexer-top-k") {
+            ai += 1;
+            opt.indexer_top_k = parse_i64(values.get(ai) ?? "2048");
+        } else if (!arg.starts_with("--") && !opt.has_prompt) {
+            opt.prompt = arg;
+            opt.has_prompt = true;
+        } else {
+            eprint(f"qwen4_infer: unknown argument {arg}");
+            usage();
+            Raw.exit(2);
+        }
+        ai += 1;
+    }
+    if (!opt.has_prompt && !opt.has_ids) {
+        opt.prompt = "Hello";
+        opt.has_prompt = true;
+    }
+    var mm = gguf.open_model(opt.model_path);
+    if (opt.indexer_top_k > 0) {
+        mm.idx_topk = opt.indexer_top_k;
+    }
+    let td = tok.init(mm);
+    if (opt.tokenize_only) {
+        if (!opt.has_prompt) {
+            eprint("qwen4_infer: --tokenize needs --prompt");
+            Raw.exit(2);
+        }
+        var tokenize_text = opt.prompt;
+        if (opt.chat) {
+            tokenize_text = f"<|im_start|>user\n{opt.prompt}<|im_end|>\n<|im_start|>assistant\n";
+        }
+        let encoded = tok.encode(td, tokenize_text);
+        var line = "";
+        var i: i64 = 0;
+        while (i < encoded.len) {
+            if (i > 0) {
+                line = f"{line} ";
+            }
+            line = f"{line}{Raw.load_i64((encoded.ptr + i * 8) as usize)}";
+            i += 1;
+        }
+        print(line);
+        return;
+    }
+    let id_cap: i64 = 1 << 20;
+    let ids_ptr = Raw.alloc(id_cap * 8);
+    var n_ids: i64 = 0;
+    if (opt.has_ids) {
+        n_ids = parse_ids(opt.ids_text, ids_ptr, id_cap);
+        if (n_ids > id_cap) {
+            n_ids = id_cap;
+        }
+    } else {
+        var prompt_text = opt.prompt;
+        if (opt.chat) {
+            prompt_text = f"<|im_start|>user\n{opt.prompt}<|im_end|>\n<|im_start|>assistant\n";
+        }
+        let encoded = tok.encode(td, prompt_text);
+        n_ids = encoded.len;
+        if (n_ids > id_cap) {
+            n_ids = id_cap;
+        }
+        var i: i64 = 0;
+        while (i < n_ids) {
+            Raw.store_i64((ids_ptr + i * 8) as usize, Raw.load_i64((encoded.ptr + i * 8) as usize));
+            i += 1;
+        }
+    }
+    if (n_ids < 1) {
+        eprint("qwen4_infer: prompt encoded to zero tokens");
+        Raw.exit(2);
+    }
+    var vi: i64 = 0;
+    while (vi < n_ids) {
+        let check_id = Raw.load_i64((ids_ptr + vi * 8) as usize);
+        if (check_id < 0 || check_id >= mm.vocab_size) {
+            eprint(f"qwen4_infer: token id {check_id} is outside the vocabulary");
+            Raw.exit(2);
+        }
+        vi += 1;
+    }
+    if (opt.max_tokens < 0) {
+        opt.max_tokens = 0;
+    }
+    let need_seq = n_ids + opt.max_tokens + 4;
+    if (opt.max_seq < need_seq) {
+        opt.max_seq = need_seq;
+    }
+    if (need_seq > 32768) {
+        eprint("qwen4_infer: requested context exceeds the 32768-token runtime capacity");
+        Raw.exit(2);
+    }
+    if (opt.max_seq > 32768) {
+        opt.max_seq = 32768;
+    }
+    let gpu_h = gpu.init(!opt.no_gpu);
+    if (opt.verbose) {
+        if (gpu_h != 0) {
+            eprint(f"gpu: cuda free={gpu.free_bytes(gpu_h)} total={gpu.total_bytes(gpu_h)}");
+        } else {
+            eprint("gpu: cpu fallback");
+        }
+    }
+    var st = qwen4_model.init(mm, opt.max_seq, caps.spawn, gpu_h);
+    var i: i64 = 0;
+    while (i < n_ids) {
+        let token = Raw.load_i64((ids_ptr + i * 8) as usize);
+        qwen4_model.forward_token(inout st, token, i == n_ids - 1);
+        i += 1;
+    }
+    if (opt.logits_path != "") {
+        let fd = open_cstr(opt.logits_path, 577);
+        if (fd < 0) {
+            eprint(f"qwen4_infer: cannot write {opt.logits_path}");
+            Raw.exit(1);
+        }
+        let bytes = mm.vocab_size * 4;
+        if (!write_all(fd, st.logits, bytes)) {
+            eprint("qwen4_infer: failed writing logits");
+            Raw.exit(1);
+        }
+        Raw.close(fd);
+    }
+    let sample_ids = Raw.alloc(256 * 8);
+    let sample_vals = Raw.alloc(256 * 4);
+    var rng_state: i64 = opt.seed;
+    var generated: i64 = 0;
+    while (generated < opt.max_tokens) {
+        var next: i64 = 0;
+        if (opt.temp <= 0.0) {
+            next = ops.argmax_f32(st.logits, mm.vocab_size);
+        } else {
+            rng_state = rng_state * 6364136223846793005 + 1442695040888963407;
+            let rnd = ((rng_state & 4503599627370495) as f64) / 4503599627370496.0;
+            next = ops.sample_token(st.logits, mm.vocab_size, opt.temp, opt.top_k, opt.top_p, rnd, sample_ids, sample_vals);
+        }
+        if (opt.verbose) {
+            eprint(f"token {next}");
+        }
+        if (next == mm.eos_id) {
+            generated = opt.max_tokens;
+        } else {
+            tok.write_token(td, next);
+            generated += 1;
+            if (generated < opt.max_tokens) {
+                qwen4_model.forward_token(inout st, next, true);
+            }
+        }
+    }
+    print("");
+}

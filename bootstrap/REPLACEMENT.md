@@ -44,14 +44,14 @@ Python compiler for that operation.
 - The Python implementation is retained unchanged in behavior under `legacy/`
   as the first-generation compiler, stage-0 seed, and differential parity
   oracle. `python3 legacy/ceru ...` is its entry point.
-- The bootstrap fixpoint is 23 modules and 1,329 functions; stages 1, 2, and 3
-  are byte-identical 4,521,032-byte static x86-64 Linux ELF binaries with no C
-  runtime (`2646e7e2…`). Each machine stage is emitted directly with raw
+- The bootstrap fixpoint is 23 modules and 1,381 functions; stages 1, 2, and 3
+  are byte-identical 4,549,344-byte static x86-64 Linux ELF binaries with no C
+  runtime (`ddff4c0e…`). Each machine stage is emitted directly with raw
   syscalls; no C source or external toolchain participates. Evidence is
   recorded in [`fixpoint.md`](fixpoint.md).
 - Diagnostics carry UTF-8 byte spans derived from tokens and AST nodes, and
   `E0112` emits the same structured `prefix with `_`` fix as the reference.
-  The differential corpus (135 cases: examples, positive corpus, and every
+  The differential corpus (168 cases: examples, positive corpus, and every
   `err_*.ceru` fixture) passes 168/168 with codes, spans, lines, columns, fixes, and the
   self-hosted `explain`, `caps`, `audit`, `impact`, `context` (including
   `--budget`), `prove`, `identity` (default, `--all`, `--for`, and error

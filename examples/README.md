@@ -38,7 +38,9 @@ Additional applications:
 | Path | Demonstrates |
 |---|---|
 | `vlc_cerulean/` | Pure Cerulean media cockpit: fixture header checks, playlist, transport, seeking, volume, software drawing, and PNG screenshots |
+| `qwen4_infer/` | Pure Cerulean native LLM inference engine: GGUF mmap reader, byte-level BPE tokenizer, exact dequantizers, Qwen4 hyper-connection/GDN/full-attention/MoE/PLE forward pass, automatic CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation |
 
-Both applications use their own pure Cerulean `gui_canvas`/`vlc_canvas` module
-for software rendering and a self-contained indexed-PNG writer built on `Bytes`
-and `Fs`.
+The GUI applications use their own pure Cerulean `gui_canvas`/`vlc_canvas`
+module for software rendering and a self-contained indexed-PNG writer built on
+`Bytes` and `Fs`. The inference engine reads model weights directly through
+`mmap` and raw Linux syscalls.
