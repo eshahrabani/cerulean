@@ -149,7 +149,22 @@
       "name": "verify-examples",
       "kind": "verify",
       "paths": [
-        "examples"
+        "examples/gui_studio",
+        "examples/vlc_cerulean",
+        "examples/call_interop.ceru",
+        "examples/capabilities.ceru",
+        "examples/concurrency.ceru",
+        "examples/contracts.ceru",
+        "examples/ffi-asm.ceru",
+        "examples/ffi-c.ceru",
+        "examples/ffi-cpp.ceru",
+        "examples/ffi-rust.ceru",
+        "examples/hello.ceru",
+        "examples/inline-asm.ceru",
+        "examples/overview.ceru",
+        "examples/ownership.ceru",
+        "examples/proofs.ceru",
+        "examples/types.ceru"
       ]
     },
     {
@@ -897,7 +912,7 @@
         "--json",
         "--for",
         "withdraw",
-        "examples"
+        "tests/parity/fixtures/slice_ambiguous"
       ]
     },
     {

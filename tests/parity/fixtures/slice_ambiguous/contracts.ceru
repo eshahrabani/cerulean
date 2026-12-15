@@ -1,0 +1,5 @@
+module contracts;
+
+fn withdraw(amount: u64) -> u64 {
+    return amount;
+}
