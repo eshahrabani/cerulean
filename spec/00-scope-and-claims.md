@@ -13,8 +13,8 @@ Cerulean is a compiled systems language for programs that need:
 - native or WASM execution;
 - predictable memory layout and no mandatory garbage collector;
 - memory safety without lifetime annotations;
-- explicit authority over filesystem, network, processes, environment, clock, randomness, arguments, stdin, and concurrency;
-- reliable interoperation with C, C++, Rust, and assembly;
+- explicit authority over filesystem, file mapping, network, processes, environment, clock, randomness, arguments, stdin, concurrency, and accelerator/device resources;
+- reliable interoperation with C, C++, Rust, and assembly through a specified ABI and runtime profile;
 - machine-readable compiler output that an AI agent can use without an editor or LSP;
 - deterministic builds and a single verification gate.
 
@@ -39,11 +39,11 @@ C++ classes, templates, and exceptions across the boundary are out of scope for 
 Safe Cerulean is specified to have all of the following:
 
 1. **Deterministic parse.** The grammar plus the statement/expression disambiguation rules produce at most one CST; every accepted source has exactly one. The reference parser is a hand-written recursive-descent/Pratt parser; the grammar is not claimed to be LR(1). There is no automatic semicolon insertion, no significant whitespace/indentation, and no user macro expansion. The only lexical mode switch is the explicitly terminated `code LANG ... end LANG` foreign block.
-2. **Sound optional typing.** Every expression is statically typed. Annotations are optional on local bindings and closure parameters but mandatory on function signatures, fields, interfaces, constants, and foreign declarations. There is no `any`. `unknown` is a closed dynamic data type that must be narrowed before use. `as?` is checked; `as!` is unsafe.
+2. **Sound optional typing.** Every expression is statically typed. Annotations are optional on local bindings and closure parameters but mandatory on function signatures, fields, interfaces, constants, and foreign declarations. There is no `any`. `unknown` is a closed dynamic data type that must be narrowed before use. `as` is lossless, `as?` is checked, and `as!` is unsafe; default `f32`/`f64` semantics are IEEE-754 with opt-in `@fastmath`.
 3. **Memory safety without lifetimes.** Safe code has no use-after-free, double-free, use-after-move, dangling borrow, mutable aliasing, or data race. Borrows are second-class, cannot escape their extent, and require no lifetime annotations. `Drop` runs exactly once.
-4. **Authority confinement.** Safe code cannot perform filesystem, network, process, environment, clock, randomness, spawn, argument, or stdin operations without a capability value. There is no global capability constructor. Attenuation cannot widen authority. stdout/stderr, allocation, and panic are documented ambient exceptions.
-5. **FFI isolation.** Foreign functions, inline assembly, and unsafe functions are callable only through `unsafe "reason"` blocks. Foreign declarations use checked ABI types and are recorded in the audit manifest. Native foreign code remains a trust boundary.
-6. **Deterministic build.** The build output and diagnostics are a pure function of source, lockfile, toolchain versions, target, profile, and policy. No network, clock, randomness, locale, hostname, or absolute path affects the result.
+4. **Authority confinement.** Safe code cannot perform filesystem, file-mapping, network, process, environment, clock, randomness, spawn, argument, stdin, or accelerator/device operations without a capability value. There is no global capability constructor. Attenuation cannot widen authority. stdout/stderr, allocation, and panic are documented ambient exceptions.
+5. **FFI isolation.** Foreign functions, compiler/runtime intrinsics, inline assembly, and unsafe functions are callable only through `unsafe "reason"` blocks. Foreign declarations use checked ABI types, target ABI/runtime profiles, and an intrinsic registry, and are recorded in the audit manifest. Native foreign code remains a trust boundary.
+6. **Deterministic build.** The build output and diagnostics are a pure function of source, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, and policy. No network, clock, randomness, locale, hostname, or absolute path affects the result. Deterministic builds do not imply bit-identical execution across different runtime libraries or accelerators; such reports must name their runtime environment and tolerance under [`13-evaluation.md`](13-evaluation.md) §13.11.
 7. **Canonical form.** `ceru fmt` is deterministic, semantics-preserving, and idempotent. `ceru verify` requires canonical form, a single exit code, and one JSON report.
 
 These are proof obligations for the core calculus in [`12-formal-core.md`](12-formal-core.md), not claims about functional correctness or agent intelligence.

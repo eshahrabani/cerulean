@@ -68,9 +68,9 @@ ceru fix --all
 4. **Ownership** produces `E03xx` with borrow/place labels.
 5. **Contracts/analyses** produce `E04xx`.
 6. **Capabilities/policy** produce `E05xx`.
-7. **FFI/unsafe/asm** produce `E06xx` and `F0xxx`.
+7. **FFI/unsafe/intrinsics/ABI** produce `E06xx` and `F0xxx`.
 8. **Concurrency/async** produce `E07xx`.
-9. **Build/package** produces `E08xx`.
+9. **Build/package/profile** produce `E08xx`, including `E0810` for runtime/ABI profile mismatches.
 10. **Runtime/tests** produce `R0xxx`.
 
 A diagnostic is emitted by the earliest phase that can prove the problem. Later phases do not re-report the same root cause.

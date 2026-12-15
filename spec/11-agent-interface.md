@@ -22,7 +22,7 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | Command | Purpose |
 |---|---|
 | `ceru check [paths]` | Parse, type-check, ownership-check, capability-check, contract-check. JSON diagnostics. |
-| `ceru build` | Check plus code generation. Emits artifact and build manifest; backends are LLVM, C, and WASM. Native executables link a freestanding runtime by default; `--link-c` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the LLVM wrapping-arithmetic profile described in §5.9. |
+| `ceru build` | Check plus code generation. Emits artifact, build manifest, and build certificate; backends are LLVM, C, WASM, and backend-declared profiles. Native executables link a freestanding runtime by default; `--link-c` or `--runtime-profile host` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the wrapping-arithmetic profile described in §5.9; `--fast-math` explicitly enables §5.9.2 floating-point relaxations and is recorded in the build certificate. The target ABI and runtime profile are named in build output. |
 | `ceru prove` | Prove supported linear contract clauses; returns `proved`, structured `counterexample`, or `unknown`. |
 | `ceru lock` / `ceru update` | Resolve local packages and write the deterministic lockfile. |
 | `ceru vendor` | Copy local path dependencies into an offline `vendor/` tree. |
@@ -36,13 +36,13 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | `ceru context` | Emit the minimal context packet for a symbol or task. |
 | `ceru impact` | Semantic diff and change impact since a revision. |
 | `ceru explain` | Explain an error code or diagnostic; `--json` for agents. |
-| `ceru audit` | Unsafe, foreign, asm, and capability inventory; SARIF/JSON. |
+| `ceru audit` | Unsafe, foreign, intrinsic, asm, ABI/runtime-profile, dynamic-library, foreign-thread, and capability inventory; SARIF/JSON. |
 | `ceru caps` | Capability graph per public function. |
 | `ceru checkpoint` | Content-addressed verified snapshot. |
 | `ceru restore` | Restore a checkpoint. |
 | `ceru diff --semantic` | AST-level diff, ignoring formatting. |
 | `ceru agent` | JSON-RPC server; optional MCP wrapper. |
-| `ceru doctor` | Toolchain, foreign compiler, and target status. |
+| `ceru doctor` | Toolchain, foreign compiler, target ABI, supported runtime profiles, dynamic-library availability, and accelerator/device status. |
 | `ceru identity` | Content-addressed symbol identity: `program_hash`, `artifact_hash`, and per-symbol hashes bound to exact bytes and resolved effects. |
 | `ceru slice` | Semantic context slice recompiled standalone, with a certificate that the target's interface hash is preserved. |
 | `ceru patch` | Byte-range patch bound to a base hash; rejects stale bases and undeclared authority, contract, API, or test changes; applies atomically or not at all; emits a change certificate. |

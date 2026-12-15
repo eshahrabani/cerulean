@@ -28,11 +28,13 @@ foreign "c" fastmath {
 ```
 
 - `foreign "c" <name> { ... }` declares a foreign module. `<name>` is its namespace: `fastmath.fast_sqrt`.
-- `include "..."` and `link "..."` are declarative build metadata. They are not preprocessor includes in Cerulean source.
+- `foreign "intrinsic" <name> { ... }` declares compiler/runtime intrinsics (§10.14). Its block contains only function signatures; `include`, `link`, and `code` items are invalid in an intrinsic block.
+- `include "..."` and `link "..."` are declarative build metadata. They are not preprocessor includes in Cerulean source. `link` entries are logical library names or SONAMEs (for example `"m"` or `"libcuda.so.1"`), never absolute host paths; an absolute path is `E0806`.
 - `pub fn` exposes an unsafe foreign function to other modules. Without `pub`, it is private to the current module.
 - `code LANG ... end LANG` is a raw, explicitly terminated block. The terminator must be a line whose first non-space token is `end` followed by the same language tag. The block is not a string literal; agents can edit it without escaping, and it cannot be confused with surrounding Cerulean code.
 - The compiler runs the foreign compiler, maps diagnostics back to the `code` block, and checks the declared signature against the compiled symbol where the language permits.
-- Foreign declarations are unsafe to call. A safe wrapper must be written in Cerulean.
+- Foreign declarations are unsafe to call. A safe wrapper must be written in Cerulean and must translate foreign status/error codes into a typed `Result` (or a documented total contract when no error is possible).
+- The selected target ABI profile, runtime profile (`freestanding` or `host`), exact symbol names/versions, and optional dynamic-library requirements are manifest metadata and are recorded in the build certificate; see [`appendix-d-abi-and-runtime.md`](appendix-d-abi-and-runtime.md).
 
 ## 10.3 C example with a safe wrapper
 
@@ -172,11 +174,13 @@ fn read_tsc() -> u64 {
 - `Text`, `Bytes`, `List`, `Map`, `Option`, and `Result` are not passed directly. Use:
   - `CStr` for borrowed NUL-terminated strings;
   - `CString` for owned NUL-terminated strings;
-  - pointer + length for byte buffers;
+  - `ByteView` for a call-scoped borrowed contiguous byte buffer, or an explicit pointer-plus-length pair in a foreign declaration;
   - an explicit `@repr("C")` struct for ABI records.
-- `CStr` is a borrowed view; it cannot escape the call. `CString` is owned and drops its buffer.
-- Raw pointers may be null. Safe code cannot dereference them; wrappers check for null and validate lengths before entering `unsafe`.
-- Callbacks use `extern "C" fn(...) -> ...` types. They cannot capture state. Pass an explicit `*mut u8` context pointer and recover it in the callback. Callbacks are unsafe and audited.
+- `CStr` and `ByteView` are borrowed views; they cannot escape the call, be stored, be returned, or be captured by an escaping closure. `CString` is owned and drops its buffer. A `ByteView` obtained from `Bytes`, a slice, or `Mapping` is valid only for the dynamic extent of the call; the foreign callee MUST NOT retain its pointer or length after the call returns.
+- Raw pointers may be null only when an unsafe contract explicitly models and checks nullability. Safe code cannot dereference raw pointers. Before entering `unsafe`, wrappers validate nullability, alignment, bounds, and length; raw pointed-to memory must be live, initialized for reads, and valid for writes.
+- Raw pointers carry provenance and are not interchangeable with integer addresses in safe signatures. Pointer arithmetic is byte-based and unsafe; address conversion is unsafe. `usize` is pointer-width for the selected ABI profile, but foreign declarations MUST use fixed-width integers where the ABI requires them.
+- Callbacks use `extern "C" fn(...) -> ...` types. They cannot capture state. Pass an explicit `*mut u8` context pointer and recover it in the callback. Callbacks and callbacks from foreign threads are unsafe and audited; a callback from a foreign thread must use initialized TLS and must not touch borrowed Cerulean state.
+- Calling convention, argument/return classification, stack alignment, symbol versioning, and dynamic-library rules are defined by the target ABI profile in Appendix D.
 
 ## 10.9 Foreign modules in the build graph
 
@@ -189,7 +193,22 @@ sources = ["vendor/sqlite/sqlite3.c"]
 headers = ["vendor/sqlite/sqlite3.h"]
 include = ["vendor/sqlite"]
 link = ["m"]
+abi = "x86_64-unknown-linux-gnu"
+runtime = "host"
 trust = "sandbox"
+
+[foreign.cuda]
+lang = "abi"
+dynamic = true
+optional = true
+soname = "libcuda.so.1"
+abi = "x86_64-unknown-linux-gnu"
+runtime = "host"
+trust = "native"
+symbols = [
+  { name = "cuInit" },
+  { name = "cuMemAlloc_v2" },
+]
 ```
 
 - The compiler parses C headers with libclang and checks declarations where possible.
@@ -197,15 +216,18 @@ trust = "sandbox"
 - C++ sources are compiled with a pinned C++ compiler and expose `extern "C"` symbols.
 - Rust sources are compiled with a pinned Rust toolchain and expose `extern "C"` symbols.
 - Assembly sources are assembled with the target assembler.
-- The build cache key includes source hash, headers, include paths, compiler version, target, flags, and trust mode.
+- A precompiled/dynamic library uses `lang = "abi"`, `dynamic = true`, `soname`, `abi`, `runtime`, `trust = "native"`, and exact `symbols`; no absolute host paths are allowed.
+- Exact symbol names and versions are checked; a legacy alias is never substituted silently. Optional libraries (`optional = true`) return a typed unavailable result from the safe wrapper when absent.
+- A foreign module whose runtime profile or ABI is incompatible with the selected target/profile is rejected with `E0810` before code generation. `freestanding` forbids host-runtime dependencies such as libc, dynamic loading, TLS, and host threads unless the profile explicitly provides them.
+- The build cache key includes source hash, headers, include paths, compiler version, target, ABI profile, runtime profile, symbol declarations, flags, and trust mode.
 - Foreign diagnostics use `F####` codes and include both the foreign source span and the Cerulean declaration span.
 
 ## 10.10 Trust and sandboxing
 
-- `trust = "native"` means the foreign code runs in-process with the process’s authority. It is a trust boundary. `ceru audit` reports it; policy can forbid it.
+- `trust = "native"` means the foreign code runs in-process with the process’s authority. It is a trust boundary. `ceru audit` reports it; policy can forbid it. Dynamic native libraries and foreign-thread creation require this trust mode.
 - `trust = "sandbox"` compiles the foreign module to WASM and imports only the capabilities declared in the manifest. It cannot access the filesystem, network, or processes unless those imports are granted.
 - Agent-generated C/C++ should default to `trust = "sandbox"` unless the task requires native hardware or performance.
-- Native foreign code cannot be statically capability-confined. A safe wrapper cannot claim the foreign module has no I/O; the trust decision is explicit.
+- Native foreign code cannot be statically capability-confined. A safe wrapper cannot claim the foreign module has no I/O; the trust decision is explicit. Native foreign threads and callbacks are recorded by `ceru audit`; policy may deny `foreign` or `gpu`.
 - Sandboxed foreign code still uses the same ABI declarations; the compiler generates the WASM host imports.
 - `ceru run --sandbox` enforces policy at runtime for both Cerulean capabilities and sandboxed foreign imports.
 
@@ -216,17 +238,21 @@ trust = "sandbox"
 - Direct Rust ABI interop is out of scope; use a C ABI shim.
 - Inline asm is not semantically verified. It is a local, audited escape hatch.
 - Foreign capabilities cannot be statically confined for native code. Use sandboxed modules or accept the trust boundary.
+- Availability and version behavior of a host dynamic library or JIT compiler are deployment inputs, not build-time guarantees; optional dynamic libraries must be handled through typed runtime results.
+- Native foreign threads are unmanaged relative to structured `Spawn`; only the declared `host` runtime profile's TLS and process-wide exit contract applies.
 - A C header may expose a macro or inline function that cannot be called directly; a shim is required.
 
 ## 10.12 Implementation notes
 
 - Lex `foreign` blocks as declarations, but enter raw mode only after `code LANG`.
-- Represent foreign declarations as a separate namespace with an ABI type checked against the C ABI layout.
+- Represent foreign declarations as a separate namespace with an ABI type checked against the target ABI profile and `@repr("C")` layout.
+- Verify `link` entries are logical names or SONAMEs and reject absolute host paths.
 - Generate a shim for C++/Rust that catches exceptions/panics and converts them to error codes; never allow unwinding across the boundary.
-- Build an ABI verifier that checks size, alignment, field offsets, enum representation, calling convention, and symbol existence.
+- Build an ABI verifier that checks size, alignment, field offsets, enum representation, calling convention, stack argument marshalling, symbol existence, symbol versions, and optional dynamic availability.
 - Lower inline asm to a target-specific IR node with explicit inputs, outputs, clobbers, and options; do not model it as an opaque string.
-- Record every foreign symbol, trust mode, ABI hash, unsafe block, and asm block in the build certificate.
+- Record every foreign symbol, trust mode, ABI/runtime profile, declared dynamic-library SONAME/symbol requirement, intrinsic registry entry, unsafe block, and asm block in the build certificate.
 - For sandboxed modules, generate a WASM import list and reject undeclared imports at link time.
+- Resolve every intrinsic through one machine-readable registry shared by checker and codegen; never duplicate method-type tables in separate compiler passes.
 
 ## 10.13 Process interoperability
 
@@ -235,6 +261,77 @@ capability rather than an invented ABI. A process call names an executable and
 an explicit argument vector; the capability returns `Output` with status,
 stdout, and stderr. The reference ecosystem profile and its toolchain tests
 are defined in [`16-ecosystem-and-media.md`](16-ecosystem-and-media.md) §16.3.
-Process authority is not ambient: `Proc` must be supplied by the caller or an
-attenuated parent capability. A process boundary does not make foreign code
-safe, and it is audited like a native foreign island.
+Process authority is not ambient: `Proc` must be supplied by the caller or an attenuated parent capability. A process boundary does not make foreign code safe, and it is audited like a native foreign island.
+
+## 10.14 Compiler and runtime intrinsics
+
+Compiler and runtime intrinsics are declared, checked, target-specific, and
+unsafe. There is no implicit `Raw` namespace or prelude table of magical
+methods, and an implementation MUST NOT special-case intrinsic return types in
+one compiler pass while omitting them in another.
+
+- An intrinsic is declared inside `foreign "intrinsic" <name> { ... }`, using
+  the same `pub fn` signature form as a foreign declaration. Intrinsic blocks
+  contain no `include`, `link`, or `code` items; those are `E0609`.
+- Intrinsic declarations are permitted only in implementation-provided
+  standard-library/runtime modules (module paths beginning with `std.` or a
+  profile-declared runtime namespace), never in arbitrary application modules.
+  A misplaced, undeclared, or target-unsupported intrinsic is `E0613`.
+- Every implementation MUST publish a machine-readable **intrinsic registry**
+  consumed by the type checker, code generator, diagnostics, and documentation.
+  Each entry gives the module/name, exact signature, effect class, target
+  predicate, precondition, return/error convention, and whether the operation
+  may trap. Effect classes are the closed set `pure`, `mem.read`, `mem.write`,
+  `alloc`, `sync`, and `target`. The registry is part of the target/profile
+  contract; a backend MUST reject an intrinsic it cannot implement
+  (`E0809`/`E0613`) rather than lower it incorrectly.
+- Every intrinsic call is unsafe and requires an `unsafe "reason"` block
+  (`E0601`/`E0611`). Intrinsics do not carry authority. Safe wrappers validate
+  arguments, check capabilities where authority is involved, and translate
+  raw status/errno values into typed `Result` errors. A raw status or negative
+  error code MUST NOT escape a safe API.
+- Required intrinsic families include endian-explicit raw loads/stores for
+  fixed-width integers and IEEE bit patterns, pointer address/byte-offset
+  conversion, memory allocation/deallocation or arena primitives, and
+  synchronization atomics where the profile exposes them. Target math and SIMD
+  instructions MAY be registry entries used only by `std.math`/`std.simd`.
+- High-level operations are not core intrinsics. File open/read/write, `mmap`,
+  dynamic loader calls, device initialization, process exit, dequantization,
+  dot products, activations, and model formats belong to `std.sys`, `std.raw`,
+  `std.gpu`, `std.math`, `std.simd`, or application libraries behind the
+  capability and unsafe boundaries. In particular there is no safe ambient
+  `Raw.open`, `Raw.mmap`, `Raw.exit`, `Raw.exp`, `Raw.dot_f32`, or `Raw.dequant`.
+- A model declaration is illustrative of the form:
+
+```cerulean
+module std.platform;
+
+foreign "intrinsic" raw {
+  pub fn load_u32_le(addr: usize) -> u32;
+  pub fn store_u32_le(addr: usize, value: u32);
+}
+
+pub fn read_u32_le(addr: usize, len: usize) -> Result[u32, MemoryError] {
+  if (addr == 0 || len < 4) {
+    return Err(MemoryError.InvalidRange);
+  }
+  unsafe "addr is aligned and the validated allocation contains four initialized bytes" {
+    return Ok(raw.load_u32_le(addr));
+  }
+}
+```
+
+The registry entry for `load_u32_le` states the alignment and four-byte bounds
+precondition, little-endian interpretation, `mem.read` effect, and target
+availability. The safe wrapper documents and enforces the precondition; an
+audit records the unsafe block and intrinsic call.
+
+## 10.15 ABI and runtime profile obligations
+
+Every foreign declaration and intrinsic registry entry is interpreted under the
+target ABI profile and selected runtime profile defined in
+[`appendix-d-abi-and-runtime.md`](appendix-d-abi-and-runtime.md). The profile is
+part of the build inputs and build certificate. A compiler or runtime MUST
+reject a module whose ABI, runtime profile, symbol version, optional dynamic
+library requirement, or TLS/thread requirement is incompatible with the selected
+target with `E0810`, `E0613`, or `E0809` as applicable.

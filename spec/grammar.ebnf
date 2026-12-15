@@ -6,6 +6,9 @@
    - Newline is whitespace. There is no ASI and no indentation sensitivity.
    - `ident`, `int`, `float`, `string`, `char`, `raw-string`, `f-string`,
      and `raw-code` are lexical tokens.
+   - `raw-string` is `r"..."` with no escapes; it may span lines and ends at
+     the first following `"`. CRLF and lone CR inside it normalize to LF.
+   - Ordinary `"..."` and `f"..."` strings are single-line.
    - `code LANG` enters a raw lexical mode terminated by a line beginning
      (after spaces) with `end LANG`.
    - The grammar is a production reference. The reference parser is a
@@ -18,7 +21,7 @@
 (* Program and modules                                              *)
 (* ---------------------------------------------------------------- *)
 
-program          = module-decl, { item } ;
+program          = { attribute }, module-decl, { item } ;
 module-decl      = "module", module-path, ";" ;
 module-path      = ident, { ".", ident } ;
 
@@ -110,8 +113,12 @@ static-decl      = "static", [ "mut" ], ident, ":", type, "=", expr, ";" ;
 (* Foreign blocks                                                   *)
 (* ---------------------------------------------------------------- *)
 
-foreign-decl     = "foreign", string, ident, "{",
-                   { foreign-item }, "}" ;
+ foreign-decl     = "foreign", string, ident, "{",
+                    { foreign-item }, "}" ;
+
+(* `foreign "intrinsic"` blocks declare compiler/runtime intrinsics. They
+   contain only function signatures; include, link, and code items are
+   semantic errors in an intrinsic block. *)
 
 foreign-item     = "include", string, ";"
                  | "link", string, ";"

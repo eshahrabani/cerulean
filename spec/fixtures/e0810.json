@@ -1,0 +1,27 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": false,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [
+    {
+      "code": "E0810",
+      "severity": "error",
+      "category": "build.runtime_profile",
+      "message": "foreign module requires the `host` runtime profile, but `freestanding` is selected",
+      "primary": {
+        "file": "cerulean.toml",
+        "start": 0,
+        "end": 1
+      },
+      "labels": [],
+      "rule": "build.runtime_profile",
+      "fixes": [],
+      "docs": "ceru://diagnostics/E0810"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0
+  }
+}

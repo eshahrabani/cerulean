@@ -8,15 +8,16 @@ An implementation may implement a subset of Cerulean, but it may claim only the 
 
 Required:
 
-- tokenize UTF-8 source with ASCII identifiers, comments, literals, and the `code LANG ... end LANG` raw mode;
-- parse the language defined by `grammar.ebnf` plus the statement/expression disambiguation rules in §4.6.1, with a deterministic parser that produces exactly one CST;
+- tokenize UTF-8 source with ASCII identifiers, comments, literals (including single-line strings and multiline raw strings with LF normalization), and the `code LANG ... end LANG` raw mode;
+- parse the language defined by `grammar.ebnf` plus the statement/expression disambiguation rules in §4.6, with a deterministic parser that produces exactly one CST;
 - build a lossless CST with spans and comments;
 - format deterministically and idempotently;
 - reject the deliberately absent forms with catalogued errors.
 
 Tests:
 
-- parser golden files for every declaration, statement, expression, pattern, type, attribute, and raw block;
+- parser golden files for every declaration, statement, expression, pattern, type, attribute, raw block, and multiline raw string;
+- multiline raw-string content preservation and CRLF/CR-to-LF normalization; unterminated raw string and newline in ordinary/interpolated strings report `E0004`;
 - formatter round-trip and idempotence on all examples;
 - comment preservation;
 - invalid-token fixtures for `E0001`–`E0007`;
@@ -31,8 +32,8 @@ Required:
 - bidirectional local type inference;
 - mandatory function/field/interface/foreign signatures;
 - nominal types, interfaces, generics, bounds, exhaustive matching;
-- `Option`, `Result`, `unknown`, `dyn`, casts, numeric rules;
-- `E01xx` and `E02xx` diagnostics with expected/found types.
+- `Option`, `Result`, `unknown`, `dyn`, casts, numeric conversion rules, and default IEEE-754 `f32`/`f64` semantics including explicit `@fastmath` opt-in;
+- `E01xx` and `E02xx` diagnostics with expected/found types, including `E0217` for invalid numeric/floating-point conversions.
 
 Tests:
 
@@ -42,7 +43,10 @@ Tests:
 - generic bound and coherence fixtures;
 - exhaustive match fixtures (missing variant, extra arm);
 - `unknown` narrowing and `as?` fixtures;
-- numeric overflow/cast fixtures at the type level.
+- numeric overflow/cast fixtures at the type level;
+- `f32` width/rounding, signed zero, NaN comparison, and subnormal fixtures; a backend MUST reject unsupported `f32` arithmetic with `E0809` instead of widening;
+- lossy `as` rejection (`E0217`), checked `as?`, `to_f32`/`to_f64`, `to_bits`/`from_bits`, and `trunc_*` conversion fixtures;
+- `@fastmath` opt-in tests showing it is not implied by `--release` and is recorded in reports.
 
 ### Level 2 — Ownership
 
@@ -54,7 +58,8 @@ Required:
 - no returned views, no stored views, no borrowed fields;
 - `Copy`, `Drop`, definite initialization;
 - flow-sensitive borrow extents;
-- unsafe boundary and audit records;
+- unsafe boundary and audit records, including raw-pointer operations, foreign/intrinsic calls, and raw memory preconditions;
+- owned `Mapping` with `Drop`, call-scoped `ByteView` views for FFI, and alignment/provenance/endianness rules;
 - `E03xx` diagnostics.
 
 Tests:
@@ -66,7 +71,10 @@ Tests:
 - drop order and early-return cleanup;
 - borrow extent at last use;
 - `inout`/`take` call-site checks;
-- method receiver modes.
+- method receiver modes;
+- `Mapping` drop/unmap, `ByteView` escape/storage/return rejection, and foreign callee non-retention contracts;
+- negative fixtures for raw-pointer dereference/address conversion and foreign/intrinsic calls outside `unsafe` (`E0601`/`E0610`/`E0611`);
+- alignment, bounds, and endianness raw-memory fixtures.
 
 ### Level 3 — Contracts and capabilities
 
@@ -76,9 +84,9 @@ Required:
 - runtime contract checks and `@unchecked` audit;
 - property tests, generators, shrinking, deterministic seeds;
 - `@no_alloc`, `@no_panic`, `@pure` analyses;
-- capability types and attenuation;
-- no ambient fs/net/proc/env/clock/rng/spawn/args/stdin;
-- capability graph and policy checks;
+- capability types and attenuation, including `Fs` mapping/`File` and `Gpu` memory-budget scope;
+- no ambient fs/mapping/net/proc/env/clock/rng/spawn/args/stdin/gpu or dynamic native-library loading;
+- capability graph and policy checks, including denial of `gpu` and native/dynamic foreign modules;
 - `E04xx` and `E05xx` diagnostics;
 - `ceru prove` over the linear-arithmetic subset with structured
   proved/counterexample/unknown results.
@@ -90,24 +98,28 @@ Tests:
 - invariant checking at construction and public mutation;
 - property shrinking and seed reproduction;
 - `@no_alloc`/`@no_panic` call-path reporting;
-- capability missing/denied/widening fixtures;
-- fake capabilities in tests;
-- policy denial before code generation;
+- capability missing/denied/widening fixtures for filesystem mapping, GPU, and dynamic foreign loading;
+- fake capabilities in tests, including mapped-file fakes and `FakeGpu`;
+- policy denial before code generation, including `gpu` and `foreign`;
+- negative fixtures showing raw `open`/`mmap`/driver access without the required capability and unsafe wrapper;
 - linear proof, counterexample, and unsupported-clause fixtures.
 
 ### Level 4 — FFI and assembly
 
 Required:
 
-- C ABI declarations and layout checks;
+- C ABI declarations and layout checks under the target ABI profile (x86-64 System V in v0.1), including arbitrary argument counts, stack alignment/argument area, aggregate pass/return, and callbacks;
 - `foreign "c"` declarations and inline C blocks;
+- `foreign "intrinsic"` declarations and one target intrinsic registry shared by checker and codegen;
+- exact symbol names/versions, logical library names/SONAMEs, and optional dynamic foreign libraries with typed unavailable results;
+- runtime profiles `freestanding` and `host`, with constructor/destructor, TLS, foreign-thread, callback, and process-wide exit rules;
 - C++/Rust shims with `extern "C"`;
 - assembly modules and inline asm;
-- `@repr("C")`, `CStr`, `CString`, raw pointers, callbacks;
-- unsafe-by-default foreign calls;
-- trust mode `native`/`sandbox`;
-- `E06xx` and `F0xxx` diagnostics;
-- audit inventory.
+- `@repr("C")`, `CStr`, `CString`, `ByteView`, raw pointers, callbacks;
+- unsafe-by-default foreign and intrinsic calls;
+- trust mode `native`/`sandbox`; dynamic native libraries and foreign threads require native trust;
+- `E06xx`, `E0810`, `E0613`, and `F0xxx` diagnostics;
+- audit inventory including intrinsics, ABI/runtime profiles, dynamic libraries, and foreign threads.
 
 Tests:
 
@@ -119,6 +131,12 @@ Tests:
 - layout/size/alignment cross-checks;
 - null/length validation wrappers;
 - callbacks with context pointers;
+- >6 integer arguments, mixed integer/SSE arguments, stack alignment, MEMORY-class struct pass/return, and hidden return-pointer tests;
+- exact symbol-version resolution and rejection of undeclared legacy alias substitution;
+- optional dynamic library absence returning a typed result/fallback;
+- `freestanding` rejection (`E0810`) for host-runtime/TLS/dynamic-library requirements;
+- `host` constructor/destructor ordering, TLS initialization, foreign-thread creation/join/callback, and process-wide exit tests;
+- intrinsic registry lookup, unknown/misplaced/target-unsupported `E0613`, and intrinsic calls outside `unsafe` (`E0601`/`E0611`);
 - sandbox import allowlist;
 - missing toolchain and ABI mismatch fixtures.
 
@@ -133,8 +151,8 @@ Required:
 - deterministic diagnostics and artifact hashes;
 - `ceru build --repro`;
 - incremental invalidation;
-- target/profile/policy handling;
-- `E08xx` diagnostics;
+- target/profile/policy handling, including runtime profile, ABI manifest, fast-math mode, and foreign dynamic/optional declarations;
+- `E08xx` diagnostics, including `E0810` for incompatible runtime profiles and rejection of absolute host library paths;
 - deterministic `cerulean.lock` resolution over local package roots;
 - a WASM backend for the checked primitive/control-flow subset with explicit
   `E0809` rejection for unsupported constructs;
@@ -150,9 +168,10 @@ Tests:
 - locale/timezone/randomness independence;
 - dependency hash mismatch;
 - header/source change invalidation;
-- policy/target/profile invalidation;
+- policy/target/profile/runtime-profile/ABI/fast-math invalidation;
 - cyclic import/package fixtures;
-- invalid manifest fixtures.
+- invalid manifest fixtures, including absolute host paths and undeclared dynamic/optional libraries;
+- build certificates recording capability, unsafe/foreign/intrinsic inventory, runtime/ABI profile, symbol/SONAME declarations, and fast-math mode.
 
 ### Level 6 — Agent protocol
 
@@ -208,9 +227,9 @@ Tests:
 
 A Level 7 implementation MUST pass Levels 0–6 and MUST provide:
 
-- a source standard library under `stdlib/src/std/` whose application logic
-  is Cerulean, with foreign declarations limited to documented platform
-  bindings (`std.math`, `std.gui`, `std.media`);
+- a source standard library under `stdlib/src/std/` whose application logic is Cerulean, with foreign declarations limited to documented platform bindings (`std.math`, `std.simd`, `std.gpu`, `std.sys`/`std.raw`, `std.gui`, `std.media`);
+- a scalar Cerulean reference/fallback for `std.math` and `std.simd`; documented math domains/special values/accuracy bounds with correctly rounded `sqrt`; target SIMD implementations matching scalar semantics or declaring reduction order/tolerance;
+- optional `std.gpu` under the `Gpu` capability with CPU fallback and declared driver/PTX/platform trust boundary;
 - observable process interop tests for C, C++, Rust, Go, Python, Java,
   JavaScript/TypeScript, C#/.NET, Swift, and Zig, or a documented missing
   toolchain reported as an unavailable prerequisite;
@@ -218,7 +237,7 @@ A Level 7 implementation MUST pass Levels 0–6 and MUST provide:
   plays, pauses, seeks, changes volume, advances a playlist, and captures a
   screenshot;
 - WAV, OGG, and MP4 fixture playback tests, including a decoded video frame;
-- the checks in [`16-ecosystem-and-media.md`](16-ecosystem-and-media.md) §16.5.
+- the checks in [`16-ecosystem-and-media.md`](16-ecosystem-and-media.md) §16.5, including math accuracy, SIMD scalar equivalence, GPU capability/fallback if claimed, and no ambient raw OS/device access.
 
 A Level 7 claim MUST publish the host toolchain, codec engine, fixture
 formats, and any skipped language or media path. Exit code alone is not
@@ -241,8 +260,9 @@ Required:
   C/IR text are byte-identical;
 - the stage-2 compiler compiles and runs the published positive corpus;
 - negative corpus programs fail with catalogued codes and meanings;
-- the declaration of unsupported constructs, unchecked semantic areas, host
-  toolchain, runtime dependency, and measured memory/output bounds;
+- the declaration of unsupported constructs, unchecked semantic areas, host toolchain, runtime dependency/profile, ABI, intrinsic registry, floating-point/fast-math support, foreign/dynamic/TLS/thread/SIMD/GPU support matrix, and measured memory/output bounds;
+- unsupported intrinsics, `f32` width requirements, and runtime-profile/ABI mismatches fail with `E0613`/`E0809`/`E0810`;
+- a foreign or intrinsic operation outside `unsafe` is never reported as conforming safe code;
 - diagnostics are bounded and parser loops are progress-checked.
 
 Tests:
@@ -252,8 +272,9 @@ Tests:
 - module/import, struct, enum-payload, match, collection, f-string, `inout`,
   and standard-library corpus programs compiled by stage 2 and compared on
   output;
-- negative fixtures for unknown names, arity, immutability, conditions,
-  fields, and match exhaustiveness;
+- negative fixtures for unknown names, arity, immutability, conditions, fields, and match exhaustiveness;
+- negative fixtures for unknown/unsupported intrinsics, incompatible runtime profile/ABI, unsafe-boundary violations, and `f32` widening;
+- published support-matrix checks that agree with actual compilation results;
 - malformed-input tests that terminate with bounded diagnostics.
 
 A Level 8 claim MUST publish the bootstrap subset, stage commands, runtime and
@@ -271,6 +292,7 @@ A conforming distribution must ship:
 - the ownership checker;
 - the capability/policy checker;
 - the diagnostic catalog and schema;
+- the applied target ABI/runtime profile support matrix and intrinsic registry for every claimed profile;
 - the test runner;
 - the build system;
 - the agent CLI/JSON-RPC.
@@ -300,6 +322,7 @@ A partial implementation may ship a subset, but must declare the level and the u
 
 - No network during build.
 - No wall-clock, random, locale, hostname, or absolute-path inputs.
+- Build inputs include target ABI/runtime profile, ABI manifest, and fast-math mode, and the build certificate records them.
 - Stable symbol and artifact hashes.
 - Stable diagnostic order.
 - `ceru build --repro` compares two builds.
@@ -359,6 +382,10 @@ tests/
     contracts/
     capabilities/
     ffi/
+    floats/
+    intrinsics/
+    abi/
+    runtime/
     concurrency/
     build/
     agent/

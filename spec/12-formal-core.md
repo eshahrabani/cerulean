@@ -29,7 +29,7 @@ The core has four judgments:
 - \(p\) is a place; \(m \in \{\text{own}, \text{shared}, \text{exclusive}, \text{moved}, \text{uninit}\}\).
 - \(K\) is the capability context: the set of capability values in scope.
 - The expression judgment is ownership-aware through the place judgment.
-- A program is safe if it contains no `unsafe`, no foreign call, no inline asm, and no `static mut` access.
+- A program is safe if it contains no `unsafe`, no foreign or intrinsic call, no inline asm, and no `static mut` access.
 
 ## 12.3 Representative rules
 
@@ -46,20 +46,22 @@ The core has four judgments:
 | Match | scrutinee is a place with mode \(m\) | bindings inherit \(m\); a shared place yields shared bindings; `take` consumes |
 | Try | \(e : \text{Result}[T,E]\), function returns \(\text{Result}[U,E]\) | `try e` yields \(T\) or returns `Err(e)` |
 | Unsafe | operation is in the unsafe set | allowed only inside `unsafe "reason"`; reason recorded; typing continues |
-| Foreign | declaration is in a `foreign` block | call requires `unsafe`; ABI types are checked |
+| Foreign | declaration is in a `foreign` block | call requires `unsafe`; ABI/runtime profile and types are checked |
+| Intrinsic | declaration is registered in the target intrinsic registry | call requires `unsafe`; signature/effects/target availability are checked; no ambient intrinsic namespace |
 | Drop | place is `own` and goes out of scope | drop runs exactly once; place becomes `dropped` |
 
-The capability context is the key authority rule: no rule introduces `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, or `Spawn` from nothing. Those values come from `Caps` or from attenuation of an existing capability.
+The capability context is the key authority rule: no rule introduces `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, `Spawn`, or `Gpu` from nothing. Those values come from `Caps` or from attenuation of an existing capability. Memory mapping authority is reached through `Fs`; dynamic native loading and device authority are reachable only through native foreign trust/unsafe boundaries and the corresponding capability.
 
 ## 12.4 Safe program
 
 A program is safe if:
 
 - it contains no `unsafe` block or `unsafe fn` call;
-- it contains no foreign call or inline asm;
+- it contains no foreign or intrinsic call and no inline asm;
 - it contains no `static mut` access;
+- it contains no raw-pointer dereference or address conversion;
 - it contains no `@unchecked` contract that masks a safety-relevant check (contracts do not affect memory safety, but unchecked contracts are audited);
-- all capability values originate from `Caps` or attenuation;
+- all capability values originate from `Caps` or attenuation, including `Gpu`;
 - all `Drop` implementations are safe (no unsafe in `drop`).
 
 Safe code may panic, abort, allocate, and print. Those are defined effects, not undefined behavior.
@@ -80,15 +82,19 @@ Safe programs have no use-after-move, use-after-free, double-drop, dangling borr
 
 ### T4 — Authority confinement
 
-Safe programs cannot perform filesystem, network, process, environment, clock, randomness, spawn, argument, or stdin operations without a corresponding capability value. There is no global capability constructor. Attenuation cannot widen authority. stdout/stderr, allocation, and panic are the documented exceptions.
+Safe programs cannot perform filesystem, file-mapping, network, process, environment, clock, randomness, spawn, argument, stdin, or accelerator/device operations without a corresponding capability value. There is no global capability constructor. Attenuation cannot widen authority. stdout/stderr, allocation, and panic are the documented exceptions. Dynamic native loading, raw `mmap`, raw syscalls, and driver initialization are reachable only through unsafe/foreign boundaries.
 
 ### T5 — FFI isolation
 
-Safe code cannot call a foreign function, inline asm, or an unsafe function without an `unsafe` block. Foreign declarations use checked ABI types. The boundary is recorded in the audit manifest. Foreign code’s own memory safety is a trust assumption, not a theorem.
+Safe code cannot call a foreign function, a compiler/runtime intrinsic, inline asm, or an unsafe function without an `unsafe` block. Foreign declarations use checked ABI types, declared ABI/runtime profiles, exact symbol versions, and the target intrinsic registry. The boundary is recorded in the audit manifest. Foreign code’s own memory safety is a trust assumption, not a theorem.
 
 ### T6 — Build determinism
 
-Given the same source, lockfile, toolchain versions, target triple, profile, and policy, the build output and diagnostics are identical. No network, clock, randomness, locale, hostname, or absolute path influences the result. `ceru build --repro` verifies it.
+Given the same source, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, and policy, the build output and diagnostics are identical. No network, clock, randomness, locale, hostname, or absolute path influences the result. `ceru build --repro` verifies it. Host dynamic libraries, JIT compilers, and accelerators are runtime deployment inputs; reports name them and their version when available, and cross-backend comparisons use the tolerance declared in §13.11.1.
+
+### T7 — Default numeric semantics
+
+In the default profile, safe floating-point expressions obey the IEEE-754 binary32/binary64 rules of §5.9.2: no silent `f32` widening, round-to-nearest ties-to-even, preserved signed zero and subnormals, and no implicit contraction or reassociation. `@fastmath`/`--fast-math` explicitly relaxes these rules and is recorded in reports. NaN payload bits and cross-platform fast-math/accelerator results are outside the bit-identical theorem.
 
 ## 12.6 Proof strategy
 
@@ -115,6 +121,8 @@ Cerulean does not prove:
 - constant-time or side-channel resistance;
 - freedom from resource exhaustion beyond `@no_alloc`;
 - C++ ABI compatibility beyond the shim;
+- bitwise identity of NaN payloads or of fast-math/accelerator results across platforms or drivers;
+- that host dynamic libraries or JIT compilers remain available or version-identical across deployments;
 - that an AI agent will write a correct program.
 
 Those are engineering, testing, review, and evaluation problems, not type-system theorems.

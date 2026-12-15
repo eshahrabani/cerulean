@@ -54,6 +54,7 @@ Rules:
 |---|---|
 | Primitives | `bool`, `char`, `i8`–`i64`, `u8`–`u64`, `isize`, `usize`, `f32`, `f64` |
 | Text/bytes | `Text` (owned immutable UTF-8), `Bytes` (owned mutable byte buffer) |
+| Borrowed FFI views | `CStr` (borrowed NUL-terminated bytes), `ByteView` (call-scoped borrowed contiguous bytes) |
 | Products | named-field `struct`, tuples `(T, U)`, unit `()` |
 | Sums | `enum` with named or positional variants; exhaustive `match` |
 | Collections | `[T; N]` array, `[T]` borrowed slice, `List[T]`, `Map[K, V]`, `Set[T]` |
@@ -80,6 +81,8 @@ enum Result[T, E] {
 ```
 
 `T?` is exactly `Option[T]`. There is no nullable reference type.
+
+`CStr` and `ByteView` are built-in, nameable borrowed views for FFI boundaries. A `ByteView` carries a pointer and byte length via safe `ptr() -> *const u8` and `len() -> usize` accessors; obtaining the pointer is safe, but dereferencing it or passing it to a foreign/intrinsic call is unsafe. A `ByteView` is valid only for the dynamic extent of the call that produced it and cannot be stored in a field, collection, or global, returned, or captured by an escaping closure. `Mapping` is an owned read-only memory mapping with `Drop`; `mapping.len()` reports its length and `mapping.view()` returns a call-scoped `ByteView` that cannot outlive that call. These special borrowed views do not weaken the second-class rule for `&place` views in [`06-ownership.md`](06-ownership.md).
 
 ## 5.4 Optional chains and error propagation
 
@@ -252,16 +255,44 @@ match (v) {
 
 There is no general RTTI, no reflection, and no `eval`. User types can implement `FromUnknown` with a method of the same shape as `decode` above; implementations must narrow every field before use.
 
-## 5.9 Numeric semantics
+## 5.9 Numeric, floating-point, and pointer-width semantics
+
+### 5.9.1 Integers
 
 - Integer arithmetic is checked in safe code. `+`, `-`, `*`, `/`, `%`, shifts, and conversions trap on overflow, division by zero, or invalid shift counts.
 - The explicit `ceru build --release` profile MAY lower `+`, `-`, and `*` on signed and unsigned integers to wrapping two's-complement operations. Release still checks indexing, division, remainders, shifts, and all memory operations, and is opt-in; the default profile remains fully checked. A report using release MUST name the profile.
 - Explicit alternatives are methods: `checked_add() -> Option[T]`, `wrapping_add() -> T`, `saturating_add() -> T`. There are no wrapping operators.
 - Indexing is checked and panics on out-of-bounds. `get(i) -> Option[T]` is the non-panicking form.
-- `as` is a lossless, total conversion only: widening integers, `u8` to `u16`, `f32` to `f64`, and similar. `i64` to `f64` is not allowed because it is not exact.
-- `as?` is a checked narrowing conversion returning `Option[T]`.
-- `as!` is an unchecked conversion and is only allowed inside `unsafe`.
-- There are no implicit numeric conversions. `u32 + u64` is a type error; write `x as u64` or change the type. The diagnostic gives the exact conversion.
+- `usize` and `isize` are pointer-width types. Their width, alignment, and representation are properties of the target ABI profile; foreign declarations MUST use fixed-width integers when the ABI requires them. Integer-to-pointer and pointer-to-integer conversions are allowed only inside `unsafe`.
+
+### 5.9.2 Floating point
+
+- `f32` is IEEE-754 binary32 and `f64` is IEEE-754 binary64. The default floating-point profile uses round-to-nearest, ties-to-even for basic arithmetic (`+`, `-`, `*`, `/`), casts, and literals.
+- Each primitive floating-point operation rounds its result to the declared type. `f32` arithmetic MUST NOT be silently computed in `f64` and rounded only at assignment or return boundaries. A backend that cannot implement required `f32` semantics MUST reject `f32` arithmetic with `E0809` rather than widen it.
+- The default profile preserves signed zero and subnormal values, performs no floating-point contraction or reassociation, and does not use fused multiply-add to replace separate multiply and add operations. Because no contraction is allowed, an implementation MUST NOT expose different results merely because an optimization pass contracted an expression.
+- IEEE-754 special values follow the standard: overflow produces an infinity or a rounded finite value as appropriate, division by a nonzero finite zero produces an infinity, `0.0 / 0.0` produces a NaN, and NaN comparisons are unordered (`==`, `<`, `<=`, `>`, `>=` are false; `!=` is true). Operations on signaling NaNs produce quiet NaNs. NaN payload bits are unspecified unless preserved by a bit operation.
+- `@fastmath` on a function or module, or `ceru build --fast-math` for the whole translation unit, explicitly opts into floating-point relaxations: flush-to-zero and denormals-are-zero, FMA contraction, and algebraic reassociation or regrouping of floating-point expressions. Fast-math semantics are never implied by `--release`. The active fast-math mode MUST be recorded in the build certificate and execution/benchmark reports.
+- Floating-point exceptions are not traps in the default profile. Domain and special-value behavior of mathematical functions is defined by `std.math` (§16.2), not by arbitrary intrinsic operations.
+
+### 5.9.3 Numeric conversions
+
+- There are no implicit numeric conversions. `u32 + u64` is a type error; write an explicit conversion or change the type.
+- `as` is a lossless, total conversion only: widening integers, unsigned/signed widening where every source value fits, `f32` to `f64`, and similar. `i64` to `f64` is not allowed as `as` because it is not exact.
+- `as?` is a checked narrowing conversion returning `Option[T]`. For float-to-integer conversion it truncates toward zero and returns `None` for NaN, either infinity, or a value outside the target integer's range. For integer narrowing it returns `None` when the value does not fit.
+- `as!` is an unchecked numeric conversion and is only allowed inside `unsafe`. It may produce target-dependent results for out-of-range values.
+- Explicit standard-library conversions provide the non-lossless cases without weakening `as`:
+  - integer `to_f32() -> f32` and `to_f64() -> f64` are total and round to nearest, ties-to-even;
+  - `f64.to_f32() -> f32` is total and rounds to binary32;
+  - `f32.to_bits() -> u32`, `f64.to_bits() -> u64`, and the corresponding `from_bits` reconstruct the exact IEEE bit pattern;
+  - `trunc_i8()` through `trunc_i64()` and `trunc_u8()` through `trunc_u64()` truncate toward zero and panic in safe code on NaN, infinity, or an out-of-range value.
+- `@fastmath` does not change integer conversion trapping or `as?` range checks.
+- A lossy or otherwise invalid conversion that is written with `as` is rejected with `E0217` where it is not a type mismatch.
+
+### 5.9.4 Raw memory and endianness
+
+- Raw pointer arithmetic, pointer-to-address conversion, and pointer dereference are unsafe operations. Safe APIs exchange typed references, slices, `Text`/`Bytes`, `ByteView`, and owned `Mapping` values, not integer addresses.
+- Multi-byte raw memory operations in portable code are endian-explicit (`load_u16_le`, `load_u32_be`, and so on). Host-endian raw loads are target-specific and unsafe; they are never a portable serialization primitive.
+- Raw memory access requires a valid, live allocation, sufficient size, and alignment unless an explicitly unaligned intrinsic is used. `ByteView` carries a pointer and length only for the call that created it; a foreign callee MUST NOT retain that pointer after the call returns.
 - `Text` is not indexable by integer. Use `text.bytes()`, `text.chars()`, `text.graphemes()`, or `text.byte_len()`. This prevents UTF-8 boundary bugs.
 - `Bytes` is indexable by `usize` and is not UTF-8-validated.
 
@@ -298,7 +329,8 @@ The safe core satisfies progress and preservation:
 - A well-typed safe expression never reaches a stuck state except `panic`, `abort`, divergence, or an out-of-memory fault.
 - There is no `any`, no unchecked downcast, no null, no implicit conversion, and no unchecked array indexing.
 - `unknown` is eliminated by checked narrowing before use.
-- `unsafe` is outside the theorem. Foreign code is outside the theorem.
+- Safe code performs no raw-pointer dereference and no unchecked numeric conversion; default floating-point operations obey §5.9.
+- `unsafe` and intrinsic/foreign calls are outside the theorem.
 - Exhaustive matching and definite initialization are part of type checking.
 
 The type system does not prove functional correctness, termination, or absence of logic bugs. Contracts and tests address those separately.
@@ -310,5 +342,6 @@ The type system does not prove functional correctness, termination, or absence o
 - Use bidirectional checking with expected types for literals, closures, `match`, `if`, and generic calls.
 - Store `unknown` as a closed tagged union, not as an erased pointer.
 - Reserve `dyn` for interface objects; do not allow downcasts.
-- Emit `E02xx` diagnostics with expected/found types, source spans, and fixes.
+- Emit `E02xx` diagnostics with expected/found types, source spans, and fixes. Lossy numeric conversions use `E0217`; never rewrite an implicit or unsafe conversion silently.
+- Preserve floating-point width (`f32` versus `f64`) in the typed IR and lower each primitive operation at its declared width; fast-math is an explicit typed-IR flag, never a backend default.
 - Record type/borrow/capability information in the typed IR so `valid_next` and context packets can query it.

@@ -109,7 +109,7 @@ fn main(caps: Caps) -> Result[(), dyn Error] {
 }
 ```
 
-`load_config` cannot open a socket, spawn a process, read the environment, or access the clock. It does not receive those capabilities. Tests pass a `FakeFs` instead of the real filesystem.
+`load_config` cannot open a socket, spawn a process, read the environment, or access the clock. It does not receive those capabilities. Tests pass a `FakeFs` instead of the real filesystem. The same rule covers file memory mapping through `Fs` and accelerator/device access through `Gpu`; a runtime may supply an unavailable `Gpu` handle so callers transparently use a CPU fallback.
 
 ## 3.5 Contracts and exhaustive matching
 
@@ -147,7 +147,7 @@ pub fn sqrt(x: f64) -> f64
 }
 ```
 
-C, C++, Rust, and assembly can be embedded or compiled as modules. Calls are unsafe by default; safe wrappers state and enforce contracts. C++ and Rust expose C ABI shims. Native foreign code is a trust boundary; sandboxed WASM is the default for untrusted foreign code.
+C, C++, Rust, and assembly can be embedded or compiled as modules. Calls are unsafe by default; safe wrappers state and enforce contracts. C++ and Rust expose C ABI shims. Compiler/runtime intrinsics are declared through `foreign "intrinsic"` blocks, resolved against a target registry, and likewise unsafe to call. The platform C ABI, exact symbol versions, runtime profile (`freestanding` or `host`), and optional dynamic libraries are explicit in the manifest; see [`appendix-d-abi-and-runtime.md`](appendix-d-abi-and-runtime.md). Native foreign code is a trust boundary; sandboxed WASM is the default for untrusted foreign code.
 
 ## 3.7 Agent protocol
 
@@ -169,20 +169,26 @@ The compiler is an API:
 | Memory | Ownership with `borrow`/`inout`/`take`; second-class views; no lifetime annotations; no GC by default |
 | Errors | `Result` and `Option`; prefix `try`; no exceptions; panic for bugs |
 | Contracts | `requires`/`ensures`/`invariant`; runtime checked or SMT-proved subset; property tests |
-| Authority | Capability values; attenuation; policy; sandbox; no ambient fs/net/proc/env/clock/rng/spawn/args/stdin |
-| Concurrency | `Send`/`Sync`, structured scopes, pthread-backed native tasks, no safe detach; async with no borrow across `await` |
+| Authority | Capability values; attenuation; policy; sandbox; no ambient fs/mapping/net/proc/env/clock/rng/spawn/args/stdin/gpu |
+| Concurrency | `Send`/`Sync`, structured scopes, pthread-backed native tasks, no safe detach; foreign threads under native trust and TLS lifecycle; async with no borrow across `await` |
 | Modules | One file = one module; path-defined names; no re-exports or aliases; acyclic imports |
-| Build | Declarative manifest; no build scripts; deterministic lockfile and content hashes; LLVM/C/WASM backends; reproducible artifacts |
-| FFI | C ABI; C++/Rust shims; assembly modules; inline asm; explicit trust boundary |
+| Build | Declarative manifest; no build scripts; deterministic lockfile, ABI/runtime-profile declarations, content hashes, fast-math mode; LLVM/C/WASM/machine backends; reproducible artifacts |
+| FFI | C ABI profile; symbol versions; optional dynamic libraries; `foreign "intrinsic"` registry; C++/Rust shims; assembly modules; inline asm; explicit trust boundary and runtime profiles |
+| Numbers | `f32`/`f64` IEEE-754 default; explicit numeric conversions; opt-in `@fastmath`; endian-explicit raw memory; scalar reference `std.math`/`std.simd` |
 | Interop | `Proc`-governed calls to major language runtimes; source-first stdlib; explicit toolchain provenance |
 | Tooling | Stable JSON diagnostics, fixes, context, impact, valid-next, checkpoints, one verification gate |
 
 ## 3.8.1 Ecosystem and media
 
 The standard library is written in Cerulean, with foreign code limited to
-platform/runtime bindings. Applications call the broader ecosystem through
-two explicit paths: C ABI foreign modules for C/C++ shims, and `Proc`
-capability-governed process interoperability for the major language runtimes.
+platform/runtime bindings. Its math, SIMD, raw-memory, system, and GPU
+surfaces are specified library contracts rather than core syntax:
+`std.math` and `std.simd` have scalar Cerulean reference semantics, and
+`std.gpu` uses the `Gpu` capability with a CPU fallback. Applications call the
+broader ecosystem through two explicit paths: C ABI foreign modules for
+C/C++ shims, and `Proc` capability-governed process interoperability for the
+major language runtimes. GGUF, quantized formats, CUDA, and PTX are application
+or library concerns and are not part of the core language.
 The reference ecosystem profile includes a native Cerulean VLC-style media
 player whose playlist, transport, drawing, and test logic are Cerulean while
 a host codec engine supplies decoding. See

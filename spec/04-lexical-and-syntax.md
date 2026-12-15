@@ -62,13 +62,14 @@ Primitive type names and prelude names are reserved and cannot be shadowed.
 | Float | `1.0`, `1e9`, suffixes `f32`, `f64` |
 | Character | `'a'`, `'\n'`, `'\u{1F600}'` |
 | String | `"..."` with `\n`, `\t`, `\r`, `\\`, `\"`, `\0`, `\u{...}` |
-| Raw string | `r"..."`, no escapes, may not contain `"` |
+| Raw string | `r"..."`, no escapes, may span lines, may not contain `"` |
 | Interpolated string | `f"..."` with `{}` holes and `{{`/`}}` escapes |
 
 - Integer literals default to `i32`; float literals default to `f64`.
 - A literal is checked against its expected type. If the value does not fit, that is a compile error.
 - There are no implicit numeric conversions. `1u8 + 1u32` is a type error.
-- There are no multiline string literals in ordinary code. Use explicit joins or a foreign `code` block.
+- Ordinary `"..."` and interpolated `f"..."` strings are single-line. A newline in one is `E0004`. Use explicit joins, a multiline raw string, or a foreign `code` block.
+- A raw string `r"..."` may span multiple lines. Its content is the exact UTF-8 text between the opening `r"` and the first following `"`, which terminates it. There are no escapes; `"` cannot appear in the content. Line endings inside the literal are normalized: `\r\n` and lone `\r` become `\n`; all other bytes, including indentation and trailing spaces, are preserved. An unterminated raw string is `E0004`.
 - `Text` literals are UTF-8. `Bytes` literals use `Bytes.from_utf8("...")` or `b"..."`? v0.1 defines `b"..."` as a byte string with only ASCII and `\xNN` escapes.
 
 ## 4.5 Statements, blocks, delimiters
@@ -115,7 +116,7 @@ Properties:
 3. **No angle-bracket generics.** Type arguments use `[]`: `List[T]`, `Map[K, V]`. `<` and `>` are always comparison operators.
 4. **No generic turbofish.** Generic call arguments are inferred; there is no `::<T>` form.
 5. **No context-sensitive identifiers.** Keywords are reserved. The only contextual words are `include`, `link`, `code`, `end`, the language tags, the contract words `old`, `result`, `implies`, and `mut` after `static`/in raw-pointer types.
-6. **One raw lexical mode.** Inside `code LANG ... end LANG`, the body is raw text terminated by a line whose first non-space token is `end` followed by the same language tag. This mode is entered only by `code LANG` and is lexed locally.
+6. **One raw lexical mode.** Inside `code LANG ... end LANG`, the body is raw text terminated by a line whose first non-space token is `end` followed by the same language tag. This mode is entered only by `code LANG` and is lexed locally. Multiline raw string literals (`r"..."`) are ordinary literal tokens, not a raw lexical mode.
 7. **One declaration syntax per concept.** No alternate function, struct, enum, import, or match syntax.
 8. **One statement/expression parse.** The parser uses the context rules in §4.6.1; a block-like construct is either a statement or an expression, never both.
 
@@ -209,7 +210,7 @@ Rules:
 | `any` / unchecked casts | `unknown` plus checked narrowing; `as?` is checked; `as!` is unsafe. |
 | `++`, `--`, ternary `?:` | `+= 1`; `if` expressions. No side effects hidden inside expression forms. |
 | ASI / significant whitespace | Mandatory semicolons and braces; newlines never change meaning. |
-| Multiline string literals | Edit hazard; use explicit joins or an explicitly terminated `code` block. |
+| Multiline ordinary/interpolated strings | Edit hazard; use explicit joins, a multiline raw string `r"..."`, or an explicitly terminated `code` block. |
 | Mutable globals / top-level statements | No initialization-order bugs or hidden state. `static` is immutable; `static mut` is unsafe. |
 | Build scripts / arbitrary compile-time code | Supply-chain and determinism hazard; the manifest is declarative. |
 | Re-exports, barrel files, import aliases | One definition path per symbol; grep and impact analysis remain reliable. |
@@ -219,7 +220,7 @@ Rules:
 
 ## 4.9 Attributes
 
-Attributes are a closed set, not macros. An unknown attribute is an error. Attributes may appear before items and declarations.
+Attributes are a closed set, not macros. An unknown attribute is an error. Attributes may appear before the module declaration, items, and declarations. A module-level attribute applies to the module scope unless a narrower item attribute overrides it where the attribute permits nesting.
 
 | Attribute | Meaning |
 |---|---|
@@ -229,6 +230,7 @@ Attributes are a closed set, not macros. An unknown attribute is an error. Attri
 | `@no_alloc` | Function/module performs no heap allocation. |
 | `@no_panic` | Function/module cannot panic. |
 | `@pure` | No capabilities, unsafe, I/O, mutable global state, allocation, or panic. |
+| `@fastmath` | Opt into floating-point relaxations (FTZ/DAZ, FMA contraction, reassociation) for the annotated function or the module contents. Recorded in the build certificate and reports; not implied by `--release`. |
 | `@unchecked("reason")` | Contract checking may be elided; audited. |
 | `@inline`, `@cold` | Optimization hints. |
 | `@deprecated("message")` | Deprecation diagnostic at use sites. |
@@ -290,4 +292,4 @@ Rules:
 - The compiler maps foreign diagnostics to the raw block’s file/line offsets.
 - The block is not a string literal. It cannot be interpolated.
 
-This mode is intentionally narrow. There is no general heredoc or embedded language.
+This mode is intentionally narrow. There is no general heredoc or embedded language. Multiline raw string literals (§4.4) are tokens rather than raw lexical modes; `code LANG` remains restricted to foreign code blocks.

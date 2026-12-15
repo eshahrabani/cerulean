@@ -13,7 +13,7 @@ The normative grammar is [`grammar.ebnf`](grammar.ebnf). It is written in a pars
 - lowercase names are nonterminals;
 - `ident`, `int`, `float`, `string`, `char`, `raw-string`, `f-string`, and `raw-code` are lexical tokens.
 
-The grammar is a production reference, not an LR(1) claim. C-like block expressions require the contextual disambiguation rules in [`04-lexical-and-syntax.md`](04-lexical-and-syntax.md#461-statementexpression-disambiguation). The reference parser is a hand-written recursive-descent/Pratt parser. A parser generator may be used for analysis, but its conflicts are resolved by the normative disambiguation rules, not by ad hoc precedence hacks.
+The grammar is a production reference, not an LR(1) claim. C-like block expressions require the contextual disambiguation rules in [`04-lexical-and-syntax.md`](04-lexical-and-syntax.md#461-statementexpression-disambiguation). The reference parser is a hand-written recursive-descent/Pratt parser. A parser generator may be used for analysis, but its conflicts are resolved by the normative disambiguation rules, not by ad hoc precedence hacks. Module declarations may be preceded by closed-set attributes such as `@cfg` and `@fastmath`.
 
 ## A.2 Lexical tokens
 
@@ -24,8 +24,10 @@ The lexer:
 - recognizes integer/float literals with type suffixes;
 - recognizes `"..."`, `r"..."`, `f"..."`, and `'...'` literals;
 - recognizes `?.`, `??`, `..=`, `..`, `->`, `=>`, and the usual operators;
+- lexes `r"..."` as a raw string that may span lines and ends at the first following `"`; `\r\n` and lone `\r` inside the literal normalize to `\n`;
+- keeps ordinary `"..."` and `f"..."` strings single-line;
 - enters raw mode only after `code LANG` and exits at `end LANG`;
-- reports invalid UTF-8 and invalid escapes as `E0004`.
+- reports invalid UTF-8, invalid escapes, newlines in ordinary/interpolated strings, and unterminated literals as `E0004`.
 
 There is no automatic semicolon insertion and no significant whitespace. Newline is whitespace.
 
@@ -34,6 +36,8 @@ There is no automatic semicolon insertion and no significant whitespace. Newline
 `include`, `link`, `code`, `end`, and the language tags `C`, `C++`, `Rust`, `Asm` are contextual inside `foreign` blocks. `old`, `result`, and `implies` are contextual inside contract expressions. `mut` is contextual only in `static mut`. All other keywords are reserved globally.
 
 `C++` is a single language tag token inside `code`/`end`, not an expression operator.
+
+`"intrinsic"` is a foreign ABI tag, not a keyword or a `code` language tag. A `foreign "intrinsic"` block accepts only function signatures and resolves them against the target intrinsic registry defined in [`10-foreign-and-asm.md`](10-foreign-and-asm.md) §10.14.
 
 ## A.4 Expression precedence
 
@@ -89,7 +93,7 @@ An implementation claiming grammar conformance must:
 
 1. Implement the language defined by `grammar.ebnf` plus the disambiguation rules in §4.6.1.
 2. Produce exactly one CST for every accepted source; an ambiguity checker or differential fuzz test must find no two parses.
-3. Pass the parser golden tests for all primary forms, declarations, patterns, and raw blocks.
+3. Pass the parser golden tests for all primary forms, declarations, patterns, raw blocks, and single-line versus multiline raw strings, including CRLF normalization.
 4. Preserve comments and spans in the CST.
 5. Reject the deliberately absent forms in [`04-lexical-and-syntax.md`](04-lexical-and-syntax.md#48-deliberately-absent-features) with the catalogued errors.
 6. Parse all files in [`../examples/`](../examples/) or document why an example is illustrative rather than syntactic.

@@ -362,6 +362,28 @@ Every result should report:
 - ablations;
 - failures and exclusions;
 - threats to validity;
-- raw artifact links.
+- raw artifact links;
 
 The default is to publish the negative results too.
+
+### 13.11.1 Numeric, runtime, and accelerator reporting
+
+Any report making correctness, equivalence, or performance claims across
+backends, runtime profiles, or accelerators MUST publish:
+
+- target triple, target ABI profile, runtime profile (`freestanding` or `host`),
+  build profile, and active fast-math mode (`none`, `@fastmath`, or `--fast-math`);
+- accelerator device model and driver/runtime version when an accelerator is
+  used, and whether execution used the CPU fallback;
+- for cross-backend equivalence tests, the exact integer/bitwise comparison
+  results and the explicit absolute or relative tolerance for floating-point
+  values, plus the CPU/default-profile reference used;
+- whether the loaded dynamic libraries and versions were pinned, and any
+  optional library that was unavailable.
+
+Default-profile floating-point equality is checked under §5.9.2; NaN payloads
+are excluded from bitwise comparison unless the test explicitly targets bit
+preservation. The language does not promise bit-identical results between the
+default profile, `@fastmath`, and accelerator paths. A test that reports
+identical GPU and CPU results MUST measure and report them; it MUST NOT infer
+them from the absence of a mismatch.

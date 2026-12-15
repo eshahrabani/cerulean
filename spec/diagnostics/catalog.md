@@ -80,6 +80,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0214` | Tuple/array arity mismatch | Yes |
 | `E0215` | `Never` used as a value | No |
 | `E0216` | Nested or repeated optional-type suffix (`T??`) | Yes |
+| `E0217` | Invalid numeric or floating-point conversion | Yes |
 
 ## Ownership, moves, borrows, drops
 
@@ -146,6 +147,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0610` | Raw pointer dereference in safe code | Yes |
 | `E0611` | Foreign call in safe code | Yes |
 | `E0612` | Inline asm in safe code | Yes |
+| `E0613` | Intrinsic is undeclared, misplaced, or unavailable on the selected target | No |
 
 ## Concurrency and async
 
@@ -172,6 +174,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0807` | Foreign source/header changed without cache invalidation | Yes |
 | `E0808` | Policy/feature mismatch across target | No |
 | `E0809` | Construct is not supported by the selected backend | No |
+| `E0810` | Foreign module requires an incompatible or unavailable runtime/ABI profile | No |
 
 ## Agent trust protocol and verification integrity
 

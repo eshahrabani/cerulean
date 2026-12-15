@@ -28,7 +28,7 @@ or the infallible form:
 fn main(caps: Caps) { ... }
 ```
 
-`Caps` carries the explicit filesystem, network, process, environment, clock, randomness, spawn, argument, and stdin handles. There is no separate `argv` parameter and no ambient environment. A library has no `main`.
+`Caps` carries the explicit filesystem, network, process, environment, clock, randomness, spawn, argument, stdin, and accelerator/device handles. There is no separate `argv` parameter and no ambient environment. A library has no `main`.
 
 ## 9.2 Imports and visibility
 
@@ -76,7 +76,23 @@ trust = "sandbox"
 lang = "asm"
 sources = ["vendor/cpu/rdtsc.S"]
 target = "x86_64-unknown-linux-gnu"
+abi = "x86_64-unknown-linux-gnu"
+runtime = "freestanding"
 trust = "native"
+
+[foreign.cuda]
+lang = "abi"
+dynamic = true
+optional = true
+soname = "libcuda.so.1"
+abi = "x86_64-unknown-linux-gnu"
+runtime = "host"
+trust = "native"
+symbols = [
+  { name = "cuInit" },
+  { name = "cuDeviceGet" },
+  { name = "cuMemAlloc_v2" },
+]
 
 [policy]
 deny = ["net", "proc"]
@@ -91,7 +107,11 @@ debug = false
 Rules:
 
 - Dependencies declare a version and content hash. The lockfile records the exact resolved graph and hashes.
-- Foreign modules declare languages, sources, headers, include paths, link libraries, target, and trust mode. They are part of the build graph.
+- Foreign modules declare languages, sources, headers, include paths, logical link library names/sonames, target, ABI, runtime profile, optional/dynamic status, exact symbol requirements, and trust mode. They are part of the build graph.
+- Foreign `link` entries and dynamic library declarations MUST use logical library names or SONAMEs, never absolute host paths. A compiler that sees an absolute path in a manifest, foreign block, or lockfile reports `E0806` (or the target profile's equivalent invalid-manifest diagnostic).
+- A dynamic foreign library declaration MUST set `trust = "native"`; `optional = true` means an unavailable library or symbol is reported as a typed runtime result by the safe wrapper rather than causing a link failure. `runtime` selects `freestanding` or `host`; when omitted, the target profile's published default applies. A foreign module requiring a runtime service unavailable in the selected profile is rejected with `E0810` before code generation.
+- Exact symbol names and symbol versions are declarative. A declaration MUST NOT rely on a toolchain or loader silently substituting a legacy alias for a versioned symbol (for example `cuMemAlloc` for `cuMemAlloc_v2`).
+- A precompiled or dynamically loaded foreign library uses `lang = "abi"` (no foreign source compilation) and declares its ABI profile, SONAME, trust, runtime profile, and required symbols. It is a native trust boundary and is audited like compiled native foreign code.
 - No dependency or foreign module may execute an arbitrary build script. Compilers are invoked with declarative source lists and pinned flags.
 - Features are declared in the manifest and are the only values available to `@cfg(feature = "...")`. There are no ambient environment-variable features.
 - `ceru vendor` creates an offline, read-only dependency tree. Builds never fetch from the network.
@@ -140,7 +160,7 @@ hash = "sha256:..."
 A build is a pure function of:
 
 ```
-(source files, lockfile, toolchain versions, target triple, profile, policy)
+(source files, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, policy)
 ```
 
 There is no network access, wall-clock time, random seed, locale, hostname, or absolute path in the output. The compiler:
@@ -151,7 +171,9 @@ There is no network access, wall-clock time, random seed, locale, hostname, or a
 - pins foreign compiler versions and flags;
 - records `SOURCE_DATE_EPOCH` for archive metadata;
 - caches by content hash, not timestamps;
-- includes capability and foreign trust decisions in the build certificate.
+- includes capability and foreign trust decisions, runtime profile, declared ABI/symbol/SONAME requirements, intrinsic inventory, and active fast-math mode in the build certificate.
+
+Runtime-loaded system libraries and JIT compilers are outside the build artifact's byte identity. Their declared SONAME/ABI requirements are in the build certificate; execution, verification, and benchmark reports record the actually loaded runtime/driver version when available (§13.11).
 
 `ceru build --repro` builds twice and compares hashes. `ceru verify` fails if the build is non-reproducible under the declared environment. Platform linkers may need a deterministic mode; the language does not accept “works on my machine” as a build model.
 
@@ -185,6 +207,7 @@ A backend that silently drops a safety check is non-conforming.
 - **WASM** is the sandbox backend for untrusted foreign modules and portable plugins.
 - Initial targets: `x86_64`, `aarch64`, `wasm32`. More targets may be added with `@cfg` and ABI manifests.
 - Cross-compilation uses the target triple and target-specific `@cfg`. Foreign toolchains must be pinned per target.
+- Every backend/profile MUST publish a support matrix covering target ABI profile, supported runtime profiles (`freestanding`/`host`), intrinsics and target predicates, floating-point width and fast-math support, foreign/dynamic loading, TLS/threads, SIMD, and accelerator/GPU support. Unsupported constructs MUST fail with catalogued diagnostics (`E0809`, `E0613`, or `E0810` as applicable); a backend MUST NOT silently widen `f32`, omit an unsafe check, or ignore an unsupported foreign runtime requirement.
 - Debug info maps Cerulean source and foreign `code` blocks. Foreign diagnostics map to the raw block’s file/line offsets.
 
 ### 9.6.1 WASM profile
@@ -200,7 +223,7 @@ subset:
   `env.ceru_print_i64(i64)`, and `env.ceru_print_f64(f64)`;
 - exported `main` plus primitive-signature public functions and `memory`.
 
-The module has no ambient filesystem, network, process, or clock authority.
+The module has no ambient filesystem or file-mapping, network, process, clock, or accelerator/device authority.
 Unsupported constructs (structs, enums, closures, foreign blocks, async, and
 unlowered collection operations) MUST produce `E0809`; a backend MUST NOT
 silently omit a value or check. `ceru run --backend wasm` supplies the host

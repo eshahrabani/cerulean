@@ -142,6 +142,7 @@ impl Drop for FileHandle {
 - A panic inside `Drop` aborts the process. `@no_panic` checks for this.
 - Moves transfer drop responsibility. A moved-from place is not dropped.
 - FFI resources are wrapped in owned types with `Drop`; the unsafe close call has a mandatory reason.
+- `Mapping` is an owned read-only file mapping. Its `Drop` unmaps it exactly once. A `ByteView` returned by `mapping.view()` is valid only for the dynamic extent of the call or expression that requested it; it cannot be stored, returned, or captured, and no callee may retain its pointer after return.
 - `Rc`/`Arc` cycles are not collected. Use `Weak` or arena ownership; the standard library documents the cycle policy.
 
 ## 6.6 Unsafe
@@ -157,15 +158,27 @@ unsafe "mmap returns a page-aligned mapping of at least `len` bytes; no other al
 
 Unsafe permits only these operations:
 
-- raw-pointer dereference, arithmetic, and casts;
-- calls to foreign functions and `unsafe fn`;
+- raw-pointer dereference, byte offset/arithmetic, address conversion, and casts;
+- calls to foreign functions, compiler/runtime intrinsics declared with `foreign "intrinsic"`, and `unsafe fn`;
 - inline assembly;
 - unchecked casts `as!`, `transmute`, and `assume`;
 - uninitialized memory and `static mut` access;
 - detaching a task or otherwise escaping structured concurrency;
-- reading/writing memory not owned by a safe type.
+- reading/writing memory not owned by a safe type;
+- invoking an OS/driver/host-runtime operation through an unsafe library binding.
 
 Unsafe does **not** disable type checking, ownership checking, capability checking, or contract checking. It adds operations; it does not turn off the language. A safe wrapper around unsafe code must state and enforce its contracts in Cerulean.
+
+A raw pointer or register intrinsic carries explicit preconditions:
+
+- a non-null pointer is valid and non-null unless the unsafe contract states a nullable representation and checks it before use;
+- an access is aligned to `align_of[T]()` unless the operation is explicitly unaligned;
+- the pointed allocation is live and large enough for every byte read or written;
+- reads observe initialized bytes; writes do not violate aliasing or uniqueness requirements;
+- pointer provenance is preserved; integer arithmetic does not fabricate a pointer outside its allocation, and a one-past-the-end pointer may not be dereferenced;
+- `ByteView` pointers are valid only for their call extent and are never retained by the callee.
+
+`Mapping` creation is a safe `Fs` operation. Raw `mmap`/driver loading/file-descriptor operations are not ambient safe primitives; they are implementation intrinsics or native foreign calls wrapped by `std.raw`, `std.sys`, or `std.gpu` behind the contracts above.
 
 `ceru audit` produces:
 
@@ -203,16 +216,20 @@ ownership semantics.
 
 Data-race freedom follows from ownership plus `Send`/`Sync` plus structured scopes: safe code cannot share a mutable place across threads without a synchronization type, and cannot detach a task that borrows a place.
 
+### 6.7.2 Foreign threads and TLS
+
+A native foreign library may create threads outside `Spawn`. This is allowed only for a foreign module declared `trust = "native"` and is recorded by `ceru audit` together with its runtime profile. Foreign threads are not Cerulean tasks: they cannot access borrowed Cerulean places, and callbacks from them into Cerulean MUST use an `extern "C"` ABI, obey the same ownership and synchronization rules, and enter through an audited unsafe wrapper. The selected runtime profile MUST initialize TLS for those threads and MUST preserve process-wide exit semantics (Appendix D), so that terminating the program does not leave unmanaged native threads keeping the process alive.
+
 ## 6.8 Memory-safety theorem
 
-For safe Cerulean—no `unsafe` blocks, no foreign calls, no inline asm, no `static mut`—the following hold:
+For safe Cerulean—no `unsafe` blocks, no foreign or intrinsic calls, no inline asm, no `static mut`—the following hold:
 
 1. No use-after-free, double-free, or use-after-move.
 2. No dangling borrow: every view’s extent is contained in the owner’s lifetime.
 3. No mutable aliasing: an exclusive borrow excludes all other borrows.
 4. `Drop` runs exactly once for every owned value.
 5. No data races: shared mutable state requires a synchronization primitive, and structured tasks cannot outlive borrowed state.
-6. No out-of-bounds indexing, null dereference, or unchecked numeric conversion.
+6. No out-of-bounds indexing, null dereference, raw-pointer dereference, or unchecked numeric conversion.
 
 The theorem is conditional on unsafe code satisfying its stated contracts and on foreign code satisfying the ABI and safety manifest. Those are trust boundaries, not proofs.
 

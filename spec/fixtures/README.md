@@ -4,8 +4,11 @@ These documents are minimal conformance fixtures for the normative schemas.
 
 | File | Validates against |
 |---|---|
+| `e0217.json` | `../diagnostics.schema.json` |
 | `e0305.json` | `../diagnostics.schema.json` |
+| `e0613.json` | `../diagnostics.schema.json` |
 | `e0809.json` | `../diagnostics.schema.json` |
+| `e0810.json` | `../diagnostics.schema.json` |
 | `diagnostics-empty.json` | `../diagnostics.schema.json` |
 | `verify-minimal.json` | `../verify.schema.json` |
 | `identity-minimal.json` | `../identity.schema.json` |

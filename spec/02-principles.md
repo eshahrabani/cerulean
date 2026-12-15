@@ -34,7 +34,7 @@ Rationale: interfaces are what agents read and call. Hiding them behind inferenc
 A function should be understandable from its signature, body, and imports.
 
 - No lifetime annotations, no returned borrows, no borrowed struct fields.
-- No ambient filesystem, network, process, environment, clock, randomness, spawn, argument, or stdin authority.
+- No ambient filesystem or file-mapping, network, process, environment, clock, randomness, spawn, argument, stdin, or accelerator/device authority; dynamic native loading is a declared trust boundary.
 - No mutable globals; `static` is immutable, `static mut` is unsafe.
 - No re-exports, barrel files, import aliases, or symbol imports.
 - One file = one module; the module path is the file path.
@@ -61,11 +61,11 @@ Rationale: human review does not scale to agent-generated volume, and agents are
 
 External authority is not ambient. It is passed as unforgeable capability values.
 
-- Filesystem, network, process, environment, clock, randomness, and spawn authority are capabilities.
+- Filesystem and file-mapping, network, process, environment, clock, randomness, spawn, and accelerator/device authority are capabilities.
 - `main` receives a `Caps` bundle; functions receive only the capabilities they need.
 - Capabilities can be attenuated but not widened.
 - Tests receive fakes, not the real world.
-- Policy can deny capabilities before execution.
+- Policy can deny capabilities and native foreign modules before execution.
 - Native foreign code is outside static capability confinement and must be explicitly trusted or sandboxed.
 
 Rationale: agent-generated code is untrusted code. The safest default is least authority, and the language should make least authority the path of least resistance.
@@ -92,7 +92,8 @@ Foreign code is compiled as a foreign island behind a C ABI and an explicit safe
 - Assembly exposes C ABI symbols; inline asm is a local unsafe expression.
 - No C++ exceptions or Rust panics cross the boundary.
 - Native foreign code is a trust boundary; sandboxed WASM is the default for untrusted foreign code.
-- Foreign declarations are unsafe to call; safe wrappers are written in Cerulean with contracts.
+- Foreign declarations and compiler intrinsics are unsafe to call; safe wrappers are written in Cerulean with contracts and translate raw errors into `Result`.
+- The target C ABI, symbol names and versions, runtime profile (`freestanding` or `host`), and optional dynamic-library requirements are explicit in the manifest and build certificate.
 
 Rationale: “seamless” interop imports the other language’s complexity. Cerulean keeps its semantics intact and makes the boundary auditable.
 

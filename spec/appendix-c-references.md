@@ -29,3 +29,6 @@ These sources informed the design. They are informative; the normative rules are
 25. Pony Language, *Reference capabilities*. [ponylang.io](https://www.ponylang.io/)
 26. Koka Language, *Effect types*. [koka-lang.github.io](https://koka-lang.github.io/)
 27. Unison Language, *Content-addressed code*. [unison-lang.org](https://www.unison-lang.org/)
+28. IEEE, *IEEE Standard for Floating-Point Arithmetic (IEEE 754-2019)*. [IEEE](https://standards.ieee.org/ieee/754/6210/)
+29. System V Application Binary Interface, *AMD64 Architecture Processor Supplement*. [refspecs.linuxfoundation.org](https://refspecs.linuxfoundation.org/elf/x86_64-abi-0.99.pdf)
+30. NVIDIA, *CUDA Driver API* (dynamic library, symbol-version, and driver-context reference for platform bindings). [docs.nvidia.com](https://docs.nvidia.com/cuda/cuda-driver-api/)

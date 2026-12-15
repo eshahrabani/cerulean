@@ -5,7 +5,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 ## Normative language
 
 - **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as in RFC 2119.
-- A **safe program** is one containing no `unsafe` block, no foreign call, no inline asm, and no `static mut` access.
+- A **safe program** is one containing no `unsafe` block, no foreign or intrinsic call, no inline asm, and no `static mut` access.
 - A **conforming implementation** is defined in [`CONFORMANCE.md`](CONFORMANCE.md). An implementation may be partial, but it must not claim conformance for a level it does not pass.
 
 ## Reading order
@@ -34,6 +34,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 | [Appendix A — Grammar](appendix-a-grammar.md) | How to read the normative grammar and precedence |
 | [Appendix B — Diagnostics](appendix-b-diagnostics.md) | Diagnostic schema, code ranges, fixes |
 | [Appendix C — References](appendix-c-references.md) | Research and prior art |
+| [Appendix D — ABI and runtime profiles](appendix-d-abi-and-runtime.md) | Target C ABI, symbol versions, optional dynamic libraries, `freestanding`/`host` runtime profiles, foreign-thread lifecycle |
 
 ## Normative artifacts
 
@@ -49,6 +50,7 @@ These files are part of the specification, not generated documentation:
 - [`diagnostics/catalog.md`](diagnostics/catalog.md) — stable diagnostic codes and their meanings.
 - [`fixtures/`](fixtures/) — schema and diagnostic fixtures used by conformance tests.
 - [`CONFORMANCE.md`](CONFORMANCE.md) — conformance levels and required test categories.
+- [`appendix-d-abi-and-runtime.md`](appendix-d-abi-and-runtime.md) — normative ABI/runtime profiles referenced by foreign declarations, intrinsics, and build certificates.
 
 ## Performance and benchmark artifacts
 
@@ -77,6 +79,9 @@ the specification.
 - A **view** is a second-class shared borrow created by `&place`. Views cannot be named in type syntax, stored in fields, returned, or captured by escaping closures.
 - A **capability** is an unforgeable value that grants authority over an external resource.
 - A **foreign island** is a `foreign` block containing declarations and/or explicitly terminated `code LANG ... end LANG` source.
+- A **compiler/runtime intrinsic** is an implementation-provided operation declared in a `foreign "intrinsic"` block and resolved through the target intrinsic registry (§10.14). There is no ambient `Raw` namespace.
+- An **ABI profile** is the target-specific calling convention, argument/return classification, stack alignment, symbol naming, and dynamic-library contract (Appendix D).
+- A **runtime profile** is `freestanding` (no host C runtime assumed) or `host` (host loader, TLS, constructors/destructors, host threads, and process-wide exit are available) (Appendix D).
 - **Canonical form** is the output of `ceru fmt`. `ceru verify` requires canonical form.
 
 ## Versioning
@@ -99,3 +104,17 @@ Every normative change must include:
 6. **Falsification** — how the change could be shown to be wrong.
 
 The default is to reject features that add hidden context, non-local inference, a second syntax for the same meaning, or unchecked escape hatches.
+
+## Normative change record — runtime, ABI, numerics, and intrinsics (2026-12)
+
+**Problem statement.** Building a pure-Cerulean GGUF/Qwen4 inference engine with optional CUDA acceleration exposed normative gaps: an undeclared ambient `Raw` namespace bypassed `unsafe` and capabilities; the spec assumed ambient C ABI support without defining argument marshalling, symbol versions, optional dynamic libraries, or host-runtime/TLS/thread lifecycle; `f32` could be silently widened and lossy numeric casts were unregulated; acceleration and math needed explicit library and determinism boundaries; and raw data embedding lacked a usable multiline representation.
+
+**Decision.** Add the smallest rules that close those gaps: declared `foreign "intrinsic"` intrinsics + shared registry and unsafe/Result boundaries; `Fs` mapping and `Gpu` capability/authority; typed pointer/`ByteView`/`Mapping` and endian-explicit memory; Appendix D target ABI/runtime profiles, symbol versions, logical library names, and optional dynamic libraries; default IEEE-754 `f32`/`f64` semantics, explicit conversion methods, opt-in `@fastmath`, and `std.math` accuracy contracts; multiline raw strings with LF normalization; library boundaries for math/SIMD/GPU/model formats; and backend/profile support matrices with catalogued diagnostics.
+
+**Evidence.** The implementation exercised the gaps directly: hundreds of `Raw.*` call sites across 28 undeclared methods, foreign calls without `unsafe` wrappers, an absolute CUDA `link` path, `cuMemAlloc`/`cuMemAlloc_v2` version ambiguity, foreign calls with more than six arguments, glibc TLS/rseq/`init_array`/`exit_group` dependencies for a dynamically loaded driver, `f32` lowered through `f64`, non-lossless casts used in numeric loops, PTX embedding requiring escaped concatenation, and GPU/CPU logits differing by about `1e-5` while greedy continuations matched.
+
+**Artifact updates.** Updated `00`, `02`, `03`, `04`, `05`, `06`, `07`, `08`, `09`, `10`, `11`, `12`, `13`, `16`, `17`, `grammar.ebnf`, Appendices A–D, `CONFORMANCE.md`, diagnostic catalog/fixtures, and the fixture conformance test. Added three stable diagnostic codes: `E0217`, `E0613`, and `E0810`.
+
+**Compatibility.** Before v0.1 freeze this is a normative tightening: `Raw.*` is no longer portable or ambient; old code must import a declared intrinsic wrapper and use `unsafe`; absolute host paths, lossy `as` conversions, implicit `f32` widening, and unprofiled host/dynamic foreign dependencies become errors or declared-profile requirements. `Caps` gains `gpu`; runtime profiles and ABI declarations are additive manifest metadata with target-profile defaults. Multiline `r"..."` is additive to the existing raw-string token; `@fastmath` is opt-in and never implied by `--release`.
+
+**Falsification.** These rules are falsified if any safe program can open/map files, load native code, access a device, call a foreign/intrinsic operation, dereference a raw pointer, or perform an unchecked numeric conversion without the required capability/`unsafe` boundary; if a backend silently widens `f32`, substitutes a symbol alias, accepts an unsupported intrinsic/runtime profile, or reports such code as conforming safe code; if `freestanding` silently relies on host libc/TLS/threads; if default floating-point arithmetic violates §5.9.2; or if a fixture/catalog entry or conformance test in the updated artifacts fails.

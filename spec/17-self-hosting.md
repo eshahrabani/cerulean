@@ -40,13 +40,20 @@ following hold.
    checks, and code generator are implemented in Cerulean source. Small
    platform bindings may use documented foreign islands; the reference
    bootstrap compiler uses only the language and its standard library.
-2. **Declared subset.** The implementation publishes the bootstrap subset and
-   the unsupported constructs. Unsupported constructs MUST fail with a
-   catalogued diagnostic; the reference bootstrap profile uses `E0809`
-   (`Construct is not supported by the selected backend`) for forms the
-   selected backend cannot execute. The reference profile accepts C and C++
-   foreign blocks; it rejects foreign Rust/assembly execution, inline
-   assembly, and `async`.
+2. **Declared subset.** The implementation publishes the bootstrap subset, the
+   unsupported constructs, and a backend/profile support matrix covering target
+   ABI profile, runtime profiles (`freestanding`/`host`), intrinsics and the
+   intrinsic registry, floating-point width/fast-math behavior, foreign
+   ABI/symbol/dynamic-loading support, TLS/threads, SIMD, and accelerator/GPU
+   support. Unsupported constructs MUST fail with catalogued diagnostics using
+   `E0809` (backend unsupported), `E0613` (intrinsic), or `E0810` (runtime/ABI
+   incompatibility) as applicable; a backend MUST NOT silently widen `f32`,
+   accept an intrinsic it cannot implement, or ignore a runtime-profile
+   mismatch. A profile that does not enforce a mandatory unsafe or capability
+   check MUST declare that unchecked area and MUST NOT report affected code as
+   conforming safe code. The reference profile accepts C and C++ foreign blocks
+   subject to its published runtime profile; it rejects foreign Rust/assembly
+   execution, inline assembly, and `async`.
 3. **Fixpoint evidence.** Stage 0 MUST build stage 1 from the published
    sources. Stage 1 MUST build stage 2 from the same sources. The generated
    C/IR text for stage 1 and stage 2 MUST be byte-identical. If the final
@@ -62,11 +69,15 @@ following hold.
    conditions, missing fields, and non-exhaustive matches. Each MUST fail with
    the catalogued code and meaning from `diagnostics/catalog.md`.
 6. **Departures declared.** The implementation MUST state which semantic
-   checks are not performed by the bootstrap stage. The reference bootstrap
-   checker does not claim ownership, capability, contract-purity, or interface
-   conformance; those remain the reference implementation's responsibility.
-   A bootstrap compiler MUST NOT claim a conformance level whose checks it does
-   not perform.
+   checks are not performed by the bootstrap stage, including any unchecked
+   unsafe/foreign/intrinsic boundary, capability flow, ownership, contract
+   purity, interface conformance, floating-point width, or runtime-profile
+   behavior. The reference bootstrap checker does not claim ownership,
+   capability, or contract-purity conformance; those remain the reference
+   implementation's responsibility. A bootstrap compiler MUST NOT claim a
+   conformance level whose checks it does not perform, and it MUST reject or
+   explicitly mark as outside the safe subset any foreign/intrinsic operation
+   accepted outside an `unsafe` block.
 7. **Bounded output.** Diagnostic collection MUST be bounded, and every parser
    loop MUST make progress or terminate. A compiler that can emit an unbounded
    diagnostic or print stream on malformed input does not satisfy the profile.
@@ -111,9 +122,15 @@ parameter types, and return types, and validates generic bound names and calls t
 parsed but not evaluated by the bootstrap backend. Contract purity, boolean
 contract types, and `old` placement are checked.
 
-The emitted C links the checked-in dynamic runtime in
-`runtime/`. The runtime therefore remains part of the trust base:
-a change to the runtime requires a new bootstrap fixpoint run.
+The reference bootstrap compiler publishes its active backend, target ABI
+profile, runtime profile, and intrinsic registry as declared build inputs. The
+checked-in v0.1 reference fixpoint uses the direct C-free x86-64 machine-code
+backend; retained LLVM/C paths and any host-runtime use are separate declared
+backend profiles and do not silently change the fixpoint profile. Any checked-in
+runtime used by a stage is part of the trust base: a change to that runtime
+requires a new bootstrap fixpoint run. The B0 profile MUST NOT claim support for
+C++/Rust/asm execution, host dynamic loading, TLS, foreign threads, or an
+intrinsic absent from its published registry.
 
 ## 17.5 Evidence
 
@@ -121,22 +138,21 @@ The reference implementation publishes:
 
 ```bash
 bootstrap/bootstrap.sh
-python3 -m unittest discover -s legacy/compiler/tests -p test_bootstrap.py -v
+python3 -m unittest discover -s tests -p 'test_selfhost.py' -v
 ```
 
 The script builds stage 0 with the reference implementation, checks stage 0 on
 its own sources, builds stage 1, checks stage 1 on its own sources, builds
-stage 2, compares `build/bootstrap/stage1.c` with `build/bootstrap/stage2.c`,
-runs the feature fixture with stage 2, and asserts the negative fixtures fail
-with catalogued codes. The checked-in test file performs the same fixpoint and
-fixture checks under a 2 GiB address-space limit.
+stage 2, compares the stage artifacts according to §17.3 item 3, runs the
+feature fixture with stage 2, and asserts the negative fixtures fail with
+catalogued codes. The checked-in test file performs the same fixpoint, profile,
+and fixture checks under its declared resource limits.
 
-At the time of writing the generated C for the 14-module, 429-function
-bootstrap including `std.collections`, `std.path`, `std.text`, and `std.json` is 1,401,078
-bytes; stage 1 and stage 2 produced identical bytes. Peak resident memory for
-checking is approximately 0.8 GiB and for C emission approximately 1.3 GiB in
-the development environment. These numbers are informative measurements, not
-conformance thresholds.
+The reference implementation publishes its current module/function counts,
+artifact sizes, byte comparison, and SHA-256 hashes in
+[`../bootstrap/fixpoint.md`](../bootstrap/fixpoint.md). Those values are
+informative measurements, not conformance thresholds. Peak memory bounds and
+the active backend/profile are published with the profile evidence.
 
 The compiler benchmark suite in `benchmark/compiler/` publishes schema-validated
 measurements for checking, emitting, checking the examples tree, building the
@@ -164,8 +180,11 @@ LLVM target.
   implementation actually passes. It is not implied by, and does not imply,
   full conformance.
 - A bootstrap compiler that relies on a checked-in runtime must treat the
-  runtime as part of its build inputs; changing the runtime invalidates the
-  fixpoint evidence.
+  runtime, target ABI profile, runtime profile, and intrinsic registry as part
+  of its build inputs; changing any of them invalidates the fixpoint evidence.
+- Declaring a new backend profile, host dynamic-library support, TLS/thread
+  support, or accelerator/GPU support requires publishing its support matrix
+  and conformance evidence; it does not implicitly expand the B0 claim.
 
 ## 17.7 Falsification
 
@@ -176,6 +195,8 @@ The profile is falsified by any of the following:
 - the published generated C/IR differs between stage 1 and stage 2;
 - a stage-2-compiled corpus program produces the wrong output or crashes;
 - a negative fixture exits successfully;
-- a negative fixture reports a code whose catalog meaning does not match the
-  failure;
+- a negative fixture reports a code whose catalog meaning does not match the failure;
+- an unsupported intrinsic, `f32` width requirement, or runtime-profile/ABI mismatch is accepted or silently lowered instead of producing `E0613`/`E0809`/`E0810`;
+- a foreign or intrinsic operation outside `unsafe` is accepted and reported as conforming safe code;
+- the published backend/profile support matrix disagrees with observable compilation results.
 - a malformed input causes unbounded diagnostics or a non-terminating parser.

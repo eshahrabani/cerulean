@@ -1,0 +1,27 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": false,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [
+    {
+      "code": "E0217",
+      "severity": "error",
+      "category": "types.numeric_conversion",
+      "message": "lossy numeric conversion requires an explicit conversion method",
+      "primary": {
+        "file": "src/main.ceru",
+        "start": 0,
+        "end": 1
+      },
+      "labels": [],
+      "rule": "types.numeric_conversion",
+      "fixes": [],
+      "docs": "ceru://diagnostics/E0217"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0
+  }
+}

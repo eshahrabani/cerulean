@@ -1,0 +1,27 @@
+{
+  "schema": "cerulean.diagnostics.v1",
+  "ok": false,
+  "toolchain": "cerulean 0.1.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "diagnostics": [
+    {
+      "code": "E0613",
+      "severity": "error",
+      "category": "ffi.intrinsic",
+      "message": "intrinsic `raw.load_u32_le` is not registered for the selected target",
+      "primary": {
+        "file": "src/main.ceru",
+        "start": 0,
+        "end": 1
+      },
+      "labels": [],
+      "rule": "ffi.intrinsic",
+      "fixes": [],
+      "docs": "ceru://diagnostics/E0613"
+    }
+  ],
+  "summary": {
+    "errors": 1,
+    "warnings": 0
+  }
+}

@@ -28,6 +28,8 @@ Rules:
 - `??` coalesces `Option`; `?.` short-circuits optional chains.
 - `unwrap()` and `expect("...")` panic and are discouraged in library code; `@no_panic` rejects them.
 - `panic("...")` is for violated invariants, not user input. It unwinds by default. Unwinding across an FFI boundary is rejected and converted to an abort or an error at the shim.
+- Safe wrappers over `std.raw`, `std.sys`, or native platform bindings MUST translate raw syscall/errno/status values into a typed `Result[T, E]`. Exposing a bare sentinel status or raw negative error code from a safe API is an error.
+- Process termination is not a safe library primitive. Programs terminate by returning from `main`, panicking, aborting, or calling an audited unsafe `std.process.exit` wrapper; there is no ambient `Raw.exit`.
 - There is no `catch` and no exception type.
 
 ## 7.2 Contracts
@@ -112,7 +114,7 @@ Rules:
 - The test runner derives generators for primitives, structs, enums, lists, maps, options, and tuples. Custom generators implement `Gen[T]`.
 - `assume` constraints generated inputs; it is not a runtime assertion.
 - Property tests shrink failing inputs and print a minimal counterexample plus the seed.
-- Tests are deterministic by default. Time, randomness, filesystem, network, processes, environment, arguments, and stdin are capabilities; tests receive fakes such as `FakeFs`, `FakeClock`, `FakeRng`, `FakeArgs`, and `FakeStdin`.
+- Tests are deterministic by default. Time, randomness, filesystem/memory mapping, network, processes, environment, arguments, stdin, and accelerator/device access are capabilities; tests receive fakes such as `FakeFs`, `FakeGpu`, `FakeClock`, `FakeRng`, `FakeArgs`, and `FakeStdin`.
 - There is no ambient I/O in tests.
 - There is no mocking framework. A fake is a real implementation of a capability interface with explicit behavior. Agents are good at writing fakes; mocks encode call assumptions and age badly.
 - `ceru test --coverage` reports line and branch coverage.
@@ -149,9 +151,10 @@ It returns one exit code and one JSON document. `ceru run` and `ceru test` perfo
 `ceru verify --certificate out.json` emits a proof-carrying build record:
 
 - source hashes;
-- toolchain and target;
+- toolchain, target, runtime profile, and declared ABI profile;
 - capability graph;
-- unsafe/foreign/asm inventory;
+- unsafe/foreign/intrinsic/asm inventory, including foreign symbol requirements, declared dynamic libraries/sonames, and runtime profile requirements;
+- active fast-math mode;
 - contract results;
 - test results and seeds;
 - policy status;
@@ -169,7 +172,8 @@ Agents can attach the certificate to a pull request; reviewers can verify it wit
 | Allocation fails | Runtime abort or a profile-selected `Result` at explicit `try_alloc` boundaries |
 | Arithmetic overflow | Panic in safe code; `checked_*`, `wrapping_*`, or `saturating_*` for explicit behavior |
 | Index out of bounds | Panic; `get` returns `Option` |
-| Foreign code fails | Error code from the shim |
+| Foreign code fails | Error code from the shim, converted to a typed `Result` by the safe wrapper |
+| Low-level OS/intrinsic operation fails | Typed `Result` from the safe library wrapper; raw errno/status values stay inside the unsafe layer |
 | Foreign code unwinds | Converted to abort/error at the boundary; unwinding across C is rejected |
 | Task panics | `TaskError.Panic` from `join` |
 | Contract violation | `ContractViolation` panic with clause and values |
