@@ -169,11 +169,14 @@ Safety checks must be optimizable:
 A safety feature that makes the language unusable for systems programming is not acceptable. A performance feature that silently weakens safety is also not acceptable. The escape hatch is explicit and audited.
 
 Performance requirements are falsifiable. The reference LLVM pipeline is
-measured by the legacy cross-language suite; the self-hosted bootstrap C
-backend is measured by the major-language comparative profile. The latter
-currently reports roughly 28–34x slower geometric-mean runtime than Rust,
-C++, C, and Go. That is a known implementation gap, not a satisfied requirement
-or a reason to weaken the safety rules. Closing it is an implementation
-obligation (typed/LLVM code generation, fast paths, and escape hatches for
-measured hot paths), and the result MUST be republished, including negative
-results.
+measured by the legacy cross-language suite (checked-in result: 0.942x best
+C/Rust, interval [0.795, 1.073]); the self-hosted bootstrap backends are
+measured by the major-language comparative profile. Its checked-in records
+show the C backend roughly 28–34x slower than Rust, C++, C, and Go on the
+geometric mean (2026-12-04) and the optimized LLVM backend 1.37x slower than the
+per-workload best of C/C++/Rust (2026-12-07); the current default machine
+backend has no checked-in cross-language report yet. That is a known
+implementation gap, not a satisfied requirement or a reason to weaken the
+safety rules. Closing it is an implementation obligation (typed/native code
+generation, fast paths, and escape hatches for measured hot paths), and the
+result MUST be republished, including negative results.

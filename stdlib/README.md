@@ -1,8 +1,8 @@
 # Cerulean source standard library
 
-This tree contains the source standard library shipped with the reference
-implementation. Modules are ordinary Cerulean sources rooted under
-`stdlib/src/`; a program imports them by module path:
+This tree contains the source standard library shipped with the self-hosted
+compiler and the retained legacy compiler. Modules are ordinary Cerulean
+sources rooted under `stdlib/src/`; a program imports them by module path:
 
 ```cerulean
 import std.math;
@@ -24,7 +24,7 @@ libraries, or native runtime bindings in this tree.
 | `std.core` | ordering, min/max/clamp, signs, range helpers |
 | `std.math` | constants and pure-Cerulean sqrt/pow/trig/exp/log/rounding |
 | `std.text` | join, repeat, trim, replace, split helpers, integer parsing, padding |
-| `std.collections` | slice/List helpers, sums, extrema, reverse, fill |
+| `std.collections` | slice/List/Map helpers, sums, extrema, reverse, fill |
 | `std.sort` | insertion sort for `i64`, `i32`, and `Text`, binary search, sorted checks |
 | `std.encoding` | hex encode/decode and padded base64 encoding |
 | `std.path` | join, basename, dirname, stem, extension, separator normalization |
@@ -44,14 +44,20 @@ libraries, or native runtime bindings in this tree.
 | `std.testing` | small assertion helpers |
 | `std.gui` | pure software raster canvas, drawing primitives, PNG writer, and headless event/handle helpers |
 
-## Native capabilities
+The 2026-12 specification also names `std.simd`, `std.sys`/`std.raw`, and
+`std.gpu` as library profiles; they are not yet present as source modules under
+this tree.
 
-The self-hosted machine runtime implements `Fs`, `Net`, `Args`, `Clock`, `Rng`,
-`Env`, `Stdin`, `Proc`, and `Spawn` with direct Linux syscalls and no C
+## Runtime capabilities
+
+The self-hosted C-free machine runtime implements `Fs`, `Net`, `Args`, `Clock`,
+`Rng`, `Env`, `Stdin`, `Proc`, and `Spawn` with direct Linux syscalls and no C
 runtime. `std.net` exposes TCP connect/listen and connection read/write/close;
 `std.http.fetch` performs an HTTP/1.1 request through the capability. The
-interpreter implements the same `Net` surface; `Proc` remains
-interpreter-only-unavailable as documented by the reference implementation.
+retained legacy interpreter provides `Fs`, `Net`, `Clock`, `Rng`, `Env`,
+`Args`, and `Stdin`; its `Proc` returns an explicit error. The legacy native C
+and LLVM runtimes implement `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`,
+`Stdin`, and `Proc`. Fake capability handles are interpreter-only.
 
 `std.math` implements its algorithms directly in Cerulean; `std.gui` renders
 to an in-memory software canvas and writes indexed PNG files through the `Fs`
@@ -61,6 +67,8 @@ library, package manager, or registry is required.
 
 ## Platform requirements
 
-Only the host operating system and toolchain needed to build and run Cerulean
-programs are required. The checked-in `tests/fixtures/media/` WAV/OGG/MP4 files
+On x86-64 Linux, the default C-free machine backend needs no host C toolchain
+to build or run these modules. The retained LLVM/C backends need `llc`/`opt` or
+a host C/C++ toolchain and the checked-in `runtime/`; the legacy compiler also
+needs Python 3.10+. The checked-in `tests/fixtures/media/` WAV/OGG/MP4 files
 provide deterministic media fixtures for header and state tests.

@@ -24,8 +24,8 @@ From the repository root:
 ./build/gui-studio --frames 1 --screenshot build/gui-studio.png
 ```
 
-The default build emits a self-contained static x86-64 ELF with direct Linux
-syscalls and no C runtime or linker participation.
+On x86-64 Linux the default build emits a self-contained static ELF with direct
+Linux syscalls and no C runtime or linker participation.
 
 Source layout:
 

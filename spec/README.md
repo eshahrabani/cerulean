@@ -61,14 +61,22 @@ the specification.
 - [`13-evaluation.md`](13-evaluation.md) §13.10 defines the reference runtime
   protocol and the separate self-hosted comparative profile.
 - [`../benchmark/results/latest.md`](../benchmark/results/latest.md) is the
-  legacy reference-LLVM C/C++/Rust experiment.
+  legacy reference-LLVM C/C++/Rust experiment (0.942x best C/Rust, interval
+  [0.795, 1.073]).
 - [`../benchmark/native/`](../benchmark/native/) is the absolute Cerulean-only
-  comprehensive suite.
+  comprehensive suite; its checked-in report measures the C backend and
+  predates the machine-backend default.
 - [`../benchmark/comparative/`](../benchmark/comparative/) is the major-language
-  comparison; it currently reports the self-hosted C backend about 28–34x
-  slower than Rust/C++/C/Go on the geometric mean.
+  comparison; checked-in records cover the C backend (2026-12-04, about 28–34x
+  slower than Rust/C++/C/Go on the geometric mean), the pre-optimization LLVM
+  backend, and the optimized LLVM backend (2026-12-07, 1.37x slower than the
+  per-workload best of C/C++/Rust). The current default machine backend has no
+  checked-in comparative record yet.
 - [`../benchmark/compiler/`](../benchmark/compiler/) measures the self-hosted
-  compiler's check, emit, application-build, test, and fixpoint costs.
+  compiler's check, emit, application-build, test, and fixpoint costs; its
+  checked-in report predates the machine-backend cutover.
+- [`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) indexes every record and its
+  exact compiler/backend provenance.
 
 ## Conventions
 

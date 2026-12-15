@@ -39,7 +39,9 @@ following hold.
 1. **Written in Cerulean.** The stage-1 compiler's lexer, parser, semantic
    checks, and code generator are implemented in Cerulean source. Small
    platform bindings may use documented foreign islands; the reference
-   bootstrap compiler uses only the language and its standard library.
+   bootstrap compiler uses the language and the source standard library, with
+   two small documented foreign C islands (`exit`, `chmod`) that its machine
+   backend lowers directly.
 2. **Declared subset.** The implementation publishes the bootstrap subset, the
    unsupported constructs, and a backend/profile support matrix covering target
    ABI profile, runtime profiles (`freestanding`/`host`), intrinsics and the
@@ -51,14 +53,18 @@ following hold.
    accept an intrinsic it cannot implement, or ignore a runtime-profile
    mismatch. A profile that does not enforce a mandatory unsafe or capability
    check MUST declare that unchecked area and MUST NOT report affected code as
-   conforming safe code. The reference profile accepts C and C++ foreign blocks
-   subject to its published runtime profile; it rejects foreign Rust/assembly
-   execution, inline assembly, and `async`.
+   conforming safe code. The reference profile accepts C foreign modules (and
+   C++ modules through its retained C backend), rejects foreign Rust/assembly
+   execution, inline assembly execution, `static mut`, and `async`, and does
+   not yet enforce all of the 2026-12 intrinsic/ABI/numeric rules described in
+   §17.4.
 3. **Fixpoint evidence.** Stage 0 MUST build stage 1 from the published
-   sources. Stage 1 MUST build stage 2 from the same sources. The generated
-   C/IR text for stage 1 and stage 2 MUST be byte-identical. If the final
-   executable is not bit-reproducible, the implementation MUST publish the
-   comparison it actually performs and the reason the executable bytes differ.
+   sources. Stage 1 MUST build stage 2 from the same sources. The stage-1 and
+   stage-2 compiler artifacts MUST be byte-identical. If the final artifacts are
+   not bit-reproducible, the implementation MUST instead publish byte-identical
+   generated C/IR text for stage 1 and stage 2 plus a documented
+   artifact-equivalence check and the reason the executable bytes differ. The
+   reference fixpoint compares byte-identical C-free machine ELFs directly.
 4. **Positive corpus.** Stage 2 MUST compile and run the published bootstrap
    corpus, including modules, structs, enums with payloads, pattern matching,
    `List`, `Map`, `Option`, `Result`, f-strings, `inout` parameters, calls
@@ -72,12 +78,14 @@ following hold.
    checks are not performed by the bootstrap stage, including any unchecked
    unsafe/foreign/intrinsic boundary, capability flow, ownership, contract
    purity, interface conformance, floating-point width, or runtime-profile
-   behavior. The reference bootstrap checker does not claim ownership,
-   capability, or contract-purity conformance; those remain the reference
-   implementation's responsibility. A bootstrap compiler MUST NOT claim a
-   conformance level whose checks it does not perform, and it MUST reject or
-   explicitly mark as outside the safe subset any foreign/intrinsic operation
-   accepted outside an `unsafe` block.
+   behavior. The reference bootstrap checker performs the declared ownership,
+   capability-policy, contract-purity, attribute, and interface checks listed in
+   §17.4, but does not claim full alias analysis, capability-type flow,
+   least-authority analysis, or enforcement of the newest intrinsic/ABI/numeric
+   profile rules. A bootstrap compiler MUST NOT claim a conformance level whose
+   checks it does not perform, and it MUST reject or explicitly mark as outside
+   the safe subset any foreign/intrinsic operation accepted outside an `unsafe`
+   block.
 7. **Bounded output.** Diagnostic collection MUST be bounded, and every parser
    loop MUST make progress or terminate. A compiler that can emit an unbounded
    diagnostic or print stream on malformed input does not satisfy the profile.
@@ -88,49 +96,68 @@ The reference implementation's bootstrap compiler lives in `bootstrap/` and
 declares profile **B0**:
 
 - modules and imports (local and `std.*`), functions, structs, enums,
-  constants, aliases, `test`/`property` declarations with native execution;
+  constants, type aliases, and `test`/`property` declarations with native
+  execution;
 - `let`, `var`, assignment, `if`, `match`, `while`, `for`, `loop`, `return`,
-  `break`, `continue`, `assume`;
-- primitive types, `Text`, `Bytes`, `List`, `Map`, `Set`, `Option`, `Result`,
-  `Caps` and capability values, f-strings, arrays, tuples, casts, `is`,
+  `break`, `continue`, `assume`, primitive/`Text`/`Bytes`/`List`/`Map`/`Set`/
+  `Option`/`Result`/`Caps` values, f-strings, arrays, tuples, casts, `is`,
   ranges, `try`, and `&`;
-- closures with captured environments, including `move` closures;
-- C and C++ foreign modules with checked-in foreign code, includes, link
-  names, `pkg-config` discovery, and C-ABI conversion wrappers;
-- interfaces and `impl` blocks with runtime method registration, generic
-  impl targets, and dynamic `self` dispatch;
+- closures with captured environments, including `move` closures, and erased
+  generic functions over dynamic values;
+- interfaces and `impl` blocks with runtime method registration, generic impl
+  targets, dynamic `self` dispatch, method-name/arity/type/return compatibility
+  checks, and generic-bound name/method resolution;
 - directory entries containing several modules and application `src/` trees;
 - native `run` and `test` commands, deterministic property sampling, and a
   native `FakeFs`;
-- a JSON-RPC `agent` subset with the `check`, `verify`, `valid_next`, `capabilities`, and `context` methods;
-- a whitespace formatter (`fmt`) and a schema-valid `verify` report for one
-  source file, with a format gate and native test execution;
-- a clang-backed LLVM path for `--backend llvm` and `--emit llvm`;
+- a C-free x86-64 Linux machine backend used by default: static ELF output,
+  direct syscalls, mmap arena, text/value objects, structs/enums, lists/maps,
+  f64, closures, clone/futex threads, process execution, loopback sockets,
+  filesystem scopes, contract checks, test/property harness, and a raw ELF
+  loader for C ABI shared libraries;
+- retained LLVM IR (`--backend llvm`/`--emit llvm`) and portable C
+  (`--backend c`) backends over `runtime/`; C foreign modules work through the
+  machine loader or retained backends, C++ foreign modules through the retained
+  C backend; unsupported programs fall back unless `--backend machine` is
+  forced;
+- a full-layout canonical `fmt`, schema-valid `verify` over files and
+  directories, linear contract `prove`, `explain`, `caps`, `audit`, `context`,
+  `impact`, `fix`, `checkpoint`/`restore`, `doctor`, the `identity`/`slice`/
+  `patch`/`attest` trust commands, and a JSON-RPC `agent` subset with `check`,
+  `verify`, `valid_next`, `capabilities`, and `context`;
 - ownership checks for moves, field-granular moves, definite initialization,
-  borrow conflicts through a view's last use, returned views, stored-view
-  storage/rebinding rejection, move-out-of-index rejection, and `inout`/`take`
-  places.
+  borrow conflicts through a view's last use, returned views, stored/rebound/
+  passed-view rejection, move-out-of-index rejection, and `inout`/`take`
+  places, plus `@cfg` filtering, `is`-narrowing, naming/visibility/unused-local
+  checks, and required-return checking;
+- `@pure`, `@no_alloc`, and `@no_panic` call-graph fixpoint checks with
+  transitive propagation, `@must_use` warnings promoted by `verify`, contract
+  purity/boolean/`old`-placement checks, and runtime-checked `requires`/
+  `ensures` (including `old`/`result`) on the current native backends;
+- capability-policy checking for `--deny <cap>` by direct `caps.<cap>` use and
+  call-graph propagation.
 
-B0 rejects `async`, inline assembly, foreign Rust/assembly execution, and
-`static mut`. It checks moves, field-granular moves, definite initialization,
-borrow conflicts through a view's last use, returned views, stored/rebound/passed-view
-rejection, move-out-of-index rejection, and `inout`/`take`
-places, but not full alias analysis, capability-type flow, or generic-bound method
-resolution beyond declared interface bounds. `@must_use` warnings are emitted and promoted by `verify`. Interface method bodies are compiled and
-dispatched dynamically; the bootstrap checker verifies method names, arity,
-parameter types, and return types, and validates generic bound names and calls through bound interfaces. `requires` clauses are emitted as runtime checks; `ensures`/`old`/`result` are
-parsed but not evaluated by the bootstrap backend. Contract purity, boolean
-contract types, and `old` placement are checked.
+B0 rejects `async`, inline assembly execution, foreign Rust/assembly execution,
+and `static mut`, and does not perform full alias analysis, capability-type
+flow, least-authority analysis, or unsupported foreign ABI execution. The
+2026-12 intrinsic/ABI/numeric tightening is not yet enforced end-to-end:
+`E0217`/`E0613`/`E0810`, the declared intrinsic registry, absolute `link` path
+rejection, and retirement of ambient `Raw.*` remain pending implementation;
+the Qwen4 example still uses machine `Raw.*` intrinsics and an absolute CUDA
+driver path. Fixed legacy-only deviations (WASM, manifests/lockfiles/packages,
+extra agent methods) are listed in `bootstrap/DEVIATIONS.md`.
 
 The reference bootstrap compiler publishes its active backend, target ABI
-profile, runtime profile, and intrinsic registry as declared build inputs. The
+profile, runtime profile, and declared gaps in `bootstrap/README.md`. The
 checked-in v0.1 reference fixpoint uses the direct C-free x86-64 machine-code
 backend; retained LLVM/C paths and any host-runtime use are separate declared
-backend profiles and do not silently change the fixpoint profile. Any checked-in
-runtime used by a stage is part of the trust base: a change to that runtime
-requires a new bootstrap fixpoint run. The B0 profile MUST NOT claim support for
-C++/Rust/asm execution, host dynamic loading, TLS, foreign threads, or an
-intrinsic absent from its published registry.
+backend profiles and do not silently change the fixpoint profile. The machine
+backend's raw ELF loader, limited dynamic C ABI loading, clone/futex threads, and
+TLS relocation support are declared machine-profile extensions, not a claim of
+C++/Rust/asm execution, host C runtime/TLS/thread support, or an intrinsic
+absent from the published surface. Any checked-in runtime used by a stage is
+part of the trust base: a change to that runtime requires a new bootstrap
+fixpoint run.
 
 ## 17.5 Evidence
 
@@ -141,12 +168,13 @@ bootstrap/bootstrap.sh
 python3 -m unittest discover -s tests -p 'test_selfhost.py' -v
 ```
 
-The script builds stage 0 with the reference implementation, checks stage 0 on
-its own sources, builds stage 1, checks stage 1 on its own sources, builds
-stage 2, compares the stage artifacts according to §17.3 item 3, runs the
-feature fixture with stage 2, and asserts the negative fixtures fail with
-catalogued codes. The checked-in test file performs the same fixpoint, profile,
-and fixture checks under its declared resource limits.
+The script prefers the checked-in self-hosted seed (falling back to an installed
+seed or the legacy compiler only if none exists), checks stage 0 on its own
+sources, builds stage 1, checks stage 1, builds stage 2, checks stage 2, builds
+stage 3, compares the stage-2 and stage-3 ELF artifacts byte-for-byte, and uses
+stage 3 to run the feature fixture and negative checker fixtures. The checked-in
+test file performs the same fixpoint, static-ELF/no-libc, profile, and fixture
+checks under its declared resource limits.
 
 The reference implementation publishes its current module/function counts,
 artifact sizes, byte comparison, and SHA-256 hashes in
@@ -157,15 +185,19 @@ the active backend/profile are published with the profile evidence.
 The compiler benchmark suite in `benchmark/compiler/` publishes schema-validated
 measurements for checking, emitting, checking the examples tree, building the
 GUI and VLC applications, running the contract tests, running all nine runtime
-kernel checksums, and the stage-1/stage-2 fixpoint. It fails on a checksum,
-build, determinism, or fixpoint mismatch; it is descriptive compiler evidence,
-not the runtime-dominance contract.
+kernel checksums, and a historical C-text fixpoint. Its checked-in report
+predates the machine-backend cutover and has not been regenerated for the
+current default; it is descriptive compiler evidence, not the runtime-dominance
+contract.
 
 The major-language comparative profile in `benchmark/comparative/` measures the
 same 19 workloads in Cerulean and the top-ten general-purpose TIOBE languages.
-At the 2026-12 snapshot it reports the self-hosted C backend about 28–34x slower
-than Rust, C++, C, and Go on the geometric mean. That gap does not invalidate
-the fixpoint claim, but it MUST be cited when describing self-hosted runtime
+Checked-in records report the self-hosted C backend (2026-12-04) about 28–34x
+slower than Rust, C++, C, and Go on the geometric mean, and the optimized
+self-hosted LLVM backend (2026-12-07) 1.37x slower than the per-workload best of
+C/C++/Rust; the current default machine backend has no checked-in comparative
+record yet. Those gaps do not invalidate the fixpoint claim, but they MUST be
+cited with their backend provenance when describing self-hosted runtime
 performance; the profile MUST NOT be substituted for the §13.10.3 reference
 LLVM target.
 
@@ -192,7 +224,8 @@ The profile is falsified by any of the following:
 
 - stage 0 cannot build stage 1 from the published sources;
 - stage 1 cannot build stage 2 from the same sources;
-- the published generated C/IR differs between stage 1 and stage 2;
+- the published fixpoint artifacts (or the generated C/IR fallback text) differ
+  between stage 1 and stage 2;
 - a stage-2-compiled corpus program produces the wrong output or crashes;
 - a negative fixture exits successfully;
 - a negative fixture reports a code whose catalog meaning does not match the failure;

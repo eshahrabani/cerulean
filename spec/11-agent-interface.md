@@ -9,7 +9,7 @@ flowchart LR
   C --> D["Type, ownership, capability checker"]
   D --> E["Contracts + tests + policy"]
   E --> F["Typed IR"]
-  F --> G["LLVM / C / WASM backends"]
+  F --> G["Machine / LLVM / C / WASM backends"]
   G --> H["Native or sandboxed artifact"]
   D --> I["Diagnostics, fixes, context, impact"]
   I --> B
@@ -22,7 +22,7 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | Command | Purpose |
 |---|---|
 | `ceru check [paths]` | Parse, type-check, ownership-check, capability-check, contract-check. JSON diagnostics. |
-| `ceru build` | Check plus code generation. Emits artifact, build manifest, and build certificate; backends are LLVM, C, WASM, and backend-declared profiles. Native executables link a freestanding runtime by default; `--link-c` or `--runtime-profile host` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the wrapping-arithmetic profile described in §5.9; `--fast-math` explicitly enables §5.9.2 floating-point relaxations and is recorded in the build certificate. The target ABI and runtime profile are named in build output. |
+| `ceru build` | Check plus code generation. Emits artifact, build manifest, and build certificate; backends are machine (direct C-free ELF on x86-64 Linux), LLVM, C, WASM, and backend-declared profiles. Native executables link a freestanding runtime by default; `--link-c` or `--runtime-profile host` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the wrapping-arithmetic profile described in §5.9; `--fast-math` explicitly enables §5.9.2 floating-point relaxations and is recorded in the build certificate. The target ABI and runtime profile are named in build output. |
 | `ceru prove` | Prove supported linear contract clauses; returns `proved`, structured `counterexample`, or `unknown`. |
 | `ceru lock` / `ceru update` | Resolve local packages and write the deterministic lockfile. |
 | `ceru vendor` | Copy local path dependencies into an offline `vendor/` tree. |

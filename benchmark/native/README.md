@@ -3,9 +3,11 @@
 This suite measures general-purpose Cerulean performance with **Cerulean-only
 programs**. Every measured kernel is `.ceru` source compiled by the
 self-hosted compiler. The suite contains no C, C++, Rust, or other-language
-benchmark implementation and links no benchmark binary from another language;
-the host C compiler appears only as the final link step of the self-hosted C
-backend, as it does for every self-hosted Cerulean build.
+benchmark implementation and links no benchmark binary from another language.
+The runner selects the self-hosted `--backend c` path by default (host C
+compiler plus the checked-in runtime) and accepts `--backend llvm` for the
+self-hosted LLVM path (`opt`/`llc` plus host toolchain); it does not currently
+select the default C-free machine backend.
 
 The suite combines three layers:
 
@@ -38,7 +40,7 @@ python3 benchmark/native/run_native_benchmarks.py
 python3 benchmark/native/run_native_benchmarks.py --quick \
   --output build/native/quick.json --markdown build/native/quick.md
 
-# Optional: measure the self-hosted clang-backed LLVM path.
+# Optional: measure the self-hosted LLVM path (requires opt, llc, host C toolchain).
 python3 benchmark/native/run_native_benchmarks.py --backend llvm
 ```
 
@@ -63,11 +65,11 @@ The JSON contract is [`report.schema.json`](report.schema.json),
 
 The Benchmarks Game defaults are larger than the measured sizes for several
 tasks. Sizes are scaled so a full suite completes in a few minutes on the
-reference self-hosted dynamic-runtime backend while preserving each task's
-asymptotic behavior, allocation pattern, and checksum. Every scaled size is
-published in the table above and in the report's `workload` field. The ten
-tasks and their algorithms are the standardized ones; the scaling is explicit
-and is not presented as the upstream official timing size.
+measured self-hosted backend while preserving each task's asymptotic behavior,
+allocation pattern, and checksum. Every scaled size is published in the table
+above and in the report's `workload` field. The ten tasks and their algorithms
+are the standardized ones; the scaling is explicit and is not presented as the
+upstream official timing size.
 
 The systems kernels are the same algorithms the language used before this
 suite; they now live in `kernels/systems.ceru` and are compiled only by the
@@ -79,9 +81,9 @@ construction, argument dispatch, and exit. The `io` kernel reads a generated
 
 - **Compiler:** `build/selfhost/ceru-self`, built by
   `bootstrap/bootstrap.sh` from `bootstrap/src`.
-- **Backend:** the self-hosted C backend by default; `--backend llvm` selects
-  the self-hosted clang-backed LLVM path. Both compile the same Cerulean
-  source.
+- **Backend:** the self-hosted C backend by default (`--backend c`);
+  `--backend llvm` selects the self-hosted LLVM path. Both compile the same
+  Cerulean source.
 - **Build:** `ceru-self build <source> --release`; each build starts from a
   clean output and is repeated `--build-repetitions` times.
 - **Checksums:** each kernel prints `RESULT <checksum> <internal_ns>`.
@@ -104,8 +106,8 @@ construction, argument dispatch, and exit. The `io` kernel reads a generated
   statistics plus peak RSS.
 
 Peak RSS is read from `/usr/bin/time -v` where available. Build time includes
-front-end checking, C emission, and the host C link step. Binary size is the
-final executable.
+front-end checking, backend emission, and the host toolchain step. Binary size
+is the final executable.
 
 ## Coverage
 
@@ -124,22 +126,24 @@ final executable.
 ## Results
 
 The checked-in report is [`results/latest.md`](results/latest.md) with raw
-samples in [`results/latest.json`](results/latest.json). The report records the
-compiler binary hash, host, compiler backend, every raw sample, build record,
-checksum, and environment field. Regenerate it on an otherwise idle machine;
-do not hand-edit the results.
+samples in [`results/latest.json`](results/latest.json). It was generated on
+2026-12-04 with the self-hosted **C backend** (compiler sha256
+`15daa9c189e796f8…`) and predates the C-free machine-backend default. The
+report records the compiler binary hash, host, compiler backend, every raw
+sample, build record, checksum, and environment field. Regenerate it on an
+otherwise idle machine; do not hand-edit the results.
 
 ## Scope and limitations
 
 - The suite measures one implementation and one host. It does not claim a
   cross-language speed ratio. Cross-language results are published separately
   by [`../comparative/`](../comparative/), which implements the same 19
-  workloads in the top ten general-purpose TIOBE languages plus Cerulean. The
-  older `benchmark/run_benchmarks.py` microbenchmark remains the
-  `spec/13-evaluation.md` runtime-dominance experiment.
-- The self-hosted C backend uses a dynamic-value runtime. Absolute kernel times
-  reflect that runtime; a future self-hosted LLVM/DOM backend may produce
-  different numbers under the same methodology.
+  workloads in the top ten general-purpose TIOBE languages plus Cerulean.
+- The older `benchmark/run_benchmarks.py` microbenchmark remains the
+  `spec/13-evaluation.md` §13.10.3 reference-LLVM runtime experiment.
+- The checked-in numbers measure the self-hosted C backend's dynamic-value
+  runtime; the LLVM backend and the current default machine backend have not
+  been recorded in this suite's checked-in report.
 - Workload sizes are scaled as documented above. They are large enough for
   high-resolution internal timing but are not the upstream maximum-size runs.
 - The suite does not measure cycles, cache behavior, or energy. Peak RSS is the

@@ -227,7 +227,7 @@ Tests:
 
 A Level 7 implementation MUST pass Levels 0–6 and MUST provide:
 
-- a source standard library under `stdlib/src/std/` whose application logic is Cerulean, with foreign declarations limited to documented platform bindings (`std.math`, `std.simd`, `std.gpu`, `std.sys`/`std.raw`, `std.gui`, `std.media`);
+- a source standard library under `stdlib/src/std/` whose application logic is Cerulean, with any foreign declarations limited to documented platform bindings (`std.math`, `std.simd`, `std.gpu`, `std.sys`/`std.raw`, `std.gui`, `std.media`); pure-Cerulean implementations with no foreign declarations are permitted and used by the reference stdlib;
 - a scalar Cerulean reference/fallback for `std.math` and `std.simd`; documented math domains/special values/accuracy bounds with correctly rounded `sqrt`; target SIMD implementations matching scalar semantics or declaring reduction order/tolerance;
 - optional `std.gpu` under the `Gpu` capability with CPU fallback and declared driver/PTX/platform trust boundary;
 - observable process interop tests for C, C++, Rust, Go, Python, Java,
@@ -256,8 +256,10 @@ Required:
 
 - satisfy [`17-self-hosting.md`](17-self-hosting.md) §17.3;
 - stage 0 builds the self-hosted compiler from its published sources; stage 1
-  builds stage 2 from the same sources; and stage 1 and stage 2 generated
-  C/IR text are byte-identical;
+  builds stage 2 from the same sources; and stage 1 and stage 2 compiler
+  artifacts are byte-identical (or, where final artifacts are not
+  bit-reproducible, generated C/IR text is byte-identical with a documented
+  artifact-equivalence check);
 - the stage-2 compiler compiles and runs the published positive corpus;
 - negative corpus programs fail with catalogued codes and meanings;
 - the declaration of unsupported constructs, unchecked semantic areas, host toolchain, runtime dependency/profile, ABI, intrinsic registry, floating-point/fast-math support, foreign/dynamic/TLS/thread/SIMD/GPU support matrix, and measured memory/output bounds;
@@ -268,7 +270,8 @@ Required:
 Tests:
 
 - a script that performs the stage 0 → stage 1 → stage 2 fixpoint;
-- byte comparison of generated C/IR for stage 1 and stage 2;
+- byte comparison of stage-1 and stage-2 artifacts (or generated C/IR where
+  artifacts are not bit-reproducible);
 - module/import, struct, enum-payload, match, collection, f-string, `inout`,
   and standard-library corpus programs compiled by stage 2 and compared on
   output;
@@ -280,7 +283,10 @@ Tests:
 A Level 8 claim MUST publish the bootstrap subset, stage commands, runtime and
 toolchain inputs, fixpoint artifacts (or hashes), corpus outputs, and known
 deviations. A one-way port that cannot be rebuilt by its own output does not
-qualify.
+qualify. The checked-in B0 compiler currently declares incomplete enforcement of
+the 2026-12 intrinsic/ABI/numeric rules (see [`17-self-hosting.md`](17-self-hosting.md)
+§17.4 and `bootstrap/README.md`) and MUST NOT be cited as satisfying those parts
+of §17.3 until they are implemented.
 
 ## Required artifacts
 
@@ -341,10 +347,14 @@ These are targets, not pass/fail gates before v1.0:
   naming the optimization profile (C++ may be reported alongside);
 - self-hosted comparative benchmark: publish the same 19 workloads against
   the major-language set, separately from the reference LLVM target, and state
-  the measured gap. The current self-hosted C backend is about 28–34x slower
-  than Rust/C++/C/Go on the geometric mean; that result MUST NOT be reported as
-  meeting the §13.10.3 target
-  ([`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md)).
+  the measured gap with compiler/backend provenance. Checked-in records show
+  the self-hosted C backend (2026-12-04) about 28–34x slower than
+  Rust/C++/C/Go on the geometric mean, and the optimized LLVM backend
+  (2026-12-07) 1.37x slower than the per-workload best of C/C++/Rust; the
+  current default machine backend has no checked-in comparative record yet.
+  None of those results may be reported as meeting the §13.10.3 target
+  ([`../benchmark/comparative/results/optimized-latest.md`](../benchmark/comparative/results/optimized-latest.md),
+  [`../benchmark/comparative/results/latest.md`](../benchmark/comparative/results/latest.md)).
 
 An implementation that cannot approach these targets does not meet the agent-first goal, even if it is semantically correct.
 

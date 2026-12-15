@@ -2,11 +2,18 @@
 
 These files are illustrative Cerulean programs. They are **not** conformance
 fixtures; they make the specification concrete and seed the future
-example/conformance corpus. Every program under this directory is pure
-Cerulean and builds with the default self-contained x86-64 machine backend
-into a static ELF with no external libraries, toolkits, codecs, or native
-bindings. `ceru verify examples` is green and files are kept in canonical
-`ceru fmt` form.
+example/conformance corpus. On x86-64 Linux every example builds with the
+default self-contained machine backend into a static C-free ELF without
+build-time external libraries, toolkits, or native bindings. `ceru verify
+examples` is green and files are kept in canonical `ceru fmt` form.
+
+`examples/qwen4_infer/` is the exception to the "no foreign declarations"
+statement: it contains an optional CUDA-driver foreign block and machine-backend
+`Raw.*` intrinsics for GPU acceleration and GGUF mmap. Its CPU path is pure
+Cerulean and needs no driver, but the example is an application prototype that
+predates and does not satisfy the declared intrinsic/ABI rules in
+[`spec/10-foreign-and-asm.md`](../spec/10-foreign-and-asm.md) and
+[`spec/appendix-d-abi-and-runtime.md`](../spec/appendix-d-abi-and-runtime.md).
 
 Caveats:
 
@@ -38,9 +45,9 @@ Additional applications:
 | Path | Demonstrates |
 |---|---|
 | `vlc_cerulean/` | Pure Cerulean media cockpit: fixture header checks, playlist, transport, seeking, volume, software drawing, and PNG screenshots |
-| `qwen4_infer/` | Pure Cerulean native LLM inference engine: GGUF mmap reader, byte-level BPE tokenizer, exact dequantizers, Qwen4 hyper-connection/GDN/full-attention/MoE/PLE forward pass, automatic CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation |
+| `qwen4_infer/` | GGUF/Qwen4 LLM inference engine: mmap reader, byte-level BPE tokenizer, dequantizers, Qwen4 hyper-connection/GDN/full-attention/MoE/PLE forward pass, optional CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation |
 
 The GUI applications use their own pure Cerulean `gui_canvas`/`vlc_canvas`
 module for software rendering and a self-contained indexed-PNG writer built on
-`Bytes` and `Fs`. The inference engine reads model weights directly through
-`mmap` and raw Linux syscalls.
+`Bytes` and `Fs`. The inference engine uses machine-backend `Raw` intrinsics for
+mmap/syscalls and loads the CUDA driver only when a usable device is present.

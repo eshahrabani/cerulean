@@ -1,45 +1,59 @@
 # Cerulean performance benchmarks
 
-> The Cerulean-only comprehensive suite is [`native/`](native/). It contains
-> ten standardized Computer Language Benchmarks Game tasks, nine systems
-> kernels, and three self-hosted compiler workloads, with no other-language
-> benchmark code or binaries. Start there for absolute Cerulean performance.
->
-> The cross-language comparison is [`comparative/`](comparative/). It runs the
-> same 19 workloads in the ten general-purpose languages at the top of the
-> November 2026 TIOBE index plus Cerulean, validates every checksum, and
-> publishes per-language medians and geometric-mean slowdown.
->
-> The comparative result is not a runtime win. The latest 11-language run
-> (2 warmups, 21 timed rounds, 3 builds per source) puts the self-hosted LLVM
-> backend at **1.37x slower than the per-workload best of C/C++/Rust**
-> (1.15x C, 1.19x C++, 1.25x Rust). C, C++, Rust, and Go remain faster on the
-> geometric mean; Cerulean now leads Python, R, PHP, Java, C#, and JavaScript.
-> The current report is
-> [`comparative/results/optimized-latest.md`](comparative/results/optimized-latest.md);
-> `comparative/results/latest.*` is the historical C-backend record and
-> `llvm-latest.*` is the pre-optimization LLVM record. The reference LLVM
-> pipeline is measured separately by `run_benchmarks.py` and is near the
-> C/Rust point estimate. See
-> [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) for the readable summary.
->
-> This file documents the older C/C++/Rust microbenchmark retained for the
-> `spec/13-evaluation.md` runtime-dominance experiment. Its baselines are not
-> part of the native comprehensive suite.
+This directory contains three benchmark suites plus the checked-in reports they
+produce:
 
+- [`native/`](native/): **Cerulean-only** absolute performance for 10
+  Computer Language Benchmarks Game tasks, 9 systems kernels, and 3
+  self-hosted compiler workloads. Start here for absolute Cerulean timings.
+- [`comparative/`](comparative/): the same 19 workloads in Cerulean and the ten
+  major general-purpose languages of the November 2026 TIOBE index, with
+  per-language medians and geometric-mean slowdown.
+- [`run_benchmarks.py`](run_benchmarks.py) and [`results/`](results/): the legacy
+  C/C++/Rust microbenchmark used for the `spec/13-evaluation.md` §13.10.3
+  reference-LLVM runtime target.
+- [`compiler/`](compiler/): descriptive timings for the self-hosted compiler's
+  front end, emission, application builds, tests, and fixpoint.
 
-This directory contains the standardized native microbenchmark suite used for
-the `Runtime` metric in [`spec/13-evaluation.md`](../spec/13-evaluation.md)
-§13.10. It compares the reference Cerulean LLVM backend with C and Rust; C++
-is included as a secondary reference point. All implementations use the same
-algorithms and checksums.
+This file documents the legacy C/C++/Rust microbenchmark in the sections below.
+Read [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) for the exact provenance and
+headline numbers of every checked-in report.
 
-The suite measures runtime, process startup, build latency, and binary size
+## Current status and provenance
+
+The repository's default x86-64 Linux backend is now the C-free machine
+backend. The checked-in cross-language reports predate that switch or measure a
+specific retained backend:
+
+- `comparative/results/latest.*` measures the self-hosted **C backend**
+  (2026-12-04): about 28–34× slower than C, C++, Rust, and Go on the geometric
+  mean, and 1.159× faster than Python.
+- `comparative/results/llvm-latest.*` measures the **pre-optimization LLVM
+  backend** (2026-12-04): 6.65× slower than the C backend.
+- `comparative/results/optimized-latest.*` measures the **optimized LLVM
+  backend** (2026-12-07): 1.37× slower than the per-workload best of
+  C/C++/Rust (1.15× C, 1.19× C++, 1.25× Rust), and faster than Python, R, PHP,
+  Java, C#, and JavaScript on the geometric mean.
+- `native/results/latest.*` measures the self-hosted **C backend**
+  (2026-12-04) on the Cerulean-only suite.
+- `results/latest.*` is the legacy reference-LLVM runtime-target experiment:
+  **0.942×** the best C/Rust median, 95% interval **[0.795, 1.073]**.
+- `results/selfhost-latest.*` is an older self-hosted C-backend run of the
+  9-domain systems suite: 12.114× the best C/Rust baseline (fails the target).
+
+No checked-in comparative report yet measures the current default machine
+backend. The records above are performance history, not dominance claims, and
+the self-hosted records MUST NOT be substituted for the §13.10.3 reference-LLVM
+result.
+
+## Legacy reference-LLVM suite
+
+This suite measures runtime, process startup, build latency, and binary size
 across CPU, memory, sorting, text, associative-map, concurrency, and file-I/O
 domains. It is **not** the CADS agent-dominance evaluation: it says nothing
 about model success, token cost, repair turns, or developer review time.
 
-## Quick start
+### Quick start
 
 Requirements:
 
@@ -61,21 +75,20 @@ python3 benchmark/run_benchmarks.py --validate-only
 python3 benchmark/run_benchmarks.py --languages cerulean,c,rust --kernels integer,float,map
 ```
 
-Reports are written to:
+Reports are written to `benchmark/results/latest.json` (raw samples,
+confidence intervals, paired tests, adjusted p-values, effect sizes, build
+records, environment) and `benchmark/results/latest.md`. The JSON contract is
+[`report.schema.json`](report.schema.json), `cerulean.benchmark.v2`.
 
-- `benchmark/results/latest.json` — raw samples, confidence intervals, paired
-  tests, adjusted p-values, effect sizes, build records, environment, and
-  schema-validated report;
-- `benchmark/results/latest.md` — human-readable tables and summary.
+The runner builds Cerulean with `ceru build --release` and no explicit backend
+flag. The checked-in reference-LLVM record was produced with an LLVM-default
+compiler; to reproduce that exact pipeline after the machine-backend switch,
+set `CERULEAN_CERU` to a wrapper that selects the LLVM backend. If Rust is not
+on `PATH`, the runner also checks `~/.cargo/bin`; override tools with `CC`,
+`CXX`, or `RUSTC`. Missing toolchains are an error, not a silently dropped
+baseline.
 
-The JSON contract is [`report.schema.json`](report.schema.json),
-`cerulean.benchmark.v2`.
-
-If Rust is not on `PATH`, the runner also checks `~/.cargo/bin`. Override tools
-with `CC`, `CXX`, or `RUSTC`. Missing toolchains are an error, not a silently
-dropped baseline.
-
-## Standardized domains
+### Standardized domains
 
 Every implementation uses the same constants and algorithms. All binaries are
 single-file, all-kernel executables selected by a domain argument; this keeps
@@ -93,20 +106,15 @@ process startup and dispatch identical within a language.
 | `concurrency` | concurrency | Four independent 100,000-iteration sums, joined task/thread results. |
 | `io` | file I/O | Read a deterministic 65,536-byte ASCII file and hash its bytes. |
 
-Checksums are validated before timing. A mismatch fails the run. The exact
-expected values are in `run_benchmarks.py` and the report.
-
-The I/O fixture is generated by the runner from the same deterministic pattern
-used by all languages. It is intentionally ASCII so Cerulean's `Fs.read_text`
+Checksums are validated before timing; a mismatch fails the run. The I/O
+fixture is generated by the runner and is ASCII so Cerulean's `Fs.read_text`
 and the byte-oriented baselines read the same contents.
 
-## Method
-
-### Compilation
+### Method
 
 | Language | Build |
 |---|---|
-| Cerulean | `ceru build --release`, LLVM `opt default<O2>` + `llc -O2`, runtime `-O2`, `-no-pie`, dead-section elimination |
+| Cerulean | `ceru build --release`, LLVM `opt default<O2>` + `llc -O2`, runtime `-O2`, `-no-pie`, dead-section elimination (reference-LLVM record) |
 | C | `gcc -O2 -std=gnu11 -pthread -DNDEBUG` |
 | C++ | `g++ -O2 -std=c++20 -pthread -DNDEBUG` |
 | Rust | `rustc -O -C opt-level=2 -C panic=abort --edition 2021` |
@@ -119,167 +127,89 @@ build latency is not assigned a significance test. The `--release` profile
 wraps Cerulean `+`, `-`, and `*`; indexing, division, shifts, and memory safety
 remain checked.
 
-### Timing
-
-Each program measures its own kernel with a monotonic clock and prints:
-
-```text
-RESULT <checksum> <kernel_elapsed_ns>
-```
-
-The runner also records external wall time, which includes process startup and
-argument dispatch. Runtime tables use the internal measurement; startup uses
-external wall time and 21 timed samples because process launch is short. Each
-result reports the median, mean, minimum, maximum, standard deviation, standard
-error, coefficient of variation, IQR, median absolute deviation, raw samples,
-and a 10,000-round percentile bootstrap 95% confidence interval for the median.
-Warmups are discarded. Languages are measured in interleaved, rotating order
-so CPU-frequency and scheduler state do not systematically favor one
-implementation.
-
-### Statistical analysis
+Each program measures its own kernel with a monotonic clock and prints
+`RESULT <checksum> <kernel_elapsed_ns>`; the runner also records external wall
+time including startup and dispatch. Runtime tables use the internal
+measurement; startup uses external wall time. Each result reports median, mean,
+minimum, maximum, standard deviation, standard error, coefficient of variation,
+IQR, median absolute deviation, raw samples, and a 10,000-round percentile
+bootstrap 95% confidence interval for the median. Warmups are discarded.
+Languages run in interleaved, rotating order so CPU-frequency and scheduler
+state do not systematically favor one implementation.
 
 Each round is a complete block: every language runs once under the same host
-conditions. Samples with the same block index are paired for Cerulean-versus-
-baseline comparisons. The primary family is the 18 Cerulean-versus-C and
-Cerulean-versus-Rust tests across the nine runtime domains; the nine
-Cerulean-versus-C++ tests form a separate contextual family.
-
-- **Effect size:** the median paired ratio and geometric-mean paired ratio, plus
-  the rank-biserial correlation from the signed-rank test. Ratios below 1.0
-  favor Cerulean because the metric is elapsed time.
-- **Confidence intervals:** 10,000-round percentile bootstrap intervals for the
-  median paired ratio and median paired difference. Intervals are deterministic
-  for a given seed and sample.
-- **Significance:** an exact two-sided Wilcoxon signed-rank test using the
-  sign-flip distribution over all paired differences, average ranks for ties,
-  and zero differences dropped. No normal approximation is used. Holm-Bonferroni
-  adjustment controls the family-wise error rate at alpha = 0.05 within each
-  family. The report publishes both raw and adjusted p-values.
-- **Geometric mean:** the summary reports a percentile bootstrap interval over
-  runtime-domain ratios, resampling domains as units. This interval reflects
-  between-domain variation as well as within-kernel sampling error.
-
-A p-value answers whether the observed paired timing shift is compatible with
-the null of symmetric within-block differences. It does not establish practical
-importance, and a non-significant result is not evidence of equivalence.
-Publication does not permit selecting a favorable subgroup after seeing the
-results; all measured domains are reported.
+conditions, and samples with the same block index are paired for
+Cerulean-versus-baseline comparisons. The primary family is the 18
+Cerulean-versus-C and Cerulean-versus-Rust tests across the nine runtime
+domains; the nine Cerulean-versus-C++ tests form a separate contextual family.
+Reports include median paired ratio and geometric-mean paired ratio,
+rank-biserial correlation, 10,000-round percentile bootstrap intervals for
+median ratio/difference, exact two-sided Wilcoxon signed-rank tests (sign-flip
+distribution, average ranks for ties, zero differences dropped), and
+Holm-Bonferroni adjustment within each family. The summary reports an interval
+over runtime-domain ratios, resampling domains as units; it reflects
+between-domain variation as well as within-kernel sampling error.
 
 Single-threaded kernels are pinned with `taskset` to one allowed CPU; the
 concurrency kernel uses the same four allowed CPUs for every language. Use
 `--no-pin` when affinity control is unavailable or unsuitable. Builds are not
-pinned.
+pinned. The runner records OS, kernel, architecture, CPU model, logical CPU
+count, affinity, toolchain versions, git revision, compiler flags, workload
+constants, raw sources, all samples/builds/binary sizes, dispersion,
+intervals, and statistical method. Run it on an otherwise idle machine; publish
+the report file rather than only summarized numbers.
 
-### Reproducibility
+### Current result
 
-The runner records:
+[`results/latest.md`](results/latest.md) and `results/latest.json` contain the
+checked-in reference-LLVM run: geometric mean **0.942×** the best C/Rust median,
+with domain-bootstrap 95% interval **0.795–1.073**. Because the interval
+includes parity, the suite-level point-estimate pass is not a claim of a
+significant overall win. Of 18 primary Cerulean-vs-C/Rust tests, 3 are
+significantly faster after Holm correction, 0 are significantly slower, and 15
+are not significant. Startup and build time are reported separately and do not
+enter the geometric mean. The report is regenerated, not hand-edited.
 
-- OS, kernel, architecture, CPU model, logical CPU count, and affinity;
-- Python, GCC, G++, Rust, LLVM, and Cerulean versions;
-- git revision, compiler flags, workload constants, and raw source files;
-- all internal and external samples, build samples, and binary sizes;
-- per-measurement dispersion, confidence intervals, paired effect sizes, raw
-  and Holm-adjusted p-values, and the complete statistical method.
-
-Run it on an otherwise idle machine; publish the report file rather than only
-summarized numbers.
-
-## Current result
-
-The checked-in report is [`results/latest.md`](results/latest.md) with raw data
-in [`results/latest.json`](results/latest.json). The current run passes the
-§13.2 runtime target against the best C and Rust medians. C++ remains in the
-tables as a contextual baseline and is not part of the pass/fail ratio.
-In the checked-in run the Cerulean geometric mean is **0.942×** the best
-C/Rust median, with a domain-bootstrap 95% interval of **0.795–1.073**. The
-interval includes parity, so the suite-level pass on the point estimate is not
-a claim of a significant overall win. Of 18 primary Cerulean-vs-C/Rust tests,
-3 are significantly faster after Holm correction, 0 are significantly slower,
-and 15 are not significant; the three significant wins are map versus C and
-Rust and memory versus Rust. Every domain reports a paired 95% confidence
-interval, exact Wilcoxon p-value, Holm-adjusted p-value, and rank-biserial
-effect size. CPU frequency, scheduler state, process startup, and
-between-domain variation account for part of the spread; the report is
-regenerated, not hand-edited.
-
-The generated summary reports the geometric mean of `Cerulean median / best
-C or Rust median` over runtime domains. Startup and build time are reported
-separately and do not enter that geometric mean.
-
-A separate legacy run of the same nine systems domains with the **self-hosted
-C backend** is checked in as
-[`results/selfhost-latest.md`](results/selfhost-latest.md) and
-[`results/selfhost-latest.json`](results/selfhost-latest.json). It validates
-every checksum but measures a dynamic-value C backend, not the LLVM runtime
-profile; its geometric mean is roughly 12× the best baseline and therefore
-**does not pass** the §13 runtime target. The newer 19-workload
-[`comparative`](comparative/) suite is the major-language record. The current
-LLVM backend is **1.37x slower than the per-workload best of C/C++/Rust**
-(1.15x C, 1.19x C++, 1.25x Rust), 176.3x better than its pre-optimization
-baseline; C, C++, Rust, and Go remain faster on the geometric mean, while
-Cerulean leads the other six languages. The C-backend 28–34x gap and the
-pre-optimization LLVM report are historical. See
-[`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md). All self-hosted results are
-bootstrap-runtime measurements; `comparative/results/optimized-latest.*` is
-the current report, `latest.*` the historical C-backend record, and
-`llvm-latest.*` the pre-optimization LLVM record.
-
-## Self-hosted compiler benchmarks
-
-[`compiler/`](compiler/) measures the compiler written in Cerulean rather than
-the runtime contract above. It exercises checking the compiler and examples,
-deterministic C emission, building the GUI and VLC applications, the native
-test/property harness, all nine runtime checksums, and the stage-1/stage-2 C
-fixpoint. Reports are schema-validated by [`compiler/report.schema.json`](compiler/report.schema.json)
-and checked in under [`compiler/results/`](compiler/results/):
-
-```bash
-python3 benchmark/compiler/run_compiler_benchmarks.py --validate-only
-python3 benchmark/compiler/run_compiler_benchmarks.py
-```
-
-The measured binary is the self-hosted `ceru-self`, not the Python seed. See
-[`compiler/README.md`](compiler/README.md) for build prerequisites and the
-domain table.
-
-## Scope and limitations
+### Scope and limitations
 
 - This is a microbenchmark suite, not a general language-performance claim.
-- Heap sort, the integer/float/text kernels, and the concurrency sums use the
-  same algorithms in all four languages. The associative-map kernel uses each
-  language's native map implementation (C uses a fixed open-addressing table;
-  C++ `std::unordered_map`; Rust `std::collections::HashMap`; Cerulean `Map`)
-  because map performance is part of the runtime domain under test.
-- Workloads are sized to complete the reference implementation in reasonable
-  time. Internal timing is high-resolution, so much faster C/Rust kernels
-  are still measured over their full work, not process startup. The memory,
-  sort, map, and concurrency kernels reserve/preallocate native containers
-  where the language provides a capacity API, matching the C/Rust setup.
-- Rust binaries link the Rust standard library statically by default; the
-  binary-size column is an observed artifact size, not a distribution-size
-  comparison.
-- `io` measures read throughput only; it does not claim write throughput.
+- Heap sort, integer/float/text kernels, and concurrency sums use the same
+  algorithms across languages. The associative-map kernel uses each language's
+  native map implementation (C fixed open-addressing table, C++
+  `std::unordered_map`, Rust `std::collections::HashMap`, Cerulean `Map`).
+- Workloads are sized to complete in reasonable time; internal timing is
+  high-resolution, so faster C/Rust kernels are measured over their full work.
+- Rust binaries statically link the Rust standard library by default; binary
+  size is an observed artifact size, not a distribution-size comparison. `io`
+  measures read throughput only.
 - The suite does not measure peak RSS, CPU cycles, cache behavior, or energy.
-  Those require platform-specific counters and are outside this contract.
-- Results from shared or active machines are not pre-registered evidence. Use
-  the environment and raw samples to judge noise.
-- The exact Wilcoxon test assumes exchangeability of signs within paired
-  differences under the null. Rotating order and interleaved blocks reduce,
-  but do not eliminate, order and drift effects.
+- Shared/active-host results are not pre-registered evidence; use the
+  environment and raw samples to judge noise.
+- The exact Wilcoxon test assumes exchangeable signs within paired differences
+  under the null. Rotating order and interleaved blocks reduce, but do not
+  eliminate, order and drift effects.
 - Twenty-one samples detect large shifts reliably but have limited power for
-  small effects. The intervals, not only the significance stars, are part of
-  the result.
-- The 18-test primary family is fixed before analysis. Investigators must not
-  remove domains or baselines after seeing p-values.
-- The summary geometric mean interval resamples eight runtime domains as units.
-  It is wider than a within-kernel sampling interval and should not be read as
-  a confidence interval for any single domain.
+  small effects. Intervals, not only significance stars, are part of the
+  result. Do not remove domains or baselines after seeing p-values.
+- The summary geometric mean interval resamples runtime domains as units, not
+  samples within a kernel.
 
-## Adding a domain
+### Adding a domain
 
 1. Add the same algorithm and constants to all four kernels.
 2. Pick a deterministic checksum and add it to `DOMAINS` in the runner.
 3. Update this table and the methodology in `spec/13-evaluation.md` §13.10.
 4. Run `--validate-only`, then a full run.
 5. Update `results/latest.json` and `results/latest.md`.
+
+## Other suites
+
+- [`native/README.md`](native/README.md): Cerulean-only comprehensive suite;
+  runner selects `--backend c` by default or `--backend llvm` with
+  `--backend llvm`.
+- [`comparative/README.md`](comparative/README.md): major-language comparison;
+  runner uses the compiler's default backend and records the compiler binary
+  hash in every report.
+- [`compiler/README.md`](compiler/README.md): self-hosted compiler benchmark
+  runner. Its checked-in report predates the machine-backend cutover and still
+  checks a C-emission fixpoint.

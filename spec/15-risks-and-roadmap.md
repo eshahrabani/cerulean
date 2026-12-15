@@ -15,12 +15,16 @@
 11. **Ecosystem.** A systems language needs a standard library, package registry, build tooling, and bindings. Agents can port libraries, but the core must be usable first.
 12. **Async complexity.** Borrows across `await`, cancellation, and executor choice are hard. v0.1 restricts async to avoid a second ownership model.
 13. **Self-hosting can overclaim.** A compiler written in Cerulean but backed by a dynamic runtime and a partial checker may pass a fixpoint while missing the language's static guarantees. The Level 8 profile is therefore separate from Levels 0–7, requires declared unchecked areas, and does not count as conformance evidence for them.
-14. **The bootstrap runtime is far from native performance.** The checked-in
-    comparative profile reports the self-hosted C backend about 28–34x slower
-    than Rust, C++, C, and Go on the geometric mean. A self-hosted fixpoint is
-    not evidence of runtime viability. Mitigation: keep the reference LLVM
-    target separate, publish both results, and close the gap with typed/LLVM
-    code generation and measured fast paths before claiming systems readiness.
+14. **The bootstrap runtime is far from native performance.** Checked-in
+    comparative records show the self-hosted C backend (2026-12-04) about
+    28–34x slower than Rust, C++, C, and Go on the geometric mean, and the
+    optimized self-hosted LLVM backend (2026-12-07) 1.37x slower than the
+    per-workload best of C/C++/Rust; the current default machine backend has no
+    checked-in comparative report yet. A self-hosted fixpoint is not evidence
+    of runtime viability. Mitigation: keep the reference LLVM target separate,
+    publish all records with backend provenance, add machine-backend
+    measurements, and close the gap with typed/native code generation and
+    measured fast paths before claiming systems readiness.
 
 ## 15.2 Open questions
 
@@ -155,16 +159,12 @@ A kill criterion is a successful experiment, not a failure of the project.
 
 ## 15.5 Next implementation actions
 
-1. Freeze the grammar and diagnostics schema.
-2. Build the lexer/parser/formatter and a golden CST test suite.
-3. Implement the type checker against the example corpus.
-4. Implement the place-based ownership checker and E03xx diagnostics.
-5. Implement the capability graph and policy checker.
-6. Implement the C backend and C FFI vertical slice.
-7. Implement `ceru check`, `ceru fmt`, `ceru fix`, `ceru verify`.
-8. Add the agent JSON-RPC surface and context/impact queries.
-9. Extend the WASM core backend with sandboxed foreign-module imports; add C++/Rust/asm execution coverage.
-10. Run the first CADS pilot, publish the failures, and revise.
-11. Keep the Level 8 bootstrap fixpoint green and grow its checker toward ownership/capability conformance before treating it as a replacement front end.
+1. Enforce the 2026-12 intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`, declared intrinsic registry, absolute `link` path rejection, retirement of ambient `Raw.*`) in both compilers and the examples.
+2. Measure and publish the current default machine backend in the native and comparative suites; close the runtime gap with typed/native code generation and fast paths.
+3. Resolve or retain explicitly the fixed legacy-only deviations: WASM emission, manifest/lockfile/package commands, and extra agent JSON-RPC methods.
+4. Complete the Level 7 media/profile work: decoded audio/video frames and the `std.simd`/`std.gpu` library profiles.
+5. Align the self-hosted checker's remaining ownership/capability/interface gaps with the declared subset and extend the conformance/golden corpus.
+6. Run the first CADS pilot, publish the failures, and revise.
+7. Regenerate benchmark reports with exact current-compiler provenance and keep the Level 8 fixpoint evidence green.
 
 See [`../docs/IMPLEMENTATION.md`](../docs/IMPLEMENTATION.md) for a concrete compiler/toolchain plan.

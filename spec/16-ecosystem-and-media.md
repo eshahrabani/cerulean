@@ -23,12 +23,12 @@ injected implicitly.
 Application logic in the standard library MUST be written in Cerulean. A module MAY contain a `foreign` declaration only when the declaration is a platform or runtime binding that cannot be expressed in Cerulean:
 
 - `std.math` provides mathematical functions; target instruction intrinsics or a host math-library binding MAY implement them only under the accuracy and special-value contract in §16.2.1;
-- `std.gui` binds the native window and drawing API;
-- `std.media` binds the host media codec/container engine;
+- `std.gui` provides window, canvas, and drawing APIs; a target MAY bind a native window system, or implement them purely in Cerulean as the reference software canvas does;
+- `std.media` provides container and playback APIs; a target MAY bind a host media codec/container engine, or implement a pure model as the reference implementation does;
 - `std.sys`/`std.raw` bind low-level OS/runtime operations and compiler intrinsics behind typed, capability-aware, unsafe wrappers;
 - `std.gpu` binds optional accelerator drivers and kernel submission behind the `Gpu` capability and unsafe wrappers.
 
-All module policy, data structures, parsing, formatting, control flow, and error mapping MUST be Cerulean source. A module MUST NOT delegate its application-level algorithms to a foreign callback merely to shorten the implementation. Low-level OS and device operations MUST NOT use an ambient intrinsic namespace or bypass capabilities; the safe wrapper validates inputs, checks capabilities, and converts raw status codes to typed `Result` errors.
+All module policy, data structures, parsing, formatting, control flow, and error mapping MUST be Cerulean source. A module MUST NOT delegate its application-level algorithms to a foreign callback merely to shorten the implementation. Low-level OS and device operations MUST NOT use an ambient intrinsic namespace or bypass capabilities; the safe wrapper validates inputs, checks capabilities, and converts raw status codes to typed `Result` errors. Pure-Cerulean implementations are permitted; the reference source standard library currently provides pure math, GUI, and media modules and does not yet provide `std.simd` or `std.gpu`.
 
 The required source modules cover at least:
 
@@ -146,7 +146,9 @@ The reference profile requires:
 The media engine MUST expose an opaque handle and a frame buffer with explicit
 ownership. Frame buffers are read under a lock; the UI copies the current
 frame before releasing the lock. The engine MUST NOT retain a Cerulean
-pointer after a call returns.
+pointer after a call returns. The current reference example implements the
+pure-Cerulean header, state-model, and software-canvas portion; host-codec
+decoding remains an open Level 7 target.
 
 ## 16.5 Verification requirements
 

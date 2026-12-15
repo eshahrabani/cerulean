@@ -9,6 +9,12 @@ JIT-compiles embedded PTX matvec kernels, and offloads quantized matrix
 products to the GPU while keeping the CPU path as a transparent fallback. Model
 weights are read directly from a GGUF file with Linux syscalls.
 
+> Scope note: this example is an application prototype, not conformance
+> evidence. Its machine-backend `Raw.*` intrinsics and absolute CUDA driver
+> `link` path predate the declared intrinsic/ABI rules in spec chapter 10 and
+> Appendix D and do not satisfy that tightening yet. The pure-Cerulean CPU
+> path exercises the current machine backend without those GPU paths.
+
 ## Build and run
 
 ```bash
@@ -29,8 +35,8 @@ weights are read directly from a GGUF file with Linux syscalls.
 ./build/qwen4_infer --model /path/to/model.gguf --ids 0 --max-tokens 0 --logits /tmp/logits.bin
 ```
 
-`--model` defaults to the local Qwen4-35B-A3B AD-Q4_K_M GGUF path used during
-development; pass `--model` for any other file. Supported flags:
+`--model` defaults to a developer-local Qwen4-35B-A3B AD-Q4_K_M GGUF path;
+pass `--model` for any other file. Supported flags:
 
 | Flag | Meaning |
 |---|---|

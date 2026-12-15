@@ -1,20 +1,20 @@
 # Self-hosted compiler benchmarks
 
-This directory measures the Cerulean compiler that is written in Cerulean
-(`bootstrap/src/main.ceru`), not the Python bootstrap seed. The runner executes
-real workloads: checking the compiler's own 12-module source, emitting C,
-checking the full examples tree, building and validating the nine runtime
-kernels, running contract tests, building the GUI and VLC applications, and
-proving the stage-1/stage-2 C fixpoint.
+This directory measures the Cerulean compiler written in Cerulean
+(`bootstrap/src/main.ceru`). The runner executes real workloads: checking the
+compiler's own 23-module source graph, emitting C, checking the full examples
+tree, building and validating the nine runtime kernels, running contract tests,
+building the GUI studio and VLC-style applications, and running a two-stage
+self-fixpoint. It never substitutes mocks.
 
 These measurements are descriptive compiler infrastructure. They are not the
 runtime-dominance contract in [`spec/13-evaluation.md`](../../spec/13-evaluation.md).
-Runtime performance has two separate records: `benchmark/run_benchmarks.py`
-measures the reference LLVM pipeline against C/C++/Rust, and
-`benchmark/comparative/` measures the self-hosted C backend against the ten
-major general-purpose languages. The comparative result currently shows the
-self-hosted C backend roughly 28–34x slower than Rust/C++/C/Go on the geometric
-mean; it is not a substitute for the reference runtime target.
+The checked-in report measures an earlier C-emission path and C-text fixpoint;
+the current default compiler backend is the C-free machine backend, and this
+runner has not been updated to time the machine-ELF fixpoint or the new
+Qwen4 application. See [`../../docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md)
+for report provenance and [`../../bootstrap/fixpoint.md`](../../bootstrap/fixpoint.md)
+for current machine-ELF fixpoint evidence.
 
 ## Build the measured compiler
 
@@ -24,9 +24,11 @@ bootstrap/bootstrap.sh
 
 The measured binary defaults to the installed `build/selfhost/ceru-self` and
 must be built from the current `bootstrap/src` sources. Pass `--compiler` to
-measure a different self-hosted binary.
-The compiler emits C and invokes the host C/C++ toolchain; `pkg-config` is used
-for GUI foreign modules.
+measure a different self-hosted binary. The checked-in report was produced
+before the machine-backend cutover; its `self-fixpoint` check compares
+`stage1.c` and `stage2.c` and therefore only works against a compiler whose
+build path emits C (for example with an explicit `--backend c` wrapper) or an
+updated runner.
 
 ## Run
 
@@ -45,15 +47,15 @@ Domains:
 
 | Domain | What is measured |
 |---|---|
-| `check-self` | parse, load, index, and check the 12-module compiler |
+| `check-self` | parse, load, index, and check the compiler source graph (currently 23 modules) |
 | `emit-self` | checker plus deterministic C emission for the compiler |
-| `check-examples` | the complete examples tree, including both applications |
+| `check-examples` | the complete examples tree, including all applications |
 | `build-kernel` | check and native build of `benchmark/native/kernels/systems.ceru` |
 | `runtime-kernels` | external wall time for all nine validated systems checksums |
-| `build-gui` | native GUI studio build with GTK4/Cairo |
-| `build-vlc` | native VLC-style application build with libvlc |
+| `build-gui` | native GUI studio build (pure Cerulean software-rendered app) |
+| `build-vlc` | native VLC-style media cockpit build (pure Cerulean software media app) |
 | `test-contracts` | native test/property harness for `examples/contracts.ceru` |
-| `self-fixpoint` | stage 1 builds stage 2; `stage1.c` and `stage2.c` compared byte-for-byte |
+| `self-fixpoint` | stage 1 builds stage 2; historically `stage1.c` and `stage2.c` compared byte-for-byte |
 
 Peak RSS is the maximum resident set size reported by `/usr/bin/time -v`.
 Output bytes are the generated C file size where applicable. The runner fails

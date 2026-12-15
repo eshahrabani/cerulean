@@ -202,7 +202,8 @@ A backend that silently drops a safety check is non-conforming.
 
 ## 9.6 Backends and targets
 
-- **LLVM** is the primary optimized native backend.
+- **Machine** is the direct C-free x86-64 Linux native backend used by the self-hosted bootstrap compiler.
+- **LLVM** is the optimized native backend for cross-platform and foreign forms.
 - **C** is a bootstrap and portability backend. It must preserve semantics, including capability checks at the boundary and contract checks.
 - **WASM** is the sandbox backend for untrusted foreign modules and portable plugins.
 - Initial targets: `x86_64`, `aarch64`, `wasm32`. More targets may be added with `@cfg` and ABI manifests.
@@ -212,8 +213,8 @@ A backend that silently drops a safety check is non-conforming.
 
 ### 9.6.1 WASM profile
 
-The reference WASM backend emits a self-contained binary for the checked core
-subset:
+The retained legacy reference WASM backend emits a self-contained binary for the
+checked core subset (self-hosted WASM emission is a declared deviation):
 
 - primitive integer, float, and boolean values;
 - top-level functions with primitive parameters/results, local bindings,

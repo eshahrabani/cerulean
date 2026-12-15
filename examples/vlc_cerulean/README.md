@@ -20,14 +20,15 @@ syscalls and no C runtime or linker participation.
 ## Test
 
 ```bash
-build/vlc_cerulean --self-test --fixtures tests/fixtures/media \
+./build/vlc_cerulean --self-test --fixtures tests/fixtures/media \
   --screenshot /tmp/vlc.png
 ```
 
 The self-test loads the checked-in WAV, OGG, and MP4 fixtures, validates their
 container headers in Cerulean, exercises play/pause/stop/seek/volume/playlist
-paths, renders a software preview frame, and writes a 1280×800 PNG. It works
-without a display or host codec installation.
+paths, models a software preview frame, and writes a 1280×800 PNG. It works
+without a display or host codec installation; audio/video decoding is not
+implemented.
 
 ## Keys
 
