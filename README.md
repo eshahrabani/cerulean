@@ -163,7 +163,7 @@ python3 -m unittest tests.test_mcp_server tests.test_agent_docs -v
 │   └── README.md                 MCP quick start and client configuration
 ├── examples/                     illustrative Cerulean programs and source-first apps
 │   ├── gui_studio/               software-rendered dashboard and PNG export
-│   ├── vlc_cerulean/             software media cockpit and PNG screenshots
+│   ├── vlc_cerulean/             native X11 media cockpit and PNG screenshots
 │   └── qwen4_infer/              GGUF/Qwen4 inference engine with optional CUDA path
 ├── stdlib/src/std/               Cerulean source standard library (`std.*`; registry-backed intrinsic declarations in `std.raw` and `std.platform`)
 ├── bootstrap/                    self-hosted compiler written in Cerulean
@@ -225,6 +225,7 @@ bootstrap/bootstrap.sh
 ./ceru build examples/gui_studio --out build/gui_studio
 ./build/gui_studio --self-test
 ./ceru build examples/vlc_cerulean --out build/vlc_cerulean
+./build/vlc_cerulean --fixtures tests/fixtures/media
 ./build/vlc_cerulean --self-test --fixtures tests/fixtures/media --screenshot /tmp/vlc.png
 ./ceru build examples/qwen4_infer --out build/qwen4_infer
 ./ceru prove examples/proofs.ceru --json
@@ -289,9 +290,9 @@ python3 -m unittest discover -s legacy/compiler/tests -v
   interop, SIMD/GPU/sys/platform wrappers, a pure software media model, and a
   pure software GUI canvas/PNG writer.
 - The checked-in applications under `examples/` are `gui_studio/` (software
-  dashboard), `vlc_cerulean/` (software media cockpit with header/state
-  self-tests, playback-model checks, and PNG screenshots; no codec decode and
-  CLI mains do not read live input), and `qwen4_infer/` (GGUF/Qwen4 inference
+  dashboard), `vlc_cerulean/` (pure Cerulean native X11 media cockpit with live
+  input, playback-model checks, header/state self-tests, and headless PNG
+  screenshots; no codec decode), and `qwen4_infer/` (GGUF/Qwen4 inference
   engine with `std.raw` wrappers, an optional `foreign "c" cuda` block linked
   to `libcuda.so.1`, runtime host-driver probing, and CPU fallback). All are
   illustrative applications, not conformance evidence.

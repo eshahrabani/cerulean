@@ -48,10 +48,12 @@ Additional applications:
 
 | Path | Demonstrates |
 |---|---|
-| `vlc_cerulean/` | Pure Cerulean media cockpit: fixture header checks, playlist, transport, seeking, volume, software drawing, and PNG screenshots (see [`vlc_cerulean/README.md`](vlc_cerulean/README.md)) |
+| `vlc_cerulean/` | Pure Cerulean native X11 media cockpit: live window/input, fixture header checks, playlist, transport, seeking, volume, software drawing, headless PNG screenshots, and self-tests (see [`vlc_cerulean/README.md`](vlc_cerulean/README.md)) |
 | `qwen4_infer/` | GGUF/Qwen4 LLM inference engine: mmap reader, byte-level BPE tokenizer, dequantizers, Qwen4 forward pass, optional CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation (see [`qwen4_infer/README.md`](qwen4_infer/README.md)) |
 
-The GUI and VLC CLI mains currently render frames, screenshots, or run
-self-tests and exit; their libraries include key/click handlers for host
-integration, but the CLIs do not read live input. Application-specific scope
-and features live in each application's README.
+The `gui_studio` CLI renders frames, screenshots, or runs self-tests and exits;
+its library includes key/click handlers for host integration. The
+`vlc_cerulean` CLI opens a live native X11 window with keyboard and mouse input
+by default, with headless screenshot/self-test flags when no display is
+available. Application-specific scope and features live in each application's
+README.

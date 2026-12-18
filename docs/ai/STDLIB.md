@@ -282,8 +282,10 @@ fn main(caps: Caps) -> Result[(), dyn Error] {
   `end`, `rect`, `image`, `round_rect`, `circle`, `line`, `text`,
   `text_center`, `width`, `height`, `mouse_x/y`, `mouse_down`, `take_key`,
   `scroll_y`, `click_x/y`, `wait`, `set_title`, `request_close`, `present`,
-  `screenshot`, `screenshot_to`). `EVENT_*` constants are `u64`. No display
-  server or native toolkit is required; CLI apps in B0 do not read live input.
+  `screenshot`, `screenshot_to`). `EVENT_*` constants are `u64`. The `std.gui`
+  surface needs no display server or native toolkit and its headless CLI apps
+  do not read live input; applications such as `examples/vlc_cerulean/` can
+  layer their own native window protocol over `std.platform` and `Net`.
 - `std.media`: software media model, not a codec. `Media`, `MediaError`,
   `STATE_*` constants; `load_text(path, content, width, height, headless)`,
   `load(fs, path, width, height, headless)`,

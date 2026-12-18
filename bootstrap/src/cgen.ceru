@@ -4034,6 +4034,14 @@ fn cgen_intrinsic_arg_decls(g: inout Emitter, mod: ast.Module, prog: ast.Program
 fn cgen_raw_intrinsic_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, ns: Text, method: Text) -> Text {
     let decls = cgen_intrinsic_arg_decls(inout g, mod, prog, idx, inout ctx, call);
     if (ns == "raw") {
+        if (method == "platform_host_alloc") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_alloc(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_store_u8") { return f"({{ {decls} platform_host_store_u8(cr_to_i64(_a0), cr_to_i64(_a1)); cr_unit(); }})"; }
+        if (method == "platform_host_load_u8") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_load_u8(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_store_u32") { return f"({{ {decls} platform_host_store_u32(cr_to_i64(_a0), cr_to_i64(_a1)); cr_unit(); }})"; }
+        if (method == "platform_host_load_u32") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_load_u32(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_read") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_read(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2))); }})"; }
+        if (method == "platform_host_write") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_write(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2))); }})"; }
+        if (method == "platform_host_conn_fd") { return f"({{ {decls} cr_from_i64((int64_t)cr_to_i64(cr_field(_a0, \"fd\"))); }})"; }
         if (method == "load_u8") { return f"({{ {decls} cr_from_u64((uint64_t)(*(const uint8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
         if (method == "load_i8") { return f"({{ {decls} cr_from_i64((int64_t)(*(const int8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
         if (method == "store_u8") { return f"({{ {decls} *(uint8_t *)(uintptr_t)cr_to_u64(_a0) = (uint8_t)cr_to_u64(_a1); cr_unit(); }})"; }

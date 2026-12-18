@@ -274,6 +274,8 @@ class CGenerator:
         out: list[str] = []
         for name, fi in sorted(self.program.foreigns.items()):
             abi = (fi.abi or "").lower()
+            if abi == "intrinsic":
+                continue
             if abi not in ("c", "c++"):
                 self.unsupported(
                     f"native backend supports C foreign modules only; `{name}` uses `{fi.abi}`",
@@ -600,7 +602,7 @@ class CGenerator:
 
     def bind_pattern(self, pat: ast.Pattern, value: str, *, ref: bool = False) -> list[str]:
         if isinstance(pat, ast.WildcardPattern):
-            return []
+            return [f"(void)({value});"]
         if isinstance(pat, ast.BindingPattern):
             return self.bind_name(pat.name, value)
         if isinstance(pat, ast.PathPattern) and len(pat.path) == 1 and pat.fields is None and pat.positional is None:
@@ -1232,6 +1234,11 @@ class CGenerator:
     def emit_foreign_call(self, fn: FnInfo, call: ast.CallExpr) -> str:
         if len(call.args) != len(fn.params):
             self.unsupported(f"wrong argument count for foreign function `{fn.name}`", call.span)
+        if fn.name == "platform_host_conn_fd":
+            return self.sequence(
+                [("CrValue", self.emit_expr(call.args[0].expr))],
+                lambda names: f"cr_from_i64((int64_t)cr_to_i64(cr_field({names[0]}, \"fd\")))",
+            )
         def build(names: list[str]) -> str:
             args = [self.ffi_value_code(name, p.ty) for name, p in zip(names, fn.params)]
             call_text = f"{fn.name}({', '.join(args)})"

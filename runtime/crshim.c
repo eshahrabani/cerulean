@@ -490,6 +490,10 @@ int crh_main_status_stdout(CrH result) {
 }
 
 int64_t crh_to_i64(CrH value) { return (int64_t)cr_to_i64(value ? *value : cr_unit()); }
+int64_t crh_conn_fd(CrH value) {
+    CrValue conn = value ? *value : cr_unit();
+    return (int64_t)cr_to_i64(cr_field(conn, "fd"));
+}
 uint64_t crh_to_u64(CrH value) { return (uint64_t)cr_to_u64(value ? *value : cr_unit()); }
 double crh_to_f64(CrH value) { return cr_to_f64(value ? *value : cr_unit()); }
 float crh_to_f32(CrH value) { return cr_to_f32(value ? *value : cr_unit()); }

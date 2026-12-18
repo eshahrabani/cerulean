@@ -148,6 +148,41 @@ pub fn open_current(state: inout AppState, fs: Fs) -> bool {
     return true;
 }
 
+pub fn advance(state: inout AppState, elapsed_ms: i64) {
+    if (elapsed_ms <= 0) {
+        return;
+    }
+    let frames = elapsed_ms / 20;
+    if (frames > 0) {
+        state.tick += unsafe "elapsed frame count is nonnegative" {
+            frames as! usize
+        };
+    }
+    if (state.handle == 0) {
+        return;
+    }
+    if (state.playing && !state.paused) {
+        state.position_ms += elapsed_ms;
+        if (state.duration_ms > 0 && state.position_ms >= state.duration_ms) {
+            state.position_ms = state.duration_ms;
+            state.playing = false;
+            state.paused = false;
+            state.status = "ended";
+            state.buffered = 6;
+        } else {
+            state.status = "playing";
+            state.buffered = 3;
+        }
+    } else if (state.playing && state.paused) {
+        state.status = "paused";
+        state.buffered = 4;
+    } else if (state.status == "stopped") {
+        state.buffered = 5;
+    } else if (state.status == "ended") {
+        state.buffered = 6;
+    }
+}
+
 pub fn refresh(state: inout AppState) {
     state.tick += 1;
     if (state.handle == 0) {

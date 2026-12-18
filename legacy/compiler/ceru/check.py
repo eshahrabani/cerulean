@@ -578,7 +578,7 @@ class Checker:
                             self.program.functions[fn.qualified] = fn
                     elif isinstance(sub, ast.CodeBlock):
                         fi.code.append(sub)
-                if item.abi.lower() not in ("c", "c++", "rust", "asm"):
+                if item.abi.lower() not in ("c", "c++", "rust", "asm", "intrinsic"):
                     self.error("E0609", f"unsupported foreign ABI `{item.abi}`", item.span)
                 for cb in fi.code:
                     if cb.lang.lower() != item.abi.lower() and not (

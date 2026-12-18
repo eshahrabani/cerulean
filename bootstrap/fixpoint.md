@@ -10,10 +10,10 @@ stage 2:        stage 1 builds the same sources with --backend machine
 stage 3:        stage 2 builds the same sources with --backend machine
 modules:        26
 functions:      1934
-stage1 ELF:     4,779,368 bytes
-stage2 ELF:     4,779,368 bytes
-stage3 ELF:     4,779,368 bytes
-sha256:         106a6745c3590e4b91248cb53f2c159d357aacdc2308ac0f5634cbf4f7651815
+stage1 ELF:     4,782,944 bytes
+stage2 ELF:     4,782,944 bytes
+stage3 ELF:     4,782,944 bytes
+sha256:         2578d932873c1ae3296388c056e313108c8e73e1205c35394c738bbed5ae3107
 binary cmp:     stage1 == stage2 == stage3
 ```
 

@@ -359,6 +359,7 @@ class LLVMGenerator:
         "crh_set_args": ("void", ["i32", "ptr"]),
         "crh_main_status": ("i32", ["ptr"]),
         "crh_to_i64": ("i64", ["ptr"]),
+        "crh_conn_fd": ("i64", ["ptr"]),
         "crh_to_u64": ("i64", ["ptr"]),
         "crh_to_f64": ("double", ["ptr"]),
         "crh_to_f32": ("float", ["ptr"]),
@@ -1421,6 +1422,20 @@ class LLVMGenerator:
     def emit_foreign(self) -> None:
         for name, fi in sorted(self.program.foreigns.items()):
             abi = (fi.abi or "").lower()
+            if abi == "intrinsic":
+                for fn in sorted(fi.functions.values(), key=lambda f: f.name):
+                    if not fn.name.startswith("platform_host_") or fn.name == "platform_host_conn_fd":
+                        continue
+                    self.foreign_decls[fn.name] = (
+                        self.ffi_llvm_type(fn.ret),
+                        [self.ffi_llvm_type(p.ty) for p in fn.params],
+                    )
+                    argtypes = ", ".join(self.ffi_llvm_type(p.ty) for p in fn.params)
+                    key = "foreign:" + fn.name
+                    self.decls.declare_raw(
+                        f"declare {self.ffi_llvm_type(fn.ret)} @{fn.name}({argtypes})", key
+                    )
+                continue
             if abi not in ("c", "c++"):
                 self.unsupported(
                     f"LLVM backend supports C foreign modules only; `{name}` uses `{fi.abi}`",
@@ -2933,6 +2948,9 @@ class LLVMGenerator:
         if len(call.args) != len(fn.params):
             self.unsupported(f"wrong argument count for foreign function `{fn.name}`", call.span)
         vals = [self.emit_expr(a.expr) for a in call.args]
+        if fn.name == "platform_host_conn_fd":
+            raw = self.f.call("i64", "crh_conn_fd", [f"ptr {vals[0]}"])
+            return self.f.call("ptr", "crh_from_i64", [f"i64 {raw}"])
         llvm_args: list[str] = []
         for value, param in zip(vals, fn.params):
             llvm_args.append(self.ffi_arg(value, param.ty))

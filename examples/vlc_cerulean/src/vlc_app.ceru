@@ -4,44 +4,38 @@ import vlc_canvas;
 import vlc_model;
 
 fn usize_i32(value: usize) -> i32 {
-    return match (value as? i32) {
-        Some(converted) => converted,
-        None => 0,
+    return unsafe "layout coordinates fit in i32" {
+        value as! i32
     };
 }
 
 fn usize_f(value: usize) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
+    return unsafe "canvas dimensions are exactly representable" {
+        value as! f64
     };
 }
 
 fn i32_f(value: i32) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
+    return unsafe "small layout values convert exactly" {
+        value as! f64
     };
 }
 
 fn i64_f(value: i64) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
+    return unsafe "small layout values convert exactly" {
+        value as! f64
     };
 }
 
 fn f64_i32(value: f64) -> i32 {
-    return match (value as? i32) {
-        Some(converted) => converted,
-        None => 0,
+    return unsafe "layout coordinate is finite" {
+        value as! i32
     };
 }
 
 fn f64_i64(value: f64) -> i64 {
-    return match (value as? i64) {
-        Some(converted) => converted,
-        None => 0,
+    return unsafe "layout coordinate is finite" {
+        value as! i64
     };
 }
 
@@ -49,9 +43,8 @@ fn f64_usize(value: f64) -> usize {
     if (value < 0.0) {
         return 0;
     }
-    return match (value as? usize) {
-        Some(converted) => converted,
-        None => 0,
+    return unsafe "nonnegative layout coordinate" {
+        value as! usize
     };
 }
 

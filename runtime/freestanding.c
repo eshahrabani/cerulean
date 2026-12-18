@@ -854,6 +854,14 @@ int fputc(int c, FILE *file) {
 int fputc_unlocked(int c, FILE *file) { return fputc(c, file); }
 
 int close(int fd) { return crt_syscall3(CRT_SYS_CLOSE, fd, 0, 0) < 0 ? -1 : 0; }
+ssize_t read(int fd, void *buffer, size_t count) {
+    return (ssize_t)crt_syscall3(CRT_SYS_READ, fd, (long)buffer, (long)count);
+}
+
+ssize_t write(int fd, const void *buffer, size_t count) {
+    return (ssize_t)crt_syscall3(CRT_SYS_WRITE, fd, (long)buffer, (long)count);
+}
+
 
 int fseek(FILE *file, long offset, int whence) {
     crt_file *handle = crt_file_of(file);

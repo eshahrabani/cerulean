@@ -105,6 +105,15 @@ pub fn all() -> List[IntrinsicEntry] {
     out.push(entry("raw", "atomic_store_u64", "*mut u64|u64", "()", "sync", "x86_64", false));
     out.push(entry("raw", "atomic_fetch_add_u64", "*mut u64|u64", "u64", "sync", "x86_64", false));
     out.push(entry("raw", "atomic_compare_exchange_u64", "*mut u64|u64|u64", "bool", "sync", "x86_64", false));
+    // Host display/memory primitives backing std.platform native window helpers.
+    out.push(entry("raw", "platform_host_alloc", "i64", "i64", "alloc", "x86_64", true));
+    out.push(entry("raw", "platform_host_store_u8", "i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "platform_host_load_u8", "i64", "i64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "platform_host_store_u32", "i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "platform_host_load_u32", "i64", "i64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "platform_host_read", "i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_write", "i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_conn_fd", "Conn", "i64", "pure", "x86_64", false));
     // Machine-profile extension intrinsics backing std.raw and std.gpu.
     out.push(entry("machine", "m_alloc", "i64", "i64", "alloc", "x86_64", true));
     out.push(entry("machine", "m_free", "i64|i64", "()", "alloc", "x86_64", true));

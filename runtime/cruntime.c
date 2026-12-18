@@ -17,6 +17,8 @@ static void cr_pool_init(void);
 #include <pthread.h>
 #include <stdint.h>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <netdb.h>
 #include <arpa/inet.h>
@@ -2627,7 +2629,77 @@ static int net_split_endpoint(const char *address, char *host, size_t host_cap,
     return 1;
 }
 
+int64_t platform_host_alloc(int64_t size) {
+    size_t n = size > 0 ? (size_t)size : 1;
+    void *p = calloc(1, n);
+    return p ? (int64_t)(intptr_t)p : -1;
+}
+
+void platform_host_store_u8(int64_t addr, int64_t value) {
+    *(uint8_t *)(uintptr_t)addr = (uint8_t)value;
+}
+
+int64_t platform_host_load_u8(int64_t addr) {
+    return (int64_t)*(const uint8_t *)(uintptr_t)addr;
+}
+
+void platform_host_store_u32(int64_t addr, int64_t value) {
+    uint32_t v = (uint32_t)value;
+    memcpy((void *)(uintptr_t)addr, &v, 4);
+}
+
+int64_t platform_host_load_u32(int64_t addr) {
+    uint32_t v = 0;
+    memcpy(&v, (const void *)(uintptr_t)addr, 4);
+    return (int64_t)v;
+}
+
+int64_t platform_host_read(int64_t fd, int64_t addr, int64_t count) {
+    ssize_t n;
+    do {
+        n = read((int)fd, (void *)(uintptr_t)addr, (size_t)count);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return -(int64_t)errno;
+    return (int64_t)n;
+}
+
+int64_t platform_host_write(int64_t fd, int64_t addr, int64_t count) {
+    const unsigned char *p = (const unsigned char *)(uintptr_t)addr;
+    size_t total = 0;
+    while (total < (size_t)count) {
+        ssize_t n = write((int)fd, p + total, (size_t)count - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -(int64_t)errno;
+        }
+        if (n == 0) break;
+        total += (size_t)n;
+    }
+    return (int64_t)total;
+}
+
 static CrValue net_connect_value(const char *address) {
+    if (address && strncmp(address, "unix:", 5) == 0) {
+        const char *path = address + 5;
+        size_t plen = strlen(path);
+        if (plen == 0 || plen >= sizeof(((struct sockaddr_un *)0)->sun_path))
+            return cr_err(net_error_value("invalid unix socket path"));
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) return cr_err(net_error_value("connection failed"));
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        memcpy(addr.sun_path, path, plen + 1);
+        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            close(fd);
+            return cr_err(net_error_value("connection failed"));
+        }
+        struct timeval tv;
+        tv.tv_sec = 0;
+        tv.tv_usec = 10000;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        return cr_ok(net_conn_value(fd));
+    }
     char host[1024];
     char port[32];
     if (!net_split_endpoint(address, host, sizeof(host), port, sizeof(port)))

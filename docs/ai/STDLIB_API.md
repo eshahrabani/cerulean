@@ -563,6 +563,22 @@ and lifetimes in a safe wrapper.
 - `pub fn atomic_store_u64(ptr: *mut u64, value: u64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn atomic_fetch_add_u64(ptr: *mut u64, value: u64) -> u64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn atomic_compare_exchange_u64(ptr: *mut u64, expected: u64, desired: u64) -> bool` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_alloc(size: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_store_u8(addr: i64, value: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_load_u8(addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_store_u32(addr: i64, value: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_load_u32(addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_read(fd: i64, addr: i64, count: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_write(fd: i64, addr: i64, count: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_conn_fd(conn: Conn) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn alloc_host_bytes(size: i64) -> i64`
+- `pub fn store_host_u8(addr: i64, value: i64)`
+- `pub fn load_host_u8(addr: i64) -> i64`
+- `pub fn store_host_u32(addr: i64, value: i64)`
+- `pub fn load_host_u32(addr: i64) -> i64`
+- `pub fn read_host_fd(fd: i64, addr: i64, count: i64) -> i64`
+- `pub fn write_host_fd(fd: i64, addr: i64, count: i64) -> i64`
+- `pub fn conn_host_fd(conn: Conn) -> i64`
 
 ## `std.proc`
 

@@ -7222,6 +7222,118 @@ fn emit_intrinsic_static(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
         return Err(f"machine2: unsupported machine intrinsic `{method}`");
     }
     if (ns == "raw") {
+        if (method == "platform_host_alloc") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_alloc takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            call_label(inout g, "rt_raw_alloc");
+            return Ok(());
+        }
+        if (method == "platform_host_store_u8") {
+            if (args.len() != 2) {
+                return Err("machine2: raw.platform_host_store_u8 takes two arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_mr8_base(inout g, 6, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_load_u8") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_load_u8 takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            movzx_r_byte(inout g, 0, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_store_u32") {
+            if (args.len() != 2) {
+                return Err("machine2: raw.platform_host_store_u32 takes two arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_mr32_base(inout g, 6, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_load_u32") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_load_u32 takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rm32_base(inout g, 0, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_read") {
+            if (args.len() != 3) {
+                return Err("machine2: raw.platform_host_read takes three arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            call_label(inout g, "rt_native_read");
+            return Ok(());
+        }
+        if (method == "platform_host_write") {
+            if (args.len() != 3) {
+                return Err("machine2: raw.platform_host_write takes three arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            call_label(inout g, "rt_native_write");
+            return Ok(());
+        }
+        if (method == "platform_host_conn_fd") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_conn_fd takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rm_base(inout g, 0, 7, 0);
+            return Ok(());
+        }
         if (method == "load_u8") {
             return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_raw_load_u8", args, 1);
         }
@@ -16328,9 +16440,95 @@ fn emit_runtime(g: inout Asm) {
     ret_instr(inout g);
     // rt_net_connect(text=rdi) -> Result[Conn, NetError]
     mark(inout g, "rt_net_connect");
-    prologue(inout g, 128);
+    prologue(inout g, 256);
     let net_error_text = add_text(inout g, "network error");
     mov_mr_local(inout g, 7, -8);
+    mov_rm_local(inout g, 0, -8);
+    mov_rm_base(inout g, 1, 0, 0);
+    cmp_ri(inout g, 1, 5);
+    jcc_label(inout g, 2, "nc_tcp");
+    movzx_r_byte(inout g, 2, 0, 8);
+    cmp_ri(inout g, 2, 0x75);
+    jcc_label(inout g, 5, "nc_tcp");
+    movzx_r_byte(inout g, 2, 0, 9);
+    cmp_ri(inout g, 2, 0x6E);
+    jcc_label(inout g, 5, "nc_tcp");
+    movzx_r_byte(inout g, 2, 0, 10);
+    cmp_ri(inout g, 2, 0x69);
+    jcc_label(inout g, 5, "nc_tcp");
+    movzx_r_byte(inout g, 2, 0, 11);
+    cmp_ri(inout g, 2, 0x78);
+    jcc_label(inout g, 5, "nc_tcp");
+    movzx_r_byte(inout g, 2, 0, 12);
+    cmp_ri(inout g, 2, 0x3A);
+    jcc_label(inout g, 5, "nc_tcp");
+    mov_rm_local(inout g, 0, -8);
+    mov_rm_base(inout g, 1, 0, 0);
+    sub_ri(inout g, 1, 5);
+    cmp_ri(inout g, 1, 1);
+    jcc_label(inout g, 2, "net_error");
+    cmp_ri(inout g, 1, 107);
+    jcc_label(inout g, 7, "net_error");
+    mov_mr_local(inout g, 1, -32);
+    mov_rr(inout g, 2, 5);
+    sub_ri(inout g, 2, 256);
+    mov_ri(inout g, 10, 1);
+    mov_mr8_base(inout g, 10, 2, 0);
+    xor_rr(inout g, 10, 10);
+    mov_mr8_base(inout g, 10, 2, 1);
+    mov_rm_local(inout g, 6, -8);
+    add_ri(inout g, 6, 13);
+    mov_rr(inout g, 7, 2);
+    add_ri(inout g, 7, 2);
+    mov_rm_local(inout g, 1, -32);
+    mark(inout g, "nc_unix_copy");
+    test_reg(inout g, 1);
+    jcc_label(inout g, 4, "nc_unix_copied");
+    movzx_r_byte(inout g, 0, 6, 0);
+    mov_mr8_base(inout g, 0, 7, 0);
+    inc_r(inout g, 6);
+    inc_r(inout g, 7);
+    dec_r(inout g, 1);
+    jmp_label(inout g, "nc_unix_copy");
+    mark(inout g, "nc_unix_copied");
+    xor_rr(inout g, 0, 0);
+    mov_mr8_base(inout g, 0, 7, 0);
+    mov_ri(inout g, 7, 1);
+    mov_ri(inout g, 6, 1);
+    xor_rr(inout g, 2, 2);
+    mov_eax(inout g, 41);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "net_error");
+    mov_mr_local(inout g, 0, -16);
+    mov_rm_local(inout g, 7, -16);
+    mov_rr(inout g, 6, 5);
+    sub_ri(inout g, 6, 256);
+    mov_rm_local(inout g, 2, -32);
+    add_ri(inout g, 2, 3);
+    mov_eax(inout g, 42);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "nc_unix_failed");
+    xor_rr(inout g, 10, 10);
+    mov_mr_local(inout g, 10, -64);
+    mov_ri(inout g, 10, 10000);
+    mov_mr_local(inout g, 10, -56);
+    mov_rm_local(inout g, 7, -16);
+    mov_ri(inout g, 6, 1);
+    mov_ri(inout g, 2, 20);
+    mov_rr(inout g, 10, 5);
+    sub_ri(inout g, 10, 64);
+    mov_ri(inout g, 8, 16);
+    mov_eax(inout g, 54);
+    syscall_instr(inout g);
+    jmp_label(inout g, "nc_success");
+    mark(inout g, "nc_unix_failed");
+    mov_rm_local(inout g, 7, -16);
+    mov_eax(inout g, 3);
+    syscall_instr(inout g);
+    jmp_label(inout g, "net_error");
+    mark(inout g, "nc_tcp");
     mov_rm_local(inout g, 7, -8);
     mov_rr(inout g, 6, 5);
     sub_ri(inout g, 6, 48);
@@ -16351,6 +16549,7 @@ fn emit_runtime(g: inout Asm) {
     syscall_instr(inout g);
     test_rax(inout g);
     jcc_label(inout g, 8, "net_error");
+    mark(inout g, "nc_success");
     mov_ri(inout g, 7, 8);
     call_label(inout g, "rt_alloc");
     mov_rm_local(inout g, 2, -16);
@@ -17581,6 +17780,53 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rt_raw_write");
     mov_eax(inout g, 1);
     syscall_instr(inout g);
+    ret_instr(inout g);
+    // rt_native_read(fd=rdi, buf=rsi, count=rdx) -> ssize_t
+    mark(inout g, "rt_native_read");
+    mov_eax(inout g, 0);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    // rt_native_write(fd=rdi, buf=rsi, count=rdx) -> total written or -errno
+    mark(inout g, "rt_native_write");
+    prologue(inout g, 64);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -24);
+    xor_rr(inout g, 1, 1);
+    mov_mr_local(inout g, 1, -32);
+    mark(inout g, "native_write_loop");
+    mov_rm_local(inout g, 1, -24);
+    test_reg(inout g, 1);
+    jcc_label(inout g, 4, "native_write_done");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    mov_rm_local(inout g, 2, -24);
+    mov_eax(inout g, 1);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "native_write_neg");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "native_write_done");
+    mov_rm_local(inout g, 1, -32);
+    add_rr(inout g, 1, 0);
+    mov_mr_local(inout g, 1, -32);
+    mov_rm_local(inout g, 6, -16);
+    add_rr(inout g, 6, 0);
+    mov_mr_local(inout g, 6, -16);
+    mov_rm_local(inout g, 2, -24);
+    sub_rr(inout g, 2, 0);
+    mov_mr_local(inout g, 2, -24);
+    jmp_label(inout g, "native_write_loop");
+    mark(inout g, "native_write_neg");
+    mov_rr(inout g, 1, 0);
+    neg_r(inout g, 1);
+    cmp_ri(inout g, 1, 4);
+    jcc_label(inout g, 4, "native_write_loop");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "native_write_done");
+    mov_rm_local(inout g, 0, -32);
+    leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_raw_exit");
     mov_eax(inout g, 231);
