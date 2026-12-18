@@ -29,7 +29,7 @@ The core has four judgments:
 - \(p\) is a place; \(m \in \{\text{own}, \text{shared}, \text{exclusive}, \text{moved}, \text{uninit}\}\).
 - \(K\) is the capability context: the set of capability values in scope.
 - The expression judgment is ownership-aware through the place judgment.
-- A program is safe if it contains no `unsafe`, no foreign or intrinsic call, no inline asm, and no `static mut` access.
+- A program is *safe* when it satisfies the definition in §12.4.
 
 ## 12.3 Representative rules
 
@@ -50,7 +50,7 @@ The core has four judgments:
 | Intrinsic | declaration is registered in the target intrinsic registry | call requires `unsafe`; signature/effects/target availability are checked; no ambient intrinsic namespace |
 | Drop | place is `own` and goes out of scope | drop runs exactly once; place becomes `dropped` |
 
-The capability context is the key authority rule: no rule introduces `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, `Spawn`, or `Gpu` from nothing. Those values come from `Caps` or from attenuation of an existing capability. Memory mapping authority is reached through `Fs`; dynamic native loading and device authority are reachable only through native foreign trust/unsafe boundaries and the corresponding capability.
+The capability context is the key authority rule: no rule introduces `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, `Spawn`, `Args`, `Stdin`, or `Gpu` from nothing. Those values come from `Caps` or from attenuation of an existing capability. File and memory-mapping authority is derived through `Fs`; dynamic native loading and device authority are reachable only through native foreign trust/unsafe boundaries and the corresponding capability.
 
 ## 12.4 Safe program
 
@@ -60,7 +60,7 @@ A program is safe if:
 - it contains no foreign or intrinsic call and no inline asm;
 - it contains no `static mut` access;
 - it contains no raw-pointer dereference or address conversion;
-- it contains no `@unchecked` contract that masks a safety-relevant check (contracts do not affect memory safety, but unchecked contracts are audited);
+- any `@unchecked` contract is audited and MUST record a reason; contracts do not affect memory safety, so `@unchecked` does not disable memory-safety checks;
 - all capability values originate from `Caps` or attenuation, including `Gpu`;
 - all `Drop` implementations are safe (no unsafe in `drop`).
 
@@ -70,7 +70,7 @@ Safe code may panic, abort, allocate, and print. Those are defined effects, not 
 
 ### T1 — Parse determinism
 
-The grammar plus the statement/expression disambiguation rules in §4.6.1 define at most one CST per source text. The lexer is deterministic except for the explicitly delimited `code LANG ... end LANG` raw block. The reference parser is a hand-written recursive-descent/Pratt parser; LR(1) is not claimed. `ceru fmt` is idempotent and semantics-preserving with respect to the AST.
+The grammar plus the statement/expression disambiguation rules in §4.6.1 define at most one CST per source text. The lexer is deterministic; the explicitly delimited `code LANG ... end LANG` raw block is a deterministic exception to the Cerulean grammar that captures its contents verbatim. The reference parser is a hand-written recursive-descent/Pratt parser; LR(1) is not claimed. `ceru fmt` is idempotent and semantics-preserving with respect to the AST.
 
 ### T2 — Type soundness
 
@@ -131,13 +131,13 @@ Those are engineering, testing, review, and evaluation problems, not type-system
 
 The compiler should be structured so the formal core maps to real phases:
 
-| Formal concept | Implementation artifact |
+| Formal concept | Conceptual component |
 |---|---|
-| Place / mode / view | `PlaceId`, `PlaceState`, `BorrowId`, `BorrowMode` in the ownership checker |
-| Type judgment | Bidirectional type checker and canonical `TypeId` interner |
-| Capability context | `CapGraph` and `CapId` in the capability checker |
-| Drop | Drop elaboration and `DropState` per place |
-| Unsafe/foreign | `UnsafeBlock`, `ForeignDecl`, `AsmBlock` in typed IR and audit manifest |
-| Determinism | Content-addressed query keys; no ambient inputs |
+| Place / mode / view | Ownership checker tracking places, modes, borrows, and views |
+| Type judgment | Bidirectional type checker and canonical type interning |
+| Capability context | Capability checker and capability graph |
+| Drop | Drop elaboration and per-place drop state |
+| Unsafe/foreign | Typed IR and audit manifest recording unsafe blocks, foreign declarations, and asm blocks |
+| Determinism | Content-addressed query keys with no ambient inputs |
 
 A backend that erases these concepts must preserve their checks or be non-conforming.

@@ -11,7 +11,10 @@ ownership/borrow checker, capability checker, contract checker, test/property
 runner, linear contract prover, manifest/lockfile resolver, typed-AST
 interpreter, and LLVM IR/C/WASM backends with C/C++ foreign-block execution. It
 also implements the proof-carrying `identity`/`slice`/`patch`/`attest` commands
-and the wider JSON-RPC `agent` surface.
+and its original JSON-RPC `agent` subset. The self-hosted compiler owns the
+product implementations of WASM, manifests, and the full `agent` method set
+(including `checkpoint`/`restore`); the legacy `agent` exposes the earlier
+10-method subset.
 
 It is a bring-up implementation, not a claim of full conformance. It is written
 in Python 3 (3.10+) with no third-party runtime dependencies. Execution uses the
@@ -24,7 +27,9 @@ deterministic `cerulean.lock`.
 The newest normative intrinsic/ABI/numeric profile rules in
 [`../../spec/10-foreign-and-asm.md`](../../spec/10-foreign-and-asm.md) and
 [`../../spec/appendix-d-abi-and-runtime.md`](../../spec/appendix-d-abi-and-runtime.md)
-are specification targets not yet fully enforced by this compiler.
+are specification targets enforced by the self-hosted compiler but not by this
+compiler (for example `E0217`, `E0613`, `E0810`, the declared intrinsic
+registry, and absolute/path-like `link` rejection).
 
 ## Running
 
@@ -93,7 +98,7 @@ All commands are invoked through `python3 legacy/ceru`, not `./ceru`.
 | `verify [paths] [--json] [--certificate FILE]` | implemented; one report conforming to `cerulean.verify.v1` |
 | `build [--out FILE] [--emit exe\|native\|c\|llvm\|wasm\|ir] [--backend llvm\|c\|wasm] [--release] [--repro]` | LLVM IR by default; C and WASM backends available; `--release` wraps arithmetic in optimized native builds |
 | `prove [paths] [--json]` | proves supported linear contract clauses or reports a structured counterexample/unknown |
-| `lock`, `vendor`, `add`, `remove`, `update` | manifest/lockfile resolution and local dependency management (legacy-only) |
+| `lock`, `vendor`, `add`, `remove`, `update` | manifest/lockfile resolution and local dependency management |
 | `fix`, `explain`, `caps`, `context`, `impact`, `audit`, `doctor` | implemented |
 | `checkpoint` / `restore` | implemented over `.ceru/checkpoints` |
 | `identity`, `slice`, `patch`, `attest` | proof-carrying change protocol (`spec/18-agent-trust.md`); also implemented self-hosted |
@@ -114,7 +119,7 @@ the following observed support, not full conformance:
 | 1 — names/types | Implemented subset: modules/imports/visibility, nominal structs/enums/interfaces, generics with bounds, local inference, exhaustive matching, `Option`/`Result`, `unknown` narrowing and checked casts. |
 | 2 — ownership | Implemented subset: places, moves, `inout`/`take`, `&place` views with last-use extents, definite initialization, borrow conflicts, no returned/stored views. `Drop` execution and full field-granular move tracking are not implemented. |
 | 3 — contracts/capabilities | Implemented subset: `requires`/`ensures`/`invariant` runtime checks, `old`/`result`/`implies`, property tests with deterministic generation and shrinking, `@no_alloc`/`@no_panic`/`@pure` call-graph analyses, capability values and policy denial. `prove` covers straight-line linear arithmetic; unsupported clauses return `unknown`; attenuation widening is not statically checked. |
-| 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are unavailable in this environment; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
+| 4 — FFI/assembly | Partial: C and C++ blocks compile and run through the C ABI; Rust and assembly execution are not implemented by this compiler; inline asm is checked but not executed; ABI layout cross-checks are not implemented. |
 | 5 — build/determinism | Partial: LLVM IR/C/WASM generation, deterministic generated artifacts, source/artifact/runtime hashes, manifests, manifest/lockfile dependency graphs, and reproducible `build --repro` comparisons. WASM supports the checked core subset; manifest resolution is local/content-addressed with no registry fetching or incremental cache. |
 | 6 — agent protocol | Partial: diagnostics/verify schema-shaped JSON, context, explain, fix, impact, checkpoints, proof-carrying trust commands, and a JSON-RPC subset. No LSP or MCP wrapper; `valid_next` is heuristic and `borrow_state` reports that position queries are not exposed. |
 | 7 — ecosystem/media | Partial: pure source-first stdlib, ten-language process interop tests, pure software media/header model, and checked-in pure Cerulean GUI/media applications. Full media decoding and external-language toolchains are host prerequisites/targets. |
@@ -146,23 +151,24 @@ Other known deviations:
   executable. The LLVM and C backends share the dynamic runtime representation;
   `build --release` wraps `+`, `-`, and `*` while bounds, division, shifts, and
   memory safety remain checked.
-- The shared source standard library lives under `stdlib/src/std/`. It is pure
-  Cerulean without foreign bindings or external runtime dependencies (core
-  utilities, pure math, text, collections, sorting, encoding, paths, IO/FS,
-  time, randomness, environment/args, processes, networking/HTTP, JSON,
-  logging, testing, interop, a software media model, and a software GUI
-  canvas/PNG writer).
+- The shared source standard library lives under `stdlib/src/std/`. It is all
+  Cerulean source with no inline C/C++/Rust/asm, linker libraries, or external
+  runtime dependencies; `std.raw` and `std.platform` declare registry-backed
+  `foreign "intrinsic"` blocks behind unsafe wrappers. See
+  [`../../stdlib/README.md`](../../stdlib/README.md).
 - The newest normative intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`,
-  declared intrinsic registry, absolute `link` path rejection) are not yet
-  enforced by this compiler.
+  declared intrinsic registry, path-like `link` rejection) are not enforced by
+  this compiler; they are enforced by the self-hosted compiler.
 
 ## Self-hosting
 
-The self-hosted compiler lives in [`../../bootstrap/`](../../bootstrap/). When
-no self-hosted seed exists, `bootstrap/bootstrap.sh` may build its stage 0
-with this Python compiler (`--backend c`); otherwise it uses the checked-in
-self-hosted seed. The legacy suite also retains `test_bootstrap.py`, which
-exercises the historical C-backend bootstrap profile and negative fixtures.
+The self-hosted compiler lives in [`../../bootstrap/`](../../bootstrap/); see
+its [`../../bootstrap/fixpoint.md`](../../bootstrap/fixpoint.md) for canonical
+measurements. When no self-hosted seed exists, `bootstrap/bootstrap.sh` may
+build its stage 0 with this Python compiler (`--backend c`); otherwise it uses
+the checked-in self-hosted seed. The legacy suite also retains
+`test_bootstrap.py`, which exercises the historical C-backend bootstrap profile
+and negative fixtures.
 See [`../../bootstrap/README.md`](../../bootstrap/README.md) and
 [`../../spec/17-self-hosting.md`](../../spec/17-self-hosting.md).
 
@@ -170,9 +176,12 @@ See [`../../bootstrap/README.md`](../../bootstrap/README.md) and
 
 ```bash
 python3 -m unittest discover -s legacy/compiler/tests -v
-python3 benchmark/run_benchmarks.py --quick
-python3 benchmark/native/run_native_benchmarks.py --validate-only
-python3 benchmark/comparative/run_comparative_benchmarks.py --validate-only
+python3 benchmark/run_benchmarks.py --quick \
+  --output build/bench/quick.json --markdown build/bench/quick.md
+python3 benchmark/native/run_native_benchmarks.py --validate-only \
+  --output build/bench/native-validate.json --markdown build/bench/native-validate.md
+python3 benchmark/comparative/run_comparative_benchmarks.py --validate-only \
+  --output build/bench/comparative-validate.json --markdown build/bench/comparative-validate.md
 ```
 
 Bootstrap tests can be skipped with `CERULEAN_SKIP_BOOTSTRAP=1`. The 23 test

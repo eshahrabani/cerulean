@@ -59,6 +59,7 @@ ceru fix --all
 - `--dry-run` prints the edits without writing.
 - A fix is rejected if any edit falls outside the file, overlaps another selected edit, or would produce a parse error that the fixer cannot repair.
 - The compiler never silently modifies source during `check`, `run`, or `test`.
+- Reference-profile status (B0): the current self-hosted CLI accepts `--dry-run`, `--safe`, and `--all`, but does not yet distinguish `--safe` from `--all`; both select the same fixable set, which is currently semantics-preserving. `--dry-run` previews without writing. See [`../bootstrap/README.md`](../bootstrap/README.md). The mode semantics above remain normative.
 
 ## B.6 Diagnostic lifecycle
 

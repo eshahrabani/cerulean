@@ -156,7 +156,7 @@ The compiler is an API:
 - `ceru check --json` returns stable diagnostic codes, spans, expected/found values, and structured fixes.
 - `ceru context` returns a token-budgeted packet with signature, contracts, capabilities, callers, and tests.
 - `ceru impact` returns the semantic change set and affected tests.
-- `ceru agent` exposes `valid_next` with grammar state, valid categories, expected types, symbols, and borrow state.
+- `ceru agent` exposes the 12-method RPC surface (`check`, `verify`, `context`, `capabilities`, `type_at`, `borrow_state`, `explain`, `fix`, `impact`, `valid_next`, `checkpoint`, `restore`); `valid_next` returns grammar state, valid categories, expected types, symbols, and borrow state.
 - `ceru checkpoint` records a verified snapshot; `ceru restore` returns to it.
 - `ceru verify` is the one gate: format, types, ownership, capabilities, contracts, tests, policy.
 
@@ -166,7 +166,7 @@ The compiler is an API:
 |---|---|
 | Surface | C-like braces, semicolons, mandatory parentheses, `fn`/`let`/`var` |
 | Optional types | Local inference; mandatory signatures/fields/interfaces; sound checking; no `any` |
-| Memory | Ownership with `borrow`/`inout`/`take`; second-class views; no lifetime annotations; no GC by default |
+| Memory | Ownership with shared borrow/`inout`/`take`; second-class views; no lifetime annotations; no GC by default |
 | Errors | `Result` and `Option`; prefix `try`; no exceptions; panic for bugs |
 | Contracts | `requires`/`ensures`/`invariant`; runtime checked or SMT-proved subset; property tests |
 | Authority | Capability values; attenuation; policy; sandbox; no ambient fs/mapping/net/proc/env/clock/rng/spawn/args/stdin/gpu |
@@ -188,9 +188,14 @@ surfaces are specified library contracts rather than core syntax:
 broader ecosystem through two explicit paths: C ABI foreign modules for
 C/C++ shims, and `Proc` capability-governed process interoperability for the
 major language runtimes. GGUF, quantized formats, CUDA, and PTX are application
-or library concerns and are not part of the core language. The current
-reference source standard library implements math, GUI, and media purely in
-Cerulean and does not yet provide `std.simd` or `std.gpu`.
+or library concerns and are not part of the core language. The reference
+source standard library provides 27 modules, including `std.simd`, `std.gpu`,
+`std.sys`, `std.raw`, and `std.platform`; its source is Cerulean with no
+C/C++/Rust/assembly code, and `std.raw`/`std.platform` declare registry-backed
+`foreign "intrinsic"` blocks behind `unsafe` wrappers. The machine runtime
+implements `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`, `Stdin`, `Proc`,
+`Spawn`, and `Gpu` (unavailable/fallback). See
+[`../stdlib/README.md`](../stdlib/README.md).
 The reference implementation includes a pure Cerulean VLC-style media cockpit
 whose playlist, transport, drawing, and test logic are Cerulean, validating
 WAV/OGG/MP4 headers and modeling playback without a host codec engine; full

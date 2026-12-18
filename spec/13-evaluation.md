@@ -206,7 +206,7 @@ Stop or redesign if any of these hold after a fair evaluation:
 6. The language requires a large proprietary fine-tune to approach baseline usability.
 7. The only wins are on tasks where Cerulean’s standard library, not the language, is better.
 
-A kill criterion is not a failure of the project; it is a successful experiment.
+These are the canonical kill criteria; other chapters reference this section. A kill criterion is not a failure of the project; it is a successful experiment.
 
 ## 13.10 Reference runtime benchmark protocol
 
@@ -287,8 +287,9 @@ established overall win. If the target is not met, report the failure; do not
 drop slow kernels or substitute a weaker baseline.
 
 This target applies to the **reference LLVM pipeline**, not to the self-hosted
-bootstrap backends. The self-hosted backends are measured by §13.10.5; they MUST
-NOT be substituted for the §13.10.3 result or described as meeting the target.
+bootstrap backends. The self-hosted backends are measured by §13.10.4 and
+§13.10.5; they MUST NOT be substituted for the §13.10.3 result or described as
+meeting the target.
 
 ### 13.10.4 Cerulean-native comprehensive profile
 
@@ -316,9 +317,17 @@ practical run, but the scaling MUST be explicit and MUST NOT be presented as
 the upstream official timing size. The checked-in runner and schema are
 `benchmark/native/run_native_benchmarks.py` and
 `benchmark/native/report.schema.json`. The checked-in report was generated with
-the self-hosted C backend before the default machine-backend switch; the runner
-selects `--backend c` or `--backend llvm` explicitly and does not currently
-measure the default machine backend.
+the self-hosted C backend before the default machine-backend switch. The
+native runner's default backend choices are `c` and `llvm`, but it only appends
+`--backend` when the selected backend is not `c`; with the current
+machine-first compiler, a default rerun can therefore use the compiler default
+and mislabel it as C. The checked-in report and runner do not currently measure
+the default machine backend. The compiler runner currently asserts the old
+C-text fixpoint and cannot run its self-fixpoint on the default machine
+compiler; its `DOMAINS` contains 8 non-startup runtime kernels (startup is
+omitted), its sample count of 5 applies only to repeated check/emit/build/test
+domains, `runtime-kernels` is a single pass, and self-fixpoint is a single
+measurement.
 
 ### 13.10.5 Major-language comparative profile
 
@@ -338,20 +347,29 @@ intervals, and geometric-mean slowdown relative to Cerulean. Interpreted
 languages, JIT warmup, regex-engine differences, and non-comparable build
 totals MUST be disclosed.
 
+Comparative slowdown is defined as baseline median divided by Cerulean median,
+the reciprocal direction of the §13.10.3 runtime target (Cerulean median
+divided by the best C/Rust median, `<= 1.10`): a comparative slowdown below 1
+means the baseline is faster than Cerulean (equivalently, Cerulean is slower by
+the reciprocal), and a value above 1 means the baseline is slower than
+Cerulean.
+
 The comparative profile is a performance record, not a CADS or
 runtime-dominance result. Checked-in records cover three compiler/backend
-snapshots: the self-hosted C backend (2026-12-04) at a geometric-mean ratio of
-about 0.029–0.036 against Rust, C++, C, and Go (roughly 28–34x slower), with
-Python at 1.159x (slower than Cerulean on the geometric mean but faster on all
-ten Benchmarks Game kernels); the pre-optimization LLVM backend
-(`llvm-latest.*`); and the optimized self-hosted LLVM backend
-(`optimized-latest.*`, 2026-12-07) at 1.37x slower than the per-workload best
-of C/C++/Rust (1.15x C, 1.19x C++, 1.25x Rust), leading Python, R, PHP, Java,
-C#, and JavaScript on the geometric mean. The current default machine backend
-has no checked-in comparative report yet. These numbers are evidence of a
-bootstrap-runtime gap or performance progress, not of runtime dominance. The
-checked-in runner, schema, and results are
-`benchmark/comparative/run_comparative_benchmarks.py`,
+snapshots: the self-hosted C backend (2026-12-04) with comparative slowdowns of
+about 0.029–0.036 against Rust, C++, C, and Go (equivalently, Cerulean's
+C-backend medians are about 28–34x those baselines, so Cerulean is 28–34x
+slower) and Python at 1.159x (Python is 1.159x slower than Cerulean on the
+geometric mean but faster on all ten Benchmarks Game kernels); the
+pre-optimization LLVM backend (`llvm-latest.*`); and the optimized self-hosted
+LLVM backend (`optimized-latest.*`, 2026-12-07), where Cerulean is 1.37x
+slower than the per-workload best of C/C++/Rust (1.15x slower than C, 1.19x
+slower than C++, 1.25x slower than Rust) and has comparative slowdowns above 1
+for Python, R, PHP, Java, C#, and JavaScript (Cerulean faster on the geometric
+mean). The current default machine backend has no checked-in comparative report
+yet. These numbers are evidence of a bootstrap-runtime gap or performance
+progress, not of runtime dominance. The checked-in runner, schema, and results
+are `benchmark/comparative/run_comparative_benchmarks.py`,
 `benchmark/comparative/report.schema.json`, and
 `benchmark/comparative/results/{latest,llvm-latest,optimized-latest}.{json,md}`.
 

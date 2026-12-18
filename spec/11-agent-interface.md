@@ -22,7 +22,9 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | Command | Purpose |
 |---|---|
 | `ceru check [paths]` | Parse, type-check, ownership-check, capability-check, contract-check. JSON diagnostics. |
+| `ceru parse <entry>` | Parse and report module/function counts; front-end validation without checking. |
 | `ceru build` | Check plus code generation. Emits artifact, build manifest, and build certificate; backends are machine (direct C-free ELF on x86-64 Linux), LLVM, C, WASM, and backend-declared profiles. Native executables link a freestanding runtime by default; `--link-c` or `--runtime-profile host` opts into the host C runtime for foreign libraries and host-threaded services. `--release` selects the wrapping-arithmetic profile described in §5.9; `--fast-math` explicitly enables §5.9.2 floating-point relaxations and is recorded in the build certificate. The target ABI and runtime profile are named in build output. |
+| `ceru emit` | Emit lowered source for a target backend (`--emit c|llvm|ir`, `--out`); defaults to the C backend when no backend is selected. |
 | `ceru prove` | Prove supported linear contract clauses; returns `proved`, structured `counterexample`, or `unknown`. |
 | `ceru lock` / `ceru update` | Resolve local packages and write the deterministic lockfile. |
 | `ceru vendor` | Copy local path dependencies into an offline `vendor/` tree. |
@@ -42,17 +44,19 @@ The agent-facing surface is the CLI and a JSON-RPC endpoint. The LSP is an optio
 | `ceru restore` | Restore a checkpoint. |
 | `ceru diff --semantic` | AST-level diff, ignoring formatting. |
 | `ceru agent` | JSON-RPC server; optional MCP wrapper. |
+| `ceru intrinsics` | List the machine-readable intrinsic registry; `--json` and `--target` filters. |
 | `ceru doctor` | Toolchain, foreign compiler, target ABI, supported runtime profiles, dynamic-library availability, and accelerator/device status. |
 | `ceru identity` | Content-addressed symbol identity: `program_hash`, `artifact_hash`, and per-symbol hashes bound to exact bytes and resolved effects. |
 | `ceru slice` | Semantic context slice recompiled standalone, with a certificate that the target's interface hash is preserved. |
 | `ceru patch` | Byte-range patch bound to a base hash; rejects stale bases and undeclared authority, contract, API, or test changes; applies atomically or not at all; emits a change certificate. |
 | `ceru attest` | Deterministic whole-program attestation, independently recheckable with `--verify`. |
+| `ceru --help` / `ceru --version` | Print CLI usage or the compiler version. |
 
 `ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest` are the
 **proof-carrying operations**. Their documents, rejection rules, and
 guarantees are defined in [`18-agent-trust.md`](18-agent-trust.md); they are
 not a second verification gate but a change protocol built on the same
-checker. Proof-carrying operations: see chapter 18.
+checker.
 
 ## 11.3 Diagnostics
 
@@ -278,7 +282,7 @@ A checkpoint with a failed verification cannot be created. `ceru restore` refuse
 - The CLI exposes the same semantic queries. There is no “LSP-only” information.
 - `ceru agent` is a JSON-RPC server over stdio. An MCP wrapper is optional.
 - The canonical protocol is CLI JSON, because every agent can run a command; not every agent can hold an LSP session.
-- `ceru doc --agent` emits Markdown or JSON with signatures, contracts, examples, and error codes. Examples are compiled and tested as part of `ceru verify`.
+- `ceru doc --agent` emits Markdown or JSON with signatures, contracts, examples, and error codes.
 
 ### JSON-RPC methods
 
@@ -293,10 +297,11 @@ A checkpoint with a failed verification cannot be created. `ceru restore` refuse
 | `valid_next` | Grammar/type/borrow-valid continuations |
 | `fix` | Structured fixes, optionally applied |
 | `explain` | Error-code documentation |
-| `checkpoint` / `restore` | Verified snapshot operations |
+| `checkpoint` | Create a content-addressed verified snapshot |
+| `restore` | Restore a checkpoint |
 | `verify` | Full verification report |
 
-All methods are read-only except `fix`, `checkpoint`, `restore`, and build/run commands. The server never edits source without an explicit `fix --apply`.
+All methods are read-only except `fix`, `checkpoint`, and `restore`. The server never edits source without an explicit `fix --apply`.
 
 ## 11.10 Documentation
 

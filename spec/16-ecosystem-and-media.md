@@ -28,7 +28,7 @@ Application logic in the standard library MUST be written in Cerulean. A module 
 - `std.sys`/`std.raw` bind low-level OS/runtime operations and compiler intrinsics behind typed, capability-aware, unsafe wrappers;
 - `std.gpu` binds optional accelerator drivers and kernel submission behind the `Gpu` capability and unsafe wrappers.
 
-All module policy, data structures, parsing, formatting, control flow, and error mapping MUST be Cerulean source. A module MUST NOT delegate its application-level algorithms to a foreign callback merely to shorten the implementation. Low-level OS and device operations MUST NOT use an ambient intrinsic namespace or bypass capabilities; the safe wrapper validates inputs, checks capabilities, and converts raw status codes to typed `Result` errors. Pure-Cerulean implementations are permitted; the reference source standard library currently provides pure math, GUI, and media modules and does not yet provide `std.simd` or `std.gpu`.
+All module policy, data structures, parsing, formatting, control flow, and error mapping MUST be Cerulean source. A module MUST NOT delegate its application-level algorithms to a foreign callback merely to shorten the implementation. Low-level OS and device operations MUST NOT use an ambient intrinsic namespace or bypass capabilities; the safe wrapper validates inputs, checks capabilities, and converts raw status codes to typed `Result` errors. `std.raw` is the low-level unsafe boundary; safe APIs MUST be capability-aware typed `Result` wrappers around it. Pure-Cerulean implementations are permitted. The reference source standard library contains 27 modules under `stdlib/src/std/`; all are Cerulean source, with no C/C++/Rust/asm foreign code or linker libraries. `std.raw` and `std.platform` declare registry-backed `foreign "intrinsic"` blocks behind unsafe wrappers. `std.simd`, `std.gpu`, `std.sys`, and `std.platform` are present; the machine runtime implements `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`, `Stdin`, `Proc`, `Spawn`, and `Gpu` with deterministic CPU/unavailable fallback.
 
 The required source modules cover at least:
 
@@ -83,9 +83,12 @@ correctness and performance reports follow §13.11.1.
 
 GGUF parsing, quantized tensor formats, inference kernels, and model-specific
 algorithms are application/library concerns. They MUST NOT add core syntax,
-prelude namespaces, or mandatory compiler intrinsics. A pure-Cerulean engine
-may implement them above `std.raw`, `std.math`, `std.simd`, `std.gpu`, and `Fs`
-using the unsafe/capability rules in this specification.
+prelude namespaces, or mandatory compiler intrinsics. Optional profile-declared
+extension intrinsics in the implementation's intrinsic registry MAY back
+`std.raw` and `std.gpu`; they do not add core syntax, prelude namespaces, or
+mandatory portable intrinsics. A pure-Cerulean engine may implement model logic
+above `std.raw`, `std.math`, `std.simd`, `std.gpu`, and `Fs` using the
+unsafe/capability rules in this specification.
 
 ## 16.3 Language interoperability
 
@@ -146,9 +149,11 @@ The reference profile requires:
 The media engine MUST expose an opaque handle and a frame buffer with explicit
 ownership. Frame buffers are read under a lock; the UI copies the current
 frame before releasing the lock. The engine MUST NOT retain a Cerulean
-pointer after a call returns. The current reference example implements the
-pure-Cerulean header, state-model, and software-canvas portion; host-codec
-decoding remains an open Level 7 target.
+pointer after a call returns. The checked-in `examples/vlc_cerulean` validates
+container magic and WAV duration, exercises playlist/transport/volume state and
+software preview, and writes PNG screenshots; its CLI only renders
+frames/screenshots and runs self-tests. Decoded audio/video frames and
+host-codec integration remain an open Level 7 target.
 
 ## 16.5 Verification requirements
 

@@ -21,6 +21,7 @@ Rules:
 - Fixtures are not generated documentation; edits must be reviewed as specification changes.
 - A fixture must be deterministic and contain no local absolute paths.
 - New diagnostic codes require a fixture and a conformance test.
-- The `verify-minimal.json` fixture has no diagnostics, so it does not exercise the cross-schema reference in `verify.schema.json`. Add a failing verify fixture when the test harness supports schema registries.
-- The identity, slice, patch, and attest fixtures reference the diagnostics schema by absolute `https://cerulean.dev/...` URI, so offline validation needs a preloaded schema registry (see the note above).
+- The current harness (`tests/test_spec_fixtures.py`) schema-validates the diagnostics fixtures against `../diagnostics.schema.json` when `jsonschema` is installed, and checks every diagnostic code against `../diagnostics/catalog.md`. It does not yet validate `verify-minimal.json`, `identity-minimal.json`, `slice-minimal.json`, `patch-minimal.json`, or `attest-minimal.json`, and it does not load a schema registry.
+- The `verify-minimal.json` fixture has no diagnostics, so it does not exercise the cross-schema reference in `verify.schema.json`. Add a failing verify fixture and schema-registry-backed validation of the non-diagnostic fixtures.
+- The identity, slice, patch, and attest schemas reference the diagnostics schema by absolute `https://cerulean.dev/schemas/diagnostics-v1.json` URI, so offline validation needs a preloaded schema registry mapping that URI to `../diagnostics.schema.json`.
 - Fixtures under `spec/fixtures/` are hand-written minimal documents. They are schema fixtures, not captured command output.

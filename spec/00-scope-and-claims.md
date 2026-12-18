@@ -2,7 +2,7 @@
 
 ## 0.1 Status
 
-This is the v0.1 specification of Cerulean. It is normative for syntax, static semantics, the safe ownership model, capability confinement, foreign boundaries, and the agent-facing diagnostic protocol. It is backed by a partial self-hosted reference implementation under `bootstrap/` and a retained first-generation implementation under `legacy/compiler/`; neither claims full conformance, and the newest intrinsic/ABI/numeric rules in chapter 10 and Appendix D are not yet fully enforced.
+This is the v0.1 specification of Cerulean. It is normative for syntax, static semantics, the safe ownership model, capability confinement, foreign boundaries, and the agent-facing diagnostic protocol. It is backed by the self-hosted B0 reference compiler under `bootstrap/` and a retained first-generation implementation under `legacy/compiler/`; neither claims full conformance. B0 implements the 2026-12 intrinsic/ABI/numeric rules for its supported backends, WASM, manifest/lock/vendor handling, the full 12-method agent RPC, `static mut` behind `unsafe`, C/C++/Rust/asm foreign modules, and least-authority checks for public functions and methods. Declared reference-profile gaps remain — partial alias/lifetime inference beyond last-use extents, no indirect/dynamic-dispatch least-authority check, no sandboxed foreign/WASM import allowlist, fast-math lowering only on the machine backend, and raw-loader limits (no symbol versioning, skipped glibc init, hash-only SONAME dedup) — and are listed in `bootstrap/README.md` and [`17-self-hosting.md`](17-self-hosting.md) §17.4.
 
 The specification is intentionally implementation-oriented. Where a design choice is not yet proved, it is stated as a target or an open question in [`15-risks-and-roadmap.md`](15-risks-and-roadmap.md), not hidden as a guarantee.
 
@@ -102,17 +102,14 @@ Cerulean instead separates:
 
 The phrase “optimized for agents” is therefore not a vibe. It means every design decision must either remove a specified failure mode or improve a measured metric, and the evaluation must be able to show that.
 
-“Provably better” also does not mean native runtime parity. The checked-in
-[`comparative` benchmark reports](../benchmark/comparative/README.md) record the
-self-hosted C backend at roughly 28–34x slower than Rust, C++, C, and Go on the
-geometric mean (2026-12-04), and the optimized self-hosted LLVM backend at 1.37x
-slower than the per-workload best of C/C++/Rust (2026-12-07). The current
-default machine backend has no checked-in cross-language report yet. The
-reference LLVM pipeline is measured separately by the legacy cross-language
-suite (0.942x best C/Rust, interval [0.795, 1.073]); the runtime target in
-[`13-evaluation.md`](13-evaluation.md) §13.10.3 applies to that reference
-pipeline, not to a self-hosted bootstrap record. The gaps are published rather
-than hidden.
+“Provably better” also does not mean native runtime parity. Checked-in
+comparative results and their compiler/backend provenance are indexed in
+[`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) and the benchmark READMEs; the
+current default machine backend has no checked-in cross-language report yet.
+The runtime target in [`13-evaluation.md`](13-evaluation.md) §13.10.3 applies
+to the reference LLVM pipeline, measured separately from self-hosted bootstrap
+records, and the self-hosted comparative results do not yet meet it. The gaps
+are published rather than hidden.
 
 ## 0.8 Success criteria for the specification
 

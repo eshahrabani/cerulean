@@ -178,7 +178,7 @@ A raw pointer or register intrinsic carries explicit preconditions:
 - pointer provenance is preserved; integer arithmetic does not fabricate a pointer outside its allocation, and a one-past-the-end pointer may not be dereferenced;
 - `ByteView` pointers are valid only for their call extent and are never retained by the callee.
 
-`Mapping` creation is a safe `Fs` operation. Raw `mmap`/driver loading/file-descriptor operations are not ambient safe primitives; they are implementation intrinsics or native foreign calls wrapped by `std.raw`, `std.sys`, or `std.gpu` behind the contracts above.
+`Mapping` creation is a safe `Fs` operation. Raw `mmap`/driver loading/file-descriptor operations are not ambient safe primitives; they are implementation intrinsics or native foreign calls wrapped behind the contracts above. `std.raw` and `std.platform` declare registry-backed `foreign "intrinsic"` blocks behind unsafe wrappers; `std.sys`, `std.fs`, `std.net`, `std.proc`, and `std.gpu` provide capability-aware safe wrappers.
 
 `ceru audit` produces:
 
@@ -210,9 +210,10 @@ pthread workers; the self-hosted C-free machine runtime uses clone/futex tasks.
 every task created through its scope before returning. Task results are
 published only through the join synchronization edge, so safe code cannot
 observe a partially written result. Cancellation is cooperative; the runtime
-exposes no safe detach operation. The interpreter may execute the same
-structured scopes sequentially, but a native implementation that claims
-parallel execution MUST preserve the same join and ownership semantics.
+exposes no safe detach operation. The self-hosted B0 reference profile lowers
+`async`/`await` synchronously. An implementation that executes structured scopes
+sequentially or in parallel MUST preserve the same join and ownership
+semantics.
 
 Data-race freedom follows from ownership plus `Send`/`Sync` plus structured scopes: safe code cannot share a mutable place across threads without a synchronization type, and cannot detach a task that borrows a place.
 
@@ -243,3 +244,4 @@ The theorem is conditional on unsafe code satisfying its stated contracts and on
 - Reject moving out of a borrowed place, an indexed collection, or a field of a borrowed struct.
 - Emit `E03xx` diagnostics with the conflicting borrow spans, the place path, and a fix that reorders, clones, or changes the mode.
 - For concurrency, model `Send`/`Sync` as auto traits and check captures at `scope.task`/`spawn.task`. Reject borrows that cross `await` unless owned.
+- Reference-profile status (B0): the self-hosted checker implements flow-sensitive last-use borrow extents and field-granular moves, but alias and lifetime inference beyond last-use extents remains partial. See [`../bootstrap/README.md`](../bootstrap/README.md) and [`17-self-hosting.md`](17-self-hosting.md) for the current gap list.

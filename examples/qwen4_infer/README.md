@@ -1,19 +1,23 @@
-# Qwen4 inference engine in pure Cerulean
+# Qwen4 inference engine in Cerulean
 
-A from-scratch native LLM inference engine written only in Cerulean, using the
+A from-scratch native LLM inference engine written in Cerulean, using the
 self-hosted compiler's C-free x86-64 machine backend. No C, C++, Rust, Python,
-assembler, linker, or libc participates in the build; the pure-Cerulean CPU
-path requires no external libraries at runtime. When an NVIDIA CUDA driver and
-a supported GPU are present, the engine automatically loads the system driver,
-JIT-compiles embedded PTX matvec kernels, and offloads quantized matrix
-products to the GPU while keeping the CPU path as a transparent fallback. Model
-weights are read directly from a GGUF file with Linux syscalls.
+assembler, linker, or libc participates in the build; the CPU path requires no
+external libraries at runtime. When an NVIDIA CUDA driver and supported GPU are
+present, the engine loads the system driver through an optional
+`foreign "c" cuda` block, JIT-compiles embedded PTX matvec kernels, and offloads
+quantized matrix products to the GPU while keeping the CPU path as fallback.
+Model weights are read directly from a GGUF file via mmap.
 
 > Scope note: this example is an application prototype, not conformance
-> evidence. Its machine-backend `Raw.*` intrinsics and absolute CUDA driver
-> `link` path predate the declared intrinsic/ABI rules in spec chapter 10 and
-> Appendix D and do not satisfy that tightening yet. The pure-Cerulean CPU
-> path exercises the current machine backend without those GPU paths.
+> evidence. It has no `cerulean.toml` manifest, uses lowercase `std.raw`
+> wrappers over declared intrinsics, and declares a logical
+> `link "libcuda.so.1"` foreign block whose runtime driver probe uses a
+> hard-coded host path. See
+> [`spec/10-foreign-and-asm.md`](../../spec/10-foreign-and-asm.md) and
+> [`spec/appendix-d-abi-and-runtime.md`](../../spec/appendix-d-abi-and-runtime.md)
+> for the normative foreign/intrinsic rules, and
+> [`examples/README.md`](../README.md) for the example corpus scope.
 
 ## Build and run
 
@@ -35,18 +39,18 @@ weights are read directly from a GGUF file with Linux syscalls.
 ./build/qwen4_infer --model /path/to/model.gguf --ids 0 --max-tokens 0 --logits /tmp/logits.bin
 ```
 
-`--model` defaults to a developer-local Qwen4-35B-A3B AD-Q4_K_M GGUF path;
-pass `--model` for any other file. Supported flags:
+`--model` defaults to a developer-specific local Qwen4-35B-A3B AD-Q4_K_M GGUF
+path; always pass `--model` for your own file. Supported flags:
 
 | Flag | Meaning |
 |---|---|
-| `--model PATH` | Qwen4 `qwen4exp` GGUF file (mmap'd read-only). |
+| `--model PATH` | Qwen4 `qwen4exp` GGUF file (opened for mmap-backed reads). |
 | `--prompt TEXT` | Raw completion prompt (or a positional argument). |
 | `--ids a,b,c` | Feed explicit token IDs instead of tokenizing text. |
 | `--chat` | Wrap the prompt in Qwen ChatML (`im_start`/`im_end`). |
 | `--indexer-top-k N` | Override the QSA indexer selection budget (defaults to the GGUF metadata value). |
 | `--max-tokens N` | Number of tokens to generate (default 16). |
-| `--max-seq N` | Sequence capacity; grown automatically to fit prompt + output. |
+| `--max-seq N` | Sequence capacity (default 128); grown automatically to fit prompt + output, rejected above 32768, and clamped if too small. |
 | `--temp F` | Sampling temperature; `0` (default) is greedy argmax. |
 | `--top-k N` | Top-k candidates for sampling (default 20, capped at 256). |
 | `--top-p F` | Nucleus probability cutoff (default 0.95). |
@@ -54,27 +58,26 @@ pass `--model` for any other file. Supported flags:
 | `--logits FILE` | Write the last prefill position's float32 logits. |
 | `--no-gpu` | Disable automatic GPU acceleration and use the CPU path. |
 | `--tokenize` | Print the prompt's token IDs and exit. |
-| `--verbose` | Print generated token IDs to stderr. |
+| `--verbose` | Print GPU initialization status and generated token IDs to stderr. |
 
 ## Implemented model pipeline
 
-- **GGUF v3 reader**: streaming metadata parser, tensor directory, 32-byte data
-  alignment, `mmap`-backed weights, and tokenizer metadata (tokens, token types,
-  merges, PLE hash constants).
-- **Quantization**: exact dequantization for F32, BF16, Q5_0, Q8_0, Q4_K, Q5_K,
-  and Q6_K, plus exact FP16 scale conversion.
+- **GGUF reader**: expects the v3 layout and checks magic and counts, scans
+  metadata over the mmap, and reads tokenizer metadata (tokens, token types,
+  merges, PLE hash constants). It does not validate the GGUF version.
+- **Quantization**: dequantization for F32, BF16, Q5_0, Q8_0, Q4_K, Q5_K, and
+  Q6_K, plus FP16 scale conversion.
 - **Tokenizer**: Qwen4 byte-level BPE with the qwen35/qwen4 pre-tokenization
-  rules, real merge ranks from `tokenizer.ggml.merges`, whole-piece
-  `ignore_merges` lookup, and control-token matching.
-- **Automatic GPU acceleration**: at startup the engine probes for the system
-  CUDA driver (`/usr/lib/x86_64-linux-gnu/libcuda.so.1`) and a usable device. If
-  available, it dynamically loads the driver, JIT-compiles embedded PTX kernels
-  for F32, Q8_0, Q4_K, Q5_K, and Q6_K matvecs, caches dense weights in VRAM up
-  to a budget derived from `cuMemGetInfo`, and streams routed-expert slices
-  through a reusable staging buffer. If the driver, device, kernels, or memory
-  are unavailable, or when `--no-gpu` is passed, execution transparently falls
-  back to the pure-Cerulean CPU path. No CUDA toolkit or build-time dependency
-  is required.
+  rules, real merge ranks from `tokenizer.ggml.merges`, whole-piece exact lookup
+  followed by merges, and longest-match control-token handling.
+- **Automatic GPU acceleration**: at startup the engine probes the hard-coded
+  runtime path `/usr/lib/x86_64-linux-gnu/libcuda.so.1` and a usable device. If
+  available, it loads the driver, JIT-compiles embedded PTX kernels for F32,
+  Q8_0, Q4_K, Q5_K, and Q6_K matvecs, caches dense weights in VRAM up to a
+  budget derived from `cuMemGetInfo`, and streams routed-expert slices through a
+  reusable staging buffer. If the driver, device, kernels, or memory are
+  unavailable, or when `--no-gpu` is passed, execution falls back to the
+  Cerulean CPU path. No CUDA toolkit or build-time dependency is required.
 - **Forward pass** for `qwen4exp`:
   - hyper-connection residual streams (grouped RMSNorm, rank-256 down/up
     projections, injection gates, final head mixer);
@@ -92,28 +95,30 @@ pass `--model` for any other file. Supported flags:
     norms, signed-sqrt sigmoid gate, dilated causal conv);
   - tied-vocabulary output head (Q8_0, 248,320 tokens) and greedy/random
     sampling.
-- **Parallelism**: the engine's structured `Spawn` tasks split large matrix
-  products and the 8 routed experts across threads while keeping each output
-  row and scratch buffer disjoint; joins are deterministic and return
-  bit-identical logits to the sequential path.
+- **Parallelism**: structured `Spawn` tasks split large matrix-vector products
+  and, when `top_k == 8`, the 8 routed experts; GPU stream execution is
+  sequential. The design intends deterministic joins and bit-identical logits
+  to the sequential path (author-reported).
 
 ## Verification and limits
 
-The 8-token greedy continuation for token `0`, the prompt `"Hello"`, and the
-prompt `"The quick brown fox"` was checked token-for-token against the
-`qwen4exp` graph in `llama.cpp` on the same weights. Logits match to float
-rounding (cosine similarity > 0.999). Tokenization was checked against the
-Qwen4 tokenizer on ASCII, multilingual, combining-mark, and emoji inputs.
+Author-reported development checks (not checked-in benchmark results): on the
+same weights, an 8-token greedy continuation for token `0`, the prompt
+`"Hello"`, and `"The quick brown fox"` was compared token-for-token against the
+`qwen4exp` graph in `llama.cpp`; logits matched to float rounding (cosine
+similarity > 0.999). Tokenization was checked against the Qwen4 tokenizer on
+ASCII, multilingual, combining-mark, and emoji inputs. On the 20-thread
+development host (RTX 3080 10 GB,
+`Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf`), author-reported eight greedy tokens
+for `"Hello"` took 2.8 seconds with GPU acceleration and 8.6 seconds with
+`--no-gpu`. GPU and CPU logits differed by about 1e-5 absolute and greedy token
+sequences matched.
 
-With the model's 2,048-token indexer budget the first 2,051 positions select
-every token and take the dense path; beyond that, the top
-`min(n_kv, top_k + 3)` scored cells are selected, with ties broken by ascending
-cell index (whole blocks, the incomplete tail, and any partially selected
-boundary block). The sparse path can be exercised at short sequence lengths
-with `--indexer-top-k N` (for example, `--indexer-top-k 4`). The CLI caps
-`--max-seq` at 32,768 for memory sanity. The output head is evaluated at every
-generated token. On the 20-thread development host (RTX 3080 10 GB, model
-`Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf`), eight greedy tokens for `"Hello"`
-take 2.8 seconds with automatic GPU acceleration and 8.6 seconds with
-`--no-gpu` (the pre-optimization CPU path took 15.4 seconds). GPU and CPU
-logits differ by about 1e-5 absolute and greedy token sequences match.
+With the model's 2,048-token indexer budget (`top_k = 2048`), the first
+2,051 positions (`top_k + r - 1`, `r = 4`) select every cell and take the dense
+path; beyond that, the top `min(n_kv, top_k + 3)` scored cells are selected,
+with ties broken by ascending cell index (whole blocks, the incomplete tail,
+and any partially selected boundary block). The sparse path can be exercised
+at short sequence lengths with `--indexer-top-k N` (for example,
+`--indexer-top-k 4`). The CLI rejects `--max-seq` above 32,768. The output head
+is evaluated at every generated token.

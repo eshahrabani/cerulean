@@ -23,7 +23,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 | [08 — Capabilities](08-capabilities.md) | Authority as a value, attenuation, policy, sandboxing |
 | [09 — Modules and builds](09-modules-and-builds.md) | One file = one module, imports, manifest, determinism, backends |
 | [10 — Foreign code and assembly](10-foreign-and-asm.md) | C/C++/Rust/asm islands, C ABI, inline asm, trust boundaries |
-| [11 — Agent interface](11-agent-interface.md) | CLI, diagnostics, fixes, context, impact, valid-next, checkpoints |
+| [11 — Agent interface](11-agent-interface.md) | CLI and 12-method agent RPC, diagnostics, fixes, context, impact, valid-next, checkpoints/restore |
 | [12 — Formal core](12-formal-core.md) | Judgments, theorems, proof strategy, non-guarantees |
 | [13 — Evaluation](13-evaluation.md) | Dominance contract, benchmarks, baselines, ablations, statistics |
 | [14 — Comparison](14-comparison.md) | Cerulean versus Rust, TypeScript, C/C++, Go, Python, Hylo |
@@ -60,23 +60,19 @@ the specification.
 
 - [`13-evaluation.md`](13-evaluation.md) §13.10 defines the reference runtime
   protocol and the separate self-hosted comparative profile.
-- [`../benchmark/results/latest.md`](../benchmark/results/latest.md) is the
-  legacy reference-LLVM C/C++/Rust experiment (0.942x best C/Rust, interval
-  [0.795, 1.073]).
-- [`../benchmark/native/`](../benchmark/native/) is the absolute Cerulean-only
-  comprehensive suite; its checked-in report measures the C backend and
-  predates the machine-backend default.
-- [`../benchmark/comparative/`](../benchmark/comparative/) is the major-language
-  comparison; checked-in records cover the C backend (2026-12-04, about 28–34x
-  slower than Rust/C++/C/Go on the geometric mean), the pre-optimization LLVM
-  backend, and the optimized LLVM backend (2026-12-07, 1.37x slower than the
-  per-workload best of C/C++/Rust). The current default machine backend has no
-  checked-in comparative record yet.
-- [`../benchmark/compiler/`](../benchmark/compiler/) measures the self-hosted
-  compiler's check, emit, application-build, test, and fixpoint costs; its
-  checked-in report predates the machine-backend cutover.
-- [`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) indexes every record and its
-  exact compiler/backend provenance.
+- [`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) is the canonical index of
+  every checked-in benchmark record and its compiler/backend provenance,
+  including the legacy reference-LLVM suite under
+  [`../benchmark/results/`](../benchmark/results/), the absolute Cerulean-only
+  suite under [`../benchmark/native/`](../benchmark/native/), the
+  major-language comparison under
+  [`../benchmark/comparative/`](../benchmark/comparative/), and the
+  self-hosted compiler suite under [`../benchmark/compiler/`](../benchmark/compiler/).
+- Consult the per-benchmark READMEs and [`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md)
+  before citing a result: checked-in native and compiler records predate the
+  machine-backend default, and the current default machine backend has no
+  checked-in cross-language comparative record. Benchmark numbers are not
+  repeated in this specification.
 
 ## Conventions
 

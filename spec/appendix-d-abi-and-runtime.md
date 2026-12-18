@@ -42,7 +42,9 @@ these mandatory properties:
 - INTEGER-class results return in `rax` (with `rdx` for a second eightbyte).
   SSE-class results return in `xmm0` (with `xmm1` for a second eightbyte).
   MEMORY-class results use a caller-allocated return buffer passed as a hidden
-  return pointer and the callee returns that pointer in `rax`.
+  return pointer and the callee returns that pointer in `rax`. The hidden
+  return pointer consumes the first INTEGER-class argument register (`rdi`)
+  per the psABI, shifting subsequent user INTEGER arguments to later registers.
 - Callee-saved registers are `rbx`, `rbp`, `rsp`, and `r12`–`r15`. The
   direction flag is clear on entry and return. Floating-point control state
   follows the psABI; an implementation MUST preserve the default control state
@@ -70,10 +72,11 @@ these mandatory properties:
   in a required declaration and a typed unavailable result in an `optional = true`
   declaration.
 - `link` entries in source and manifests are logical library names or SONAMEs,
-  such as `m` or `libcuda.so.1`. Absolute host paths are not permitted in source,
-  manifests, lockfiles, or build certificates; they break deterministic builds
-  and host portability. Library search order is part of the target runtime
-  profile and MUST be documented.
+  such as `m` or `libcuda.so.1`. Path-like or absolute host entries are not
+  permitted in source, manifests, lockfiles, or build certificates and are
+  rejected with `E0806`; they break deterministic builds and host portability.
+  Library search order is part of the target runtime profile and MUST be
+  documented.
 - A precompiled or dynamically loaded foreign library uses `lang = "abi"` with
   `dynamic = true`, `soname`, `abi`, `runtime`, `trust = "native"`, and explicit
   `symbols`. `optional = true` requires the safe wrapper to return a `Result`
@@ -88,11 +91,16 @@ these mandatory properties:
 
 Every execution or foreign declaration selects a **runtime profile**. A
 manifest foreign entry may set `runtime = "freestanding"` or `runtime = "host"`;
-if omitted, the target profile's published default applies. An implementation
-MUST publish which runtime profiles each target and backend supports. Sandboxed
-WASM modules use the selected WASM host-import profile; the native host-runtime
-services in the `host` row apply to them only when that WASM profile explicitly
-imports them.
+if omitted, the target profile's published default applies. A foreign
+declaration written only in source carries no manifest fields and is interpreted
+under the target's published default ABI and runtime profiles unless a manifest
+foreign module entry selects another profile for it. A target/backend profile
+(such as the machine profile's raw ELF loader extension) MAY define the default
+runtime services it provides; those services are part of the selected profile
+and MUST be published. An implementation MUST publish which runtime profiles
+each target and backend supports. Sandboxed WASM modules use the selected WASM
+host-import profile; the native host-runtime services in the `host` row apply
+to them only when that WASM profile explicitly imports them.
 
 | Profile | Contract |
 |---|---|

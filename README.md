@@ -4,7 +4,7 @@ Cerulean is an agent-first systems programming language: C-like on the surface, 
 
 This repository contains the **v0.1 specification**, the implementation blueprint, the **self-hosted compiler** under [`bootstrap/`](bootstrap/), and the retained first-generation Python compiler under [`legacy/compiler/`](legacy/compiler/). The self-hosted compiler is the product compiler: `./ceru` is a thin launcher for `build/selfhost/ceru-self`, built by `bootstrap/bootstrap.sh`. It declares bootstrap profile **B0** and does not claim full conformance for Levels 0–7.
 
-The implementations include a lexer, parser, full-layout canonical formatter, name/type/ownership/capability/contract checkers, property tests, contract proving, a source standard library, native x86-64 Linux machine-code, textual LLVM IR, portable C, and WASM backends, C/C++ foreign modules, manifest/lockfile/package workflows, and the `ceru` agent protocol. The self-hosted compiler implements the `ceru intrinsics` registry, `E0217` numeric conversion checks, `E0613` intrinsic checks, `E0810` runtime/ABI profile checks, and the full CLI/JSON-RPC query surface; the Python implementation additionally retains the typed-AST interpreter as the differential reference.
+The implementations include a lexer, parser, full-layout canonical formatter, name/type/ownership/capability/contract checkers, property tests, contract proving, a source standard library, native x86-64 Linux machine-code, textual LLVM IR, portable C, and WASM backends, C/C++/Rust/assembly foreign modules, manifest/lockfile/package workflows, and the `ceru` agent protocol. The self-hosted compiler implements the `ceru intrinsics` registry, `E0217` numeric conversion checks, `E0613` intrinsic checks, `E0810` runtime/ABI profile checks, and the full CLI/JSON-RPC query surface; the retained Python compiler supplies the typed-AST interpreter as the differential reference.
 
 ## The claim, precisely
 
@@ -28,19 +28,19 @@ Cerulean is aimed at teams that want systems-level control and C ABI interoperab
 | Contracts and property tests | `requires`, `ensures`, `invariant`, structured `ceru verify`, and a bounded contract prover in the language workflow | External test/property crates | External frameworks |
 | Agent-facing compiler protocol | Stable diagnostic codes, structured fixes, context packets, impact analysis, valid-next queries, JSON reports, and checkpoints | Compiler/LSP-specific interfaces | Toolchain-specific interfaces |
 | Proof-carrying change protocol | `ceru identity`, `ceru slice`, `ceru patch`, and `ceru attest`: edits bound to exact bytes, an authority-delta gate from the checker's own capability map, obligation integrity, and independently recheckable attestations | No compiler guarantee; external tooling can approximate some of it | No compiler guarantee |
-| Foreign interoperability | C ABI first; dynamic C ABI libraries and C/C++ foreign blocks through retained backends; process interop; Rust/assembly islands are specified but not executable | Strong C ABI; C++ via bindings | Native |
+| Foreign interoperability | C ABI first; dynamic C ABI libraries, C/C++/Rust/assembly foreign modules, and inline asm through the C/LLVM backends (machine supports C ABI loading and limited inline asm); process interop | Strong C ABI; C++ via bindings | Native |
 | Build determinism | Specified and tested by the reference implementations | Requires deliberate setup | Requires deliberate setup |
 | Maturity | v0.1 partial self-hosted compiler, declared subset, pre-production | Mature ecosystem | Mature ecosystem |
 
-The practical differentiator is the combination: **C-like code and C ABI reachability, memory safety without lifetime annotations, capability-confined authority, executable contracts, and a machine-readable compiler protocol in one language.** The reference implementations exercise that combination with a pure Cerulean source standard library, JSON/HTTP/networking, process interop, C/C++ foreign modules, and the pure Cerulean applications under [`examples/`](examples/).
+The practical differentiator is the combination: **C-like code and C ABI reachability, memory safety without lifetime annotations, capability-confined authority, executable contracts, and a machine-readable compiler protocol in one language.** The reference implementations exercise that combination with a Cerulean source standard library, JSON/HTTP/networking, process interop, C/C++/Rust/assembly foreign modules, and the source-first Cerulean applications under [`examples/`](examples/).
 
 Performance is measured, not assumed, and the current answer is deliberately uncomfortable. The checked-in cross-language records are:
 
-- **Self-hosted C backend (2026-12-04):** roughly **28–34× slower** than C, C++, Rust, and Go on the geometric mean, and about 1.16× faster than Python; Python wins all ten Benchmarks Game kernels. This measures a dynamic-value bootstrap backend, not the runtime target.
-- **Optimized self-hosted LLVM backend (2026-12-07):** **1.37× slower** than the per-workload best of C/C++/Rust (1.15× C, 1.19× C++, 1.25× Rust), and faster than Python, R, PHP, Java, C#, and JavaScript on the geometric mean. This is a performance record, not a runtime-dominance claim.
-- **Reference LLVM pipeline (legacy cross-language suite):** **0.942×** the best C/Rust median with a [0.795, 1.073] interval, below the 1.10 target; this remains the `spec/13-evaluation.md` §13.10.3 runtime-target experiment.
+- **Self-hosted C backend (2026-12-04):** roughly **28–34× slower** than C, C++, Rust, and Go on the geometric mean; Python is 1.159× slower than Cerulean on the geometric mean, but Python wins all ten Benchmarks Game kernels. This measures a dynamic-value bootstrap backend, not the runtime target.
+- **Optimized self-hosted LLVM backend (2026-12-07):** **1.37× slower** than the per-workload best of C/C++/Rust (1.15× slower than C, 1.19× C++, 1.25× Rust), and faster than Python, R, PHP, Java, C#, and JavaScript on the geometric mean. This is a performance record, not a runtime-dominance claim.
+- **Reference LLVM pipeline (legacy cross-language suite):** **0.942×** the best C/Rust median (Cerulean/best, lower is faster) with a [0.795, 1.073] interval, below the 1.10 target; this remains the `spec/13-evaluation.md` §13.10.3 runtime-target experiment.
 
-The current default x86-64 Linux backend is the C-free machine backend; the comparative reports above predate that default and no checked-in comparative report yet measures it. Raw data and provenance are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and [`benchmark/`](benchmark/README.md). If a workload requires native C/Rust throughput, the current frontends are a poor fit; the paths are the LLVM backend (`--backend llvm`, requiring `llc`/`opt`), foreign islands, or another language until the backend gap closes.
+The current default x86-64 Linux backend is the C-free machine backend; the comparative reports above predate that default and no checked-in comparative report yet measures it. Raw data, dates, compiler hashes, and provenance are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and [`benchmark/`](benchmark/README.md). If a workload requires matching optimized native C/C++/Rust throughput, the checked-in self-hosted records are not yet competitive; the paths are the LLVM backend (`--backend llvm`, requiring `llc`/`opt`), foreign modules for hot paths, or another language until the gap closes.
 
 See [`spec/14-comparison.md`](spec/14-comparison.md) for the language-level comparison, [`spec/13-evaluation.md`](spec/13-evaluation.md) for the evaluation contract, and [`benchmark/comparative/README.md`](benchmark/comparative/README.md) for the cross-language method and caveats.
 
@@ -87,9 +87,10 @@ about edits that bypass `ceru patch`.
 Cerulean is not yet a drop-in production replacement. Both reference
 implementations declare their supported subset and do not claim full
 conformance; the ecosystem is young; some spec features (including Level 7
-media decoding of full codec payloads, full alias/lifetime inference, and
-complete least-authority capability-type flow) remain partial. Those limits
-are documented rather than hidden. The 2026-12 intrinsic/ABI/numeric rules in
+media decoding of full codec payloads, alias/lifetime inference beyond last-use
+line extents, and least-authority analysis for indirect/dynamic dispatch) remain
+partial. Those limits are documented rather than hidden. The 2026-12
+intrinsic/ABI/numeric rules in
 [`spec/10-foreign-and-asm.md`](spec/10-foreign-and-asm.md) and
 [`spec/appendix-d-abi-and-runtime.md`](spec/appendix-d-abi-and-runtime.md)
 (`E0217`, `E0613`, and `E0810`) are enforced by the self-hosted compiler.
@@ -136,18 +137,18 @@ Poor fits today:
 │   └── fixtures/                 schema and diagnostic fixtures
 ├── docs/
 │   ├── IMPLEMENTATION.md         informative compiler/toolchain plan
-│   └── BENCHMARKS.md             readable benchmark summary and provenance
-├── examples/                     illustrative pure-Cerulean programs and apps
+│   └── BENCHMARKS.md             canonical benchmark index and provenance
+├── examples/                     illustrative Cerulean programs and source-first apps
 │   ├── gui_studio/               software-rendered dashboard and PNG export
 │   ├── vlc_cerulean/             software media cockpit and PNG screenshots
 │   └── qwen4_infer/              GGUF/Qwen4 inference engine with optional CUDA path
-├── stdlib/src/std/               pure-Cerulean source standard library (`std.*`)
+├── stdlib/src/std/               Cerulean source standard library (`std.*`; registry-backed intrinsic declarations in `std.raw` and `std.platform`)
 ├── bootstrap/                    self-hosted compiler written in Cerulean
-│   ├── src/                      lexer, parser, checker, formatters, machine/LLVM/C emitters, driver
+│   ├── src/                      lexer, parser, checker, formatters, machine/LLVM/C/WASM emitters, manifest, trust, agent, driver
 │   ├── tests/                    positive corpus and negative checker fixtures
 │   ├── build/ceru-self           checked-in self-hosted stage-0 seed
 │   ├── bootstrap.sh              stage 0 → stage 1 → stage 2 → stage 3 C-free ELF fixpoint
-│   ├── DEVIATIONS.md             fixed legacy-only capabilities
+│   ├── DEVIATIONS.md             resolved replacement deviations (count 0) and gap links
 │   ├── REPLACEMENT.md            replacement matrix and evidence
 │   └── fixpoint.md               recorded fixpoint measurements
 ├── legacy/                       retained first-generation Python compiler and tests
@@ -173,7 +174,7 @@ Poor fits today:
 - **Ownership without lifetimes.** Parameters are shared borrows by default; `inout` is exclusive; `take` moves. Borrows are second-class and cannot escape. No lifetime annotations and no returned borrows.
 - **Authority is a value.** Filesystem, mapping, network, process, environment, clock, randomness, spawn, arguments, stdin, and accelerator/device resources are capability values. Safe code has no ambient authority over them; stdout/stderr, allocation, and panic are documented exceptions.
 - **Contracts and one gate.** `requires`/`ensures`/`invariant`, property tests, contract proving, and `ceru verify` are part of the language workflow.
-- **C ABI first FFI.** C ABI foreign modules and C/C++ code blocks are executable through the retained backends; C++/Rust through C ABI shims; Rust/assembly execution and inline asm remain specified but unimplemented; native foreign code is an explicit trust boundary.
+- **C ABI first FFI.** C ABI foreign modules and C/C++/Rust/assembly modules are executable through the retained C/LLVM backends (Rust/assembly require host toolchains); inline asm is full on C, limited on machine, and rejected by LLVM (`E0809`); native foreign code is an explicit trust boundary.
 - **Agent protocol.** Stable diagnostic codes, structured fixes, context packets, impact analysis, valid-next queries, proof-carrying identity/slice/patch/attest, and verified checkpoints.
 - **No macros, preprocessor, build scripts, re-exports, import aliases, exceptions, null, truthiness, implicit conversions, or ASI.**
 
@@ -195,6 +196,9 @@ bootstrap/bootstrap.sh
 ./ceru verify examples
 ./ceru build examples/hello.ceru --out build/hello
 ./ceru build examples/hello.ceru --emit llvm --out build/hello.ll
+./ceru build examples/hello.ceru --backend wasm --out build/hello.wasm
+./ceru lock tests/fixtures/manifest/app
+./ceru intrinsics --json
 ./ceru build examples/gui_studio --out build/gui_studio
 ./build/gui_studio --self-test
 ./ceru build examples/vlc_cerulean --out build/vlc_cerulean
@@ -203,69 +207,95 @@ bootstrap/bootstrap.sh
 ./ceru prove examples/proofs.ceru --json
 python3 -m unittest discover -s tests -v
 python3 tests/parity/run_parity.py
-python3 benchmark/native/run_native_benchmarks.py --validate-only
+python3 benchmark/native/run_native_benchmarks.py --validate-only \
+  --output build/bench/native-validate.json --markdown build/bench/native-validate.md
 ```
 
-The textual LLVM IR backend (`--backend llvm`/`--emit llvm`) and portable C
-backend (`--backend c`) are available when `llc`/`opt` or a host C/C++ toolchain
-and `runtime/` are present; they link the checked-in freestanding runtime, and
-`--link-c` opts into the host C runtime and foreign C/C++ modules. The
+For foreign forms outside the machine subset, the default build falls back to
+the C backend with `--link-c`. The textual LLVM IR backend (`--backend
+llvm`/`--emit llvm`) and portable C backend (`--backend c`) are available when
+`llc`/`opt` or a host C/C++ toolchain and `runtime/` are present; they link the
+checked-in freestanding runtime, and `--link-c` opts into the host C runtime.
+WASM emission (`--backend wasm`) covers the self-hosted core subset; WASM
+execution (`run --backend wasm`) requires Node.js. C, LLVM, and WASM backends
+record but do not lower `@fastmath`; the machine backend applies it. The
 `examples/` programs use the default machine backend; `examples/qwen4_infer`
-contains an optional runtime CUDA-driver foreign block and machine `Raw`
-intrinsics, so it is an application prototype rather than safe-profile
-conformance evidence.
+imports `std.raw` wrappers and declares an optional `foreign "c" cuda` block
+linked to the logical driver name `libcuda.so.1`, probing the host driver at
+runtime; it has no manifest and is an application prototype rather than
+safe-profile conformance evidence.
 
-The formerly legacy-only capabilities (WASM, manifest/lockfile/vendor/package
-commands, and the extra agent JSON-RPC methods) are implemented by the
-self-hosted compiler as well; the retained compiler remains available as the
-differential reference and interpreter:
+Self-hosted WASM emission, manifest/lockfile/vendor/package commands, and the
+full agent JSON-RPC method set are implemented by `./ceru`. The retained Python
+compiler is the typed-AST interpreter and differential parity reference; its
+own surface is narrower (10 agent methods without `checkpoint`/`restore`, no
+`Drop` execution or full field-granular move tracking, Rust/assembly foreign
+modules unavailable, inline asm checked but not executed, and no enforcement of
+the newest intrinsic/ABI/numeric rules):
 
 ```bash
+python3 legacy/ceru run examples/hello.ceru
 python3 legacy/ceru check examples/hello.ceru
-python3 legacy/ceru lock tests/fixtures/manifest/app
-python3 legacy/ceru build examples/hello.ceru --backend wasm --out build/hello.wasm
 python3 -m unittest discover -s legacy/compiler/tests -v
 ```
 
 ## Status and versioning
 
 - Specification version: **0.1.0**.
-- The product compiler is self-hosted (`bootstrap/`, profile B0, 23 modules and
-  1,381 functions in its own build graph). It supports a declared subset, not
-  full Levels 0–7 conformance; see [`bootstrap/README.md`](bootstrap/README.md)
-  and [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md).
+- The product compiler is self-hosted (`bootstrap/`, profile B0). It supports
+  a declared subset, not full Levels 0–7 conformance; the supported surface and
+  remaining gaps are in [`bootstrap/README.md`](bootstrap/README.md) and
+  [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md).
 - The retained Python compiler under [`legacy/`](legacy/README.md) is the
-  first-generation implementation, optional stage-0 seed, and differential
-  parity oracle. It owns the fixed deviations and the AST interpreter.
+  first-generation implementation, optional stage-0 seed, typed-AST
+  interpreter, and differential parity oracle. It does not own the self-hosted
+  replacement features and does not enforce the newest intrinsic/ABI/numeric
+  rules.
 - On x86_64 Linux, `bootstrap/bootstrap.sh` produces a byte-identical C-free
-  static x86-64 ELF fixpoint: `stage1 == stage2 == stage3` (4,549,344 bytes,
-  SHA-256 `ddff4c0e…`), with no C source, C runtime, libc, assembler, or
-  linker involved. See [`bootstrap/fixpoint.md`](bootstrap/fixpoint.md).
-- The source standard library under `stdlib/src/std/` is pure Cerulean with no
-  foreign bindings or external runtime dependencies. It covers core utilities,
-  math, text, collections, sorting, encoding, paths, IO/FS, time, randomness,
-  environment/args, processes, networking/HTTP, JSON, logging, testing, interop,
-  a pure software media model, and a pure software GUI canvas/PNG writer.
+  static x86-64 ELF fixpoint from the checked-in stage-0 seed; the checked-in
+  stage-1, stage-2, and stage-3 artifacts are byte-identical, and the script
+  asserts `stage2 == stage3`. No C source, C runtime, libc, assembler, or
+  linker is involved. Current module/function counts, sizes, hashes, and
+  reproduction commands are recorded in [`bootstrap/fixpoint.md`](bootstrap/fixpoint.md).
+- The source standard library under `stdlib/src/std/` (27 modules) is pure
+  Cerulean source with no C/C++/Rust/assembly code or linker libraries;
+  `std.raw` and `std.platform` declare registry-backed `foreign "intrinsic"`
+  blocks behind unsafe wrappers. It covers core utilities, math, text,
+  collections, sorting, encoding, paths, IO/FS, time, randomness,
+  environment/args, processes, networking/HTTP, JSON, logging, testing,
+  interop, SIMD/GPU/sys/platform wrappers, a pure software media model, and a
+  pure software GUI canvas/PNG writer.
 - The checked-in applications under `examples/` are `gui_studio/` (software
-  dashboard), `vlc_cerulean/` (software media cockpit with WAV/OGG/MP4 header
-  checks and PNG screenshots), and `qwen4_infer/` (GGUF/Qwen4 inference engine
-  with optional CUDA-driver acceleration and CPU fallback).
-- Replacement deviations are fixed (count 0 in
-  [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md)): WASM emission,
-  manifest/lockfile/vendor/package commands, and the full agent JSON-RPC query
-  surface are self-hosted. Rust/assembly foreign execution, inline asm
-  execution under C/Rust/Asm backends, `static mut`, and synchronous
-  `async`/`await` lowering are supported; B0 still has partial alias/lifetime
-  inference and partial least-authority capability-type flow. The prover
-  handles straight-line linear arithmetic and returns `unknown` outside it.
+  dashboard), `vlc_cerulean/` (software media cockpit with header/state
+  self-tests, playback-model checks, and PNG screenshots; no codec decode and
+  CLI mains do not read live input), and `qwen4_infer/` (GGUF/Qwen4 inference
+  engine with `std.raw` wrappers, an optional `foreign "c" cuda` block linked
+  to `libcuda.so.1`, runtime host-driver probing, and CPU fallback). All are
+  illustrative applications, not conformance evidence.
+- Replacement deviations are resolved (count 0 in
+  [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md)): self-hosted WASM
+  emission (`--backend wasm`; execution requires Node.js),
+  manifest/lockfile/vendor/package commands, and the full agent JSON-RPC
+  method set. Foreign C/C++/Rust/assembly modules work through the C/LLVM
+  backends (Rust/assembly require host toolchains), and the machine backend
+  dynamically loads C ABI libraries through its raw ELF loader; inline asm is
+  full on C, limited on machine to `rdtsc`/`nop`/`pause` without `inout`, and
+  rejected by LLVM with `E0809`; `static mut` behind `unsafe` and synchronous
+  `async`/`await` lowering are supported. B0 still has partial alias/lifetime
+  inference and partial least-authority analysis for indirect/dynamic dispatch
+  (capability-type flow covers aliases, aggregates, and `impl` methods). The
+  contract prover handles straight-line linear arithmetic and returns
+  `unknown` outside it.
 - The normative runtime/ABI/intrinsic/numeric rules in spec chapter 10 and
-  Appendix D (`E0217`, `E0613`, `E0810`, intrinsic registry, ambient `Raw.*`
-  removal, `f32`/NaN semantics, opt-in fast-math) are enforced by the
-  self-hosted compiler.
+  Appendix D (`E0217`, `E0613`, `E0810`, the declared intrinsic registry,
+  ambient `Raw.*` rejection, path-like `link` rejection, `f32`/NaN semantics,
+  opt-in fast-math) are enforced by the self-hosted compiler. `@fastmath` is
+  recorded across backends and applied by the machine backend.
 - Benchmark reports and their exact compiler/backend provenance are indexed in
-  [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Reports are informative evidence,
-  not dominance claims; never substitute the bootstrap profiles for the
-  §13.10.3 reference LLVM target.
+  [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Checked-in reports are historical
+  evidence predating the machine-backend default; no checked-in comparative
+  report measures the current default machine backend. Never substitute the
+  bootstrap profiles for the §13.10.3 reference LLVM target.
 - Normative text is under `spec/`; external references and rationale are
   informative unless explicitly marked normative.
 - Diagnostic codes, the diagnostics schema, and the grammar are versioned

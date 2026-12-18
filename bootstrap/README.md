@@ -9,25 +9,31 @@ subset, and emits native executables. On x86-64 Linux the default build path is
 libc, assembler, or linker. The compiler itself bootstraps through that backend
 to a byte-identical static ELF fixpoint using the checked-in self-hosted seed.
 
-The retained textual LLVM IR backend (`--backend llvm`/`--emit llvm`, using
-`opt`/`llc` and a host toolchain over `runtime/`) and portable C backend
-(`--backend c`, compiling generated C plus `runtime/freestanding.c`) remain
-available for cross-platform and foreign forms outside the machine subset.
-`--link-c` opts into the host C runtime and links foreign C/C++ modules. The
-machine backend loads C ABI shared libraries through its raw ELF loader and
-supports C foreign blocks with a declared link library (up to six arguments);
-inline C code and C++ foreign declarations go through the retained portable C
-backend (the retained LLVM backend supports C foreign declarations only).
+Four backends are available. The machine backend (default on x86-64
+Linux) emits static ELF directly and loads C ABI shared libraries through its
+raw ELF loader, including SysV stack arguments beyond six; it supports only
+`rdtsc`/`nop`/`pause` inline assembly without `inout`, and rejects other
+inline asm with `E0809`. The retained LLVM backend
+(`--backend llvm`/`--emit llvm`, using `opt`/`llc` and a host toolchain over
+`runtime/`) supports C, C++, Rust, and asm foreign modules and rejects inline
+asm with `E0809`. The portable C backend (`--backend c`, compiling generated C
+plus `runtime/freestanding.c`) supports C, C++, Rust, and asm foreign modules
+plus inline GCC asm. The self-hosted WASM backend (`--backend wasm`) emits the
+checked core subset; `run --backend wasm` requires Node.js. Rust and asm
+foreign modules require their host toolchains (`rustc`, `cc`, `as`).
+`--link-c` opts into the host C runtime. The default build falls back from the
+machine backend to the C backend with `--link-c` when foreign forms are present
+that the machine backend cannot handle.
 
-The compiler's own 23-module build graph includes `std.collections`,
-`std.path`, `std.text`, and `std.json`, so the fixpoint exercises standard
-library source compilation as well as the compiler's own sources.
+The compiler's own build graph includes `std.collections`, `std.path`,
+`std.text`, and `std.json`, so the fixpoint exercises standard library source
+compilation as well as the compiler's own sources.
 
 Bootstrap profile **B0** is partial and does not claim Levels 0–7 conformance.
 The normative rules added in the 2026-12 intrinsic/ABI/numeric tightening
-(`E0217`, `E0613`, `E0810`, retiring ambient `Raw.*`, absolute `link` path
-rejection, and the declared intrinsic registry) are enforced by B0; remaining
-gaps are listed under [Declared deviations and gaps](#declared-deviations-and-gaps).
+(`E0217`, `E0613`, `E0810`, retiring ambient `Raw.*`, path-like `link`
+rejection `E0806`, and the declared intrinsic registry) are enforced by B0; remaining
+gaps are listed under [Resolved replacement deviations and gaps](#resolved-replacement-deviations-and-gaps).
 
 ## C-free direct machine-code backend
 
@@ -87,10 +93,11 @@ stage2 == stage3 (byte-identical ELF fixpoint evidence)
 ```
 
 No C source or C runtime participates in stages 1–3. The script verifies the
-stage2/stage3 binary fixpoint, rejects emitted C files, and uses stage 3 to
-compile and run the feature fixture and negative checker fixtures. The
-recorded fixpoint is 23 modules, 1,381 functions, and 4,549,344-byte identical
-stage 1/2/3 ELFs (SHA-256 `ddff4c0e…`); see [`fixpoint.md`](fixpoint.md).
+stage2/stage3 binary fixpoint, rejects `stage2.c`/`stage3.c`, and uses stage 3
+to compile and run the feature fixture and negative checker fixtures. The
+recorded fixpoint is 26 modules and 1,934 functions; identical stage 1/2/3
+static ELFs are 4,779,368 bytes (SHA-256 `106a6745…`). See
+[`fixpoint.md`](fixpoint.md) for the canonical measurements and reproduction.
 
 ## Commands
 
@@ -135,8 +142,8 @@ neither seed exists.
 python3 legacy/ceru check examples/hello.ceru  # retained first-generation compiler
 ```
 
-The replacement matrix is in [`REPLACEMENT.md`](REPLACEMENT.md); fixed
-legacy-only deviations are listed in [`DEVIATIONS.md`](DEVIATIONS.md).
+The replacement acceptance record is in [`REPLACEMENT.md`](REPLACEMENT.md);
+resolved replacement deviations are listed in [`DEVIATIONS.md`](DEVIATIONS.md).
 
 ## Supported subset
 
@@ -159,13 +166,14 @@ Bootstrap profile (`B0`) supports:
 - a self-contained C-free x86-64 Linux machine backend used by default for
   `build`/`run`/`test`, emitting static ELFs with direct syscalls; the textual
   LLVM IR backend and portable C backend remain available with `--backend
-  llvm`/`--backend c`. Programs without a `main` are rejected with `E0806`;
-  inline assembly, Rust/assembly foreign modules, and other non-C/C++ foreign
-  ABIs are rejected with `E0809`;
+  llvm`/`--backend c`. Programs without a `main` are rejected with `E0806`.
+  `--backend machine` rejects inline asm other than `rdtsc`/`nop`/`pause`
+  without `inout`, and rejects Rust/asm foreign modules, with `E0809`;
 - a JSON-RPC `agent` server with `check`, `verify`, `context`, `capabilities`,
-  `valid_next`, `type_at`, `borrow_state`, `explain`, `fix`, and `impact`
-  methods and JSONL responses;
-- self-hosted WASM emission (`--backend wasm`), declarative manifest/lockfile
+  `type_at`, `borrow_state`, `explain`, `fix`, `impact`, `valid_next`,
+  `checkpoint`, and `restore` methods and JSONL responses;
+- self-hosted WASM emission (`--backend wasm`; `run --backend wasm` requires
+  Node.js), declarative manifest/lockfile
   (`lock`, `update`, `add`, `remove`, `vendor`) workflows, `doc`, `intrinsics`,
   structured `run --json`/`test --json` verification reports, and
   `verify --certificate` report emission alongside a build manifest certificate;
@@ -183,8 +191,9 @@ Bootstrap profile (`B0`) supports:
   transitive propagation), `@must_use` warnings promoted by `verify`, and
   scoped `@allow` warning suppression;
 - capability-policy checks for `--deny <cap>`: direct `caps.<cap>` use is
-  propagated to callers; capability-type flow and least-authority analysis
-  remain unavailable;
+  propagated to callers, and capability-type flow covers aliases, aggregates,
+  and `impl` methods; least-authority analysis is partial and does not yet
+  cover indirect or dynamic dispatch;
 - inactive `@cfg` item filtering and `is`-narrowing in `if` branches;
 - naming and visibility checks (shadowing `E0105`, unused local `E0112`,
   unknown method/name `E0102`, field naming `E0113`, private cross-module
@@ -199,55 +208,61 @@ Bootstrap profile (`B0`) supports:
   rebound view rejection (`E0309`/`E0310`), move-out-of-index (`E0313`), borrow
   of a temporary (`E0314`), and definite initialization across both branches of
   an `if`;
-- C and C++ foreign modules: the machine backend dynamically loads C ABI
-  shared libraries; inline C code, includes, link names, and `pkg-config`
-  discovery work through the retained C backend, and C++ foreign declarations
-  work through the retained C backend, both with a host toolchain.
+- C, C++, Rust, and assembly foreign modules plus inline asm, as described in
+  the backend summary above; the machine backend dynamically loads C ABI
+  shared libraries, and inline C includes, link names, and `pkg-config`
+  discovery work through the retained C backend. Rust and asm modules require
+  host toolchains.
 
 The self-hosted compiler supports synchronous `async`/`await` lowering,
-inline assembly execution, foreign C/C++/Rust/assembly modules, and
-`static mut` behind `unsafe` through the retained native backends, along with
-capability-type flow through aliases and aggregates and reachable-graph
-least-authority policy checking. Ownership checking includes flow-sensitive
-last-use borrow extents but still has partial alias and lifetime inference;
-interface method bodies compile and dispatch dynamically. The checker is
+`static mut` behind `unsafe`, foreign C/C++/Rust/assembly modules, and inline
+asm subject to the backend matrix above. Ownership checking includes
+flow-sensitive last-use borrow extents but still has partial alias and
+lifetime inference; interface method bodies compile and dispatch dynamically.
+The checker is
 conservative: it rejects unknown names/modules, duplicate definitions, wrong
 arity, assignment to a `let`, non-boolean conditions, missing fields,
 non-exhaustive matches over known enums/`Option`/`Result`, and obviously
 incompatible primitive types, and deliberately does not reject programs whose
 ownership, capability, or interface properties it cannot prove.
 
-## Declared deviations and gaps
+## Resolved replacement deviations and gaps
 
-Replacement deviations are fixed; see [`DEVIATIONS.md`](DEVIATIONS.md) (count
-0). WASM emission, manifest/lockfile/vendor/package commands, and the extra
-agent JSON-RPC methods are implemented by the self-hosted compiler.
+Replacement deviations are resolved; see [`DEVIATIONS.md`](DEVIATIONS.md)
+(count 0). WASM emission, manifest/lockfile/vendor/package commands, and the
+full agent JSON-RPC surface are implemented by the self-hosted compiler.
 
-The 2026-12 intrinsic/ABI/numeric rules are enforced end-to-end: the published
-intrinsic registry (`ceru intrinsics --json`, target-filterable), `E0613` for
-undeclared/misplaced/target-unsupported intrinsics and ambient `Raw.*`,
-`E0217` for lossy `as` conversions and implicit numeric conversion rejection,
-`E0810` for manifest/foreign runtime-profile or ABI mismatch, rejection of
-absolute/path-like `link` entries, `as?`/`as!` checked/unchecked conversions,
-default IEEE-754 width/NaN semantics for `f32`/`f64`, opt-in `@fastmath` /
-`--fast-math` recording, and default machine-code dynamic library SONAME
-search.
+The 2026-12 intrinsic/ABI/numeric rules are enforced by the self-hosted
+compiler: the published intrinsic registry (`ceru intrinsics --json`,
+target-filterable), `E0613` for undeclared/misplaced/target-unsupported
+intrinsics and ambient `Raw.*`, `E0217` for lossy `as` conversions and
+implicit numeric conversion rejection, `E0810` for manifest/foreign
+runtime-profile or ABI mismatch, path-like `link` rejection
+(`E0806`), `as?`/`as!` checked/unchecked conversions, default IEEE-754
+width/NaN semantics for `f32`/`f64`, opt-in `@fastmath` / `--fast-math`
+recording (applied by the machine backend only; C, LLVM, and WASM do not lower
+it), and default machine-code dynamic library SONAME search. The legacy Python
+compiler does not enforce these newest rules.
 
-Remaining B0 gaps against the current specification are partial alias/lifetime
-inference and partial least-authority capability analysis for indirect and
-dynamic dispatch; capability flow covers aliases, aggregates, and impl
-methods. The examples are illustrative, not conformance evidence. Treat these
-as pending implementation work rather than conforming profile claims.
+Remaining B0 gaps are:
+
+- partial alias and lifetime inference beyond last-use line extents;
+- partial least-authority capability analysis for indirect and dynamic
+  dispatch (capability flow covers aliases, aggregates, and `impl` methods);
+- no sandboxed foreign-compilation or WASM-import allowlist for
+  `run --sandbox`, which currently enforces a static capability deny list;
+- retained machine raw-loader limits: no symbol versioning, glibc
+  initialization skipped, and hash-only soname deduplication.
+
+The examples are illustrative, not conformance evidence. Treat these gaps as
+pending implementation work rather than conforming profile claims.
 
 ## Memory and output bounds
 
 The dynamic runtime allocates without a general collector, so peak memory is
-proportional to source size and AST shape. In the development environment,
-checking the bootstrap compiler peaks near 0.4 GiB RSS, emitting C peaks near
-1.0 GiB, and building the compiler's machine ELF peaks near 1.0 GiB; the C-free
-compiler image is about 4.5 MB with a 4 MiB code region. Diagnostics are capped
-at 200 entries, and every parser loop has a progress guard. If you run the
-bootstrap in a constrained environment, cap virtual memory:
+proportional to source size and AST shape. Diagnostics are capped at 200
+entries, and every parser loop has a progress guard. If you run the bootstrap
+in a constrained environment, cap virtual memory:
 
 ```bash
 (ulimit -v 2000000; bootstrap/bootstrap.sh)
@@ -257,21 +272,15 @@ bootstrap in a constrained environment, cap virtual memory:
 
 `bootstrap/tests/` contains positive feature programs and negative checker
 fixtures (40 `err_*.ceru` fixtures plus 10 positive `ok_*.ceru` programs).
-`tests/test_selfhost.py` drives the installed C-free compiler through
-check/fmt/run/test/verify, verifies the static ELF fixpoint and
+`tests/test_selfhost.py` (12 tests) drives the installed C-free compiler
+through check/fmt/run/test/verify, verifies the static ELF fixpoint and
 no-libc/no-C-runtime properties, and runs all four `tests/cfree` gates. The
 retained `legacy/compiler/tests/test_bootstrap.py` checks the historical
 C-backend bootstrap profile and negative fixtures.
 
-`benchmark/native/` is the Cerulean-only comprehensive suite: ten standardized
-Computer Language Benchmarks Game tasks, nine systems kernels, and three
-compiler workloads, all compiled by the self-hosted compiler. The checked-in
-report is [`../benchmark/native/results/latest.md`](../benchmark/native/results/latest.md)
-(2026-12-04, self-hosted C backend). `benchmark/comparative/` runs the same 19
-workloads against the ten major general-purpose languages plus Cerulean; its
-checked-in records are the C-backend run (`latest.*`), the pre-optimization
-LLVM run (`llvm-latest.*`), and the optimized LLVM run (`optimized-latest.*`,
-1.37x slower than the per-workload best of C/C++/Rust). None measures the
-current default machine backend; see [`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md).
-`benchmark/compiler/` separately publishes descriptive compiler timings from
-before the machine cutover; see [`../benchmark/compiler/README.md`](../benchmark/compiler/README.md).
+Checked-in benchmark reports predate the machine-backend default and are
+historical evidence rather than current dominance claims; no checked-in
+comparative report measures the machine backend. See
+[`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) for provenance and the
+report index, and [`../benchmark/compiler/README.md`](../benchmark/compiler/README.md)
+for compiler timings.

@@ -2,17 +2,21 @@
 
 A pure Cerulean dashboard application rendered by a software canvas. It has no
 external toolkit, codec, or native binding dependencies: application state,
-layout, drawing commands, input logic, and indexed-PNG export are all
-Cerulean code.
+layout, drawing commands, and indexed-PNG export are Cerulean code.
 
 The dashboard includes:
 
-- five interactive workspaces: Dashboard, Agents, Builds, Packages, Settings;
-- live metric cards, a sampled build-throughput chart, agent fleet progress,
-  and an event stream;
+- five rendered workspaces: Dashboard, Agents, Builds, Packages, Settings;
+- deterministic demo data with simulated metric cards, a sampled
+  build-throughput chart, agent fleet progress, and an event stream (not real
+  telemetry);
 - build and package tables with selection and detail surfaces;
 - a command palette, help overlay, theme switching, and pure input handlers;
 - a headless self-test and deterministic screenshot output.
+
+The key and click handlers live in `src/app.ceru` for host integration. The CLI
+`main` currently has no live input loop: it renders frames, exports
+screenshots, or runs the self-test and exits.
 
 ## Build and run
 

@@ -108,7 +108,7 @@ Rules:
 
 - Dependencies declare a version and content hash. The lockfile records the exact resolved graph and hashes.
 - Foreign modules declare languages, sources, headers, include paths, logical link library names/sonames, target, ABI, runtime profile, optional/dynamic status, exact symbol requirements, and trust mode. They are part of the build graph.
-- Foreign `link` entries and dynamic library declarations MUST use logical library names or SONAMEs, never absolute host paths. A compiler that sees an absolute path in a manifest, foreign block, or lockfile reports `E0806` (or the target profile's equivalent invalid-manifest diagnostic).
+- Foreign `link` entries and dynamic library declarations MUST use logical library names or SONAMEs, never paths or path-like host references (for example, entries containing `/` or `\`, or beginning with `~`). A compiler that sees an absolute or path-like entry in a manifest, foreign block, or lockfile reports `E0806` (or the target profile's equivalent invalid-manifest diagnostic).
 - A dynamic foreign library declaration MUST set `trust = "native"`; `optional = true` means an unavailable library or symbol is reported as a typed runtime result by the safe wrapper rather than causing a link failure. `runtime` selects `freestanding` or `host`; when omitted, the target profile's published default applies. A foreign module requiring a runtime service unavailable in the selected profile is rejected with `E0810` before code generation.
 - Exact symbol names and symbol versions are declarative. A declaration MUST NOT rely on a toolchain or loader silently substituting a legacy alias for a versioned symbol (for example `cuMemAlloc` for `cuMemAlloc_v2`).
 - A precompiled or dynamically loaded foreign library uses `lang = "abi"` (no foreign source compilation) and declares its ABI profile, SONAME, trust, runtime profile, and required symbols. It is a native trust boundary and is audited like compiled native foreign code.
@@ -187,7 +187,7 @@ Runtime-loaded system libraries and JIT compilers are outside the build artifact
 6. **Check capabilities and policy** with a call-graph fixpoint.
 7. **Elaborate contracts and tests** into typed IR.
 8. **Lower to typed IR** preserving ownership modes, capabilities, contracts, foreign boundaries, and source spans.
-9. **Optimize and codegen** through LLVM, C, or WASM.
+9. **Optimize and codegen** through one of the machine, LLVM, C, or WASM backends.
 10. **Link** foreign islands and produce the artifact and build certificate.
 
 The IR must not erase:
@@ -202,19 +202,21 @@ A backend that silently drops a safety check is non-conforming.
 
 ## 9.6 Backends and targets
 
-- **Machine** is the direct C-free x86-64 Linux native backend used by the self-hosted bootstrap compiler.
+- **Machine** is the direct C-free x86-64 Linux native backend used by the self-hosted bootstrap compiler; it is the default for `ceru build`, `ceru run`, and `ceru test`.
 - **LLVM** is the optimized native backend for cross-platform and foreign forms.
 - **C** is a bootstrap and portability backend. It must preserve semantics, including capability checks at the boundary and contract checks.
 - **WASM** is the sandbox backend for untrusted foreign modules and portable plugins.
 - Initial targets: `x86_64`, `aarch64`, `wasm32`. More targets may be added with `@cfg` and ABI manifests.
+- Reference-profile status (B0): the self-hosted compiler's default machine backend targets x86-64 Linux; LLVM, C, and WASM are selected explicitly with `--backend`, and `ceru run --backend wasm` requires Node.js. See [`../bootstrap/README.md`](../bootstrap/README.md) for the current backend support matrix.
 - Cross-compilation uses the target triple and target-specific `@cfg`. Foreign toolchains must be pinned per target.
 - Every backend/profile MUST publish a support matrix covering target ABI profile, supported runtime profiles (`freestanding`/`host`), intrinsics and target predicates, floating-point width and fast-math support, foreign/dynamic loading, TLS/threads, SIMD, and accelerator/GPU support. Unsupported constructs MUST fail with catalogued diagnostics (`E0809`, `E0613`, or `E0810` as applicable); a backend MUST NOT silently widen `f32`, omit an unsafe check, or ignore an unsupported foreign runtime requirement.
 - Debug info maps Cerulean source and foreign `code` blocks. Foreign diagnostics map to the raw block’s file/line offsets.
 
 ### 9.6.1 WASM profile
 
-The retained legacy reference WASM backend emits a self-contained binary for the
-checked core subset (self-hosted WASM emission is a declared deviation):
+The reference WASM backend, implemented by both the self-hosted B0 compiler and
+the retained legacy compiler, emits a self-contained binary for the checked
+core subset:
 
 - primitive integer, float, and boolean values;
 - top-level functions with primitive parameters/results, local bindings,
@@ -227,8 +229,8 @@ checked core subset (self-hosted WASM emission is a declared deviation):
 The module has no ambient filesystem or file-mapping, network, process, clock, or accelerator/device authority.
 Unsupported constructs (structs, enums, closures, foreign blocks, async, and
 unlowered collection operations) MUST produce `E0809`; a backend MUST NOT
-silently omit a value or check. `ceru run --backend wasm` supplies the host
-imports through the JavaScript/WebAssembly host.
+silently omit a value or check. `ceru run --backend wasm` requires Node.js and
+supplies the host imports through the JavaScript/WebAssembly host.
 
 Target latency goals:
 
@@ -244,7 +246,7 @@ These are design targets, not current claims.
 - A change rechecks the changed function, callers whose signatures/contracts/capabilities changed, affected tests, and foreign units whose headers/sources changed.
 - Cache type, ownership, capability, contract, and foreign-compilation results separately.
 - Invalidate on toolchain, target, profile, policy, and lockfile changes.
-- Emit a dependency graph that `ceru test --affected` and `ceru impact` can use.
+- Emit a dependency graph that `ceru impact` and the target `ceru test --affected` (not yet implemented by the self-hosted B0 compiler; see [`07-errors-contracts.md`](07-errors-contracts.md) §7.3) can use.
 - Never use mtimes for correctness; content hashes only.
 
 ## 9.8 One command

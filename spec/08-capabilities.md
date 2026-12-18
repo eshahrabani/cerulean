@@ -118,13 +118,13 @@ Attenuation examples:
 - `env.scope(["APP_", "LOG_"])` restricts visible variables.
 - `proc.scope(["git"])` restricts executable names.
 - `spawn.limited(4)` restricts concurrency.
-- `gpu.scope(memory_bytes)` restricts device-memory usage and cannot expand the parent device authority.
+- `gpu.scope(memory_bytes)` restricts device-memory usage; it cannot widen the parent device authority.
 - Attenuated capabilities compose; the original capability remains unchanged.
 - Revocation is not in v0.1. Use short-lived scoped capabilities for untrusted code.
 
 Dynamic native library loading is not ambient authority. A foreign module that requires runtime loading MUST declare `trust = "native"` and its dynamic library/ABI/symbol requirements in the manifest (`09-modules-and-builds.md` and `appendix-d-abi-and-runtime.md`). Such a module remains a trust boundary, is reported by `ceru audit`, and can be denied by policy. A safe wrapper around it takes the narrow capability needed by the operation (for example `Gpu` for accelerator driver access or `Fs` for file mapping); there is no safe ambient `dlopen`, `mmap`, or driver-initialization primitive.
 
-Capabilities are shareable handles: passing one by shared borrow conveys authority without transferring ownership. There is no global constructor for a real capability. `Caps` is created by the runtime or the test harness, not by user code. The fields are readable handles; user code cannot forge an `Fs` or `Net` value.
+Capabilities are shareable handles: passing one by shared borrow conveys authority without transferring ownership. There is no global constructor for a real capability. The fields of `Caps` are readable handles; user code cannot forge an `Fs` or `Net` value.
 
 ## 8.3 Tests and determinism
 
@@ -172,6 +172,7 @@ require_least_authority = true
 
 - If a module requires a denied capability, verification fails before execution. Policy may also deny `foreign` to reject native or dynamic foreign modules.
 - `ceru run --sandbox` grants only the capabilities allowed by policy. The runtime can implement this with OS sandboxing, a WASM host, or a test harness.
+  - Reference-profile status (B0): the current self-hosted compiler implements `run --sandbox` as a static capability deny list only; sandboxed foreign compilation and the WASM foreign-import allowlist are not implemented. See [`10-foreign-and-asm.md`](10-foreign-and-asm.md) §10.10 and [`../bootstrap/README.md`](../bootstrap/README.md). Conforming implementations MUST enforce the normative runtime policy; this note records a profile gap and does not weaken the requirement.
 - Native foreign modules are outside static capability analysis. They have the process’s authority. The manifest must mark them `trust = "native"` and `ceru audit` reports them, or compile them to WASM with `trust = "sandbox"` and explicit imports.
 - Dynamic native library loading requires `trust = "native"` and explicit manifest declarations; it cannot be performed by safe code or introduced implicitly by an intrinsic.
 - Agent-generated C/C++ should default to sandboxed foreign modules.

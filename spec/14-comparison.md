@@ -16,10 +16,12 @@
 The table is about design goals, not a benchmark. Cerulean’s rows are design
 targets; the reference implementations are partial and the CADS evaluation has
 not run. Runtime performance is measured separately: the legacy cross-language
-suite measures the reference LLVM pipeline, while the self-hosted bootstrap
-profile is measured by the checked-in
-[`comparative` benchmark](../benchmark/comparative/README.md). Neither suite
-makes the design table a performance claim.
+suite measures the reference LLVM pipeline, the Cerulean-only
+[`native` suite](../benchmark/native/README.md) records self-hosted absolute
+timings, and the [`comparative` benchmark](../benchmark/comparative/README.md)
+measures the self-hosted backends against other languages. The checked-in
+comparative records predate the default machine backend. None makes the design
+table a performance claim.
 
 ## 14.2 Closest prior art
 
@@ -129,16 +131,17 @@ different constraint set:
 - C ABI foreign islands keep an escape hatch for measured hot paths.
 
 The current evidence does not show a native-performance win. The checked-in
-comparative records show the self-hosted C backend (2026-12-04) at a
-geometric-mean ratio of about **0.029–0.036** against Rust, C++, C, and Go
-(roughly **28–34x slower**), and the optimized self-hosted LLVM backend
-(2026-12-07) at **1.37x slower** than the per-workload best of C/C++/Rust
-(1.15x C, 1.19x C++, 1.25x Rust). The current default machine backend has no
-checked-in comparative report yet. The reference LLVM pipeline is separately
-measured near the C/Rust point estimate in the legacy suite (0.942x, interval
-[0.795, 1.073]); the self-hosted backends do not meet that target. A workload
-that requires native throughput should use an LLVM-backed build (`--backend
-llvm` when `opt`/`llc` are available), a foreign island, or another language
+comparative records show the self-hosted C backend (2026-12-04) **28–34x
+slower** than the per-workload best of Rust, C++, C, and Go on the geometric
+mean (baseline/Cerulean ratio **0.029–0.036**), and the optimized self-hosted
+LLVM backend (2026-12-07) at **1.37x slower** than the per-workload best of
+C/C++/Rust (Cerulean/baseline 1.15x C, 1.19x C++, 1.25x Rust). The current
+default machine backend has no checked-in comparative report yet. Separately,
+the legacy reference LLVM pipeline measured **0.942x** Cerulean/best in the
+legacy cross-language suite (interval [0.795, 1.073]); that historical pipeline
+is distinct from the self-hosted `--backend llvm`, which does not meet the
+target. A workload that requires native throughput should use a foreign island
+or another language, or the legacy reference-LLVM pipeline where available,
 until the self-hosted backends close the gap.
 
 The honest selection rule is therefore:

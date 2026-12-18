@@ -4,10 +4,15 @@ This suite measures general-purpose Cerulean performance with **Cerulean-only
 programs**. Every measured kernel is `.ceru` source compiled by the
 self-hosted compiler. The suite contains no C, C++, Rust, or other-language
 benchmark implementation and links no benchmark binary from another language.
-The runner selects the self-hosted `--backend c` path by default (host C
-compiler plus the checked-in runtime) and accepts `--backend llvm` for the
-self-hosted LLVM path (`opt`/`llc` plus host toolchain); it does not currently
-select the default C-free machine backend.
+
+The runner's `--backend` choices are `c` (default) and `llvm`. It appends
+`--backend` only when the selection is not `c`, so with the current
+machine-first compiler the default `c` setting invokes the compiler's default
+backend and may build machine ELF; `--backend llvm` passes the flag explicitly.
+The runner cannot select the machine backend directly. The checked-in report
+was produced by an older C-default compiler and records the C backend. To
+reproduce the historical C-backend path or pin an exact backend, pass
+`--compiler` with a wrapper or executable whose default is that backend.
 
 The suite combines three layers:
 
@@ -27,26 +32,36 @@ is computed: the result is an absolute Cerulean performance record.
 ## Quick start
 
 ```bash
-# The measured compiler must be the installed self-hosted binary.
+# The measured compiler must be the installed self-hosted binary
+# (default: build/selfhost/ceru-self).
 bootstrap/bootstrap.sh
 
-# Validate every build and checksum without timing.
-python3 benchmark/native/run_native_benchmarks.py --validate-only
+# Validate every build and checksum without timing. This writes a
+# validation-only report, so direct the outputs to scratch paths.
+python3 benchmark/native/run_native_benchmarks.py --validate-only \
+  --output build/native/validate.json --markdown build/native/validate.md
 
 # Full run: 3 builds per source, 1 warmup, 7 timed rounds.
+# Default output overwrites benchmark/native/results/latest.*.
 python3 benchmark/native/run_native_benchmarks.py
 
-# Fast wiring check; do not check quick reports into results/.
+# Fast wiring check (1 build, 1 warmup, 2 timed rounds); keep scratch out of results/.
 python3 benchmark/native/run_native_benchmarks.py --quick \
   --output build/native/quick.json --markdown build/native/quick.md
 
-# Optional: measure the self-hosted LLVM path (requires opt, llc, host C toolchain).
+# Optional: pass --backend llvm (requires opt, llc, host C toolchain).
 python3 benchmark/native/run_native_benchmarks.py --backend llvm
 ```
 
-Reports are written to `results/latest.json` and `results/latest.md`.
-The JSON contract is [`report.schema.json`](report.schema.json),
+Reports are written to `results/latest.json` and `results/latest.md` by
+default. The JSON contract is [`report.schema.json`](report.schema.json),
 `cerulean.native-benchmark.v1`.
+
+Reproduction warning: default `--output`/`--markdown` targets overwrite the
+checked-in historical reports. Use scratch or new filenames unless you
+deliberately intend to replace a record, and pin `--compiler` to the backend
+you mean to measure. `--backend c` does not add a flag, so the current
+machine-default compiler will not reproduce the historical C-backend report.
 
 ## Standard benchmarks
 
@@ -81,9 +96,10 @@ construction, argument dispatch, and exit. The `io` kernel reads a generated
 
 - **Compiler:** `build/selfhost/ceru-self`, built by
   `bootstrap/bootstrap.sh` from `bootstrap/src`.
-- **Backend:** the self-hosted C backend by default (`--backend c`);
-  `--backend llvm` selects the self-hosted LLVM path. Both compile the same
-  Cerulean source.
+- **Backend:** the runner accepts `--backend c` (default) and
+  `--backend llvm`. It passes `--backend llvm` explicitly and omits the flag
+  for `c`, so `c` uses the compiler's default backend; the historical report
+  measured the C backend. Both compile the same Cerulean source.
 - **Build:** `ceru-self build <source> --release`; each build starts from a
   clean output and is repeated `--build-repetitions` times.
 - **Checksums:** each kernel prints `RESULT <checksum> <internal_ns>`.
@@ -131,14 +147,17 @@ samples in [`results/latest.json`](results/latest.json). It was generated on
 `15daa9c189e796f8…`) and predates the C-free machine-backend default. The
 report records the compiler binary hash, host, compiler backend, every raw
 sample, build record, checksum, and environment field. Regenerate it on an
-otherwise idle machine; do not hand-edit the results.
+otherwise idle machine; do not hand-edit the results. See
+[`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md) for canonical provenance and
+the index of all checked-in benchmark records.
 
 ## Scope and limitations
 
 - The suite measures one implementation and one host. It does not claim a
   cross-language speed ratio. Cross-language results are published separately
   by [`../comparative/`](../comparative/), which implements the same 19
-  workloads in the top ten general-purpose TIOBE languages plus Cerulean.
+  workloads in ten selected general-purpose languages from the November 2026
+  TIOBE top 12 (SQL and Visual Basic excluded) plus Cerulean.
 - The older `benchmark/run_benchmarks.py` microbenchmark remains the
   `spec/13-evaluation.md` §13.10.3 reference-LLVM runtime experiment.
 - The checked-in numbers measure the self-hosted C backend's dynamic-value

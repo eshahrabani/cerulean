@@ -19,7 +19,7 @@ Annotations are mandatory for:
 - every foreign declaration;
 - every public item.
 
-This is deliberately stricter than TypeScript. TypeScript lets agents write signatures that are absent, `any`, or unsound. Cerulean keeps local code light but makes every boundary an explicit, machine-readable contract.
+Cerulean keeps local code light but makes every boundary an explicit, machine-readable contract.
 
 There is no whole-program inference. A function body is checked independently against its declared signature. Generic call arguments are inferred from argument types and the expected result type.
 
@@ -55,6 +55,7 @@ Rules:
 | Primitives | `bool`, `char`, `i8`–`i64`, `u8`–`u64`, `isize`, `usize`, `f32`, `f64` |
 | Text/bytes | `Text` (owned immutable UTF-8), `Bytes` (owned mutable byte buffer) |
 | Borrowed FFI views | `CStr` (borrowed NUL-terminated bytes), `ByteView` (call-scoped borrowed contiguous bytes) |
+| Owned mappings | `Mapping` (owned read-only memory mapping with `Drop`) |
 | Products | named-field `struct`, tuples `(T, U)`, unit `()` |
 | Sums | `enum` with named or positional variants; exhaustive `match` |
 | Collections | `[T; N]` array, `[T]` borrowed slice, `List[T]`, `Map[K, V]`, `Set[T]` |
@@ -272,6 +273,7 @@ There is no general RTTI, no reflection, and no `eval`. User types can implement
 - The default profile preserves signed zero and subnormal values, performs no floating-point contraction or reassociation, and does not use fused multiply-add to replace separate multiply and add operations. Because no contraction is allowed, an implementation MUST NOT expose different results merely because an optimization pass contracted an expression.
 - IEEE-754 special values follow the standard: overflow produces an infinity or a rounded finite value as appropriate, division by a nonzero finite zero produces an infinity, `0.0 / 0.0` produces a NaN, and NaN comparisons are unordered (`==`, `<`, `<=`, `>`, `>=` are false; `!=` is true). Operations on signaling NaNs produce quiet NaNs. NaN payload bits are unspecified unless preserved by a bit operation.
 - `@fastmath` on a function or module, or `ceru build --fast-math` for the whole translation unit, explicitly opts into floating-point relaxations: flush-to-zero and denormals-are-zero, FMA contraction, and algebraic reassociation or regrouping of floating-point expressions. Fast-math semantics are never implied by `--release`. The active fast-math mode MUST be recorded in the build certificate and execution/benchmark reports.
+- Reference-profile status (B0): the self-hosted compiler currently applies fast-math lowering only in the machine backend; the C, LLVM, and WASM backends record the mode but do not lower the relaxations. See [`../bootstrap/README.md`](../bootstrap/README.md) and [`17-self-hosting.md`](17-self-hosting.md) for profile gaps. A conforming backend MUST apply the requested relaxations when it claims fast-math support and MUST NOT enable them implicitly.
 - Floating-point exceptions are not traps in the default profile. Domain and special-value behavior of mathematical functions is defined by `std.math` (§16.2), not by arbitrary intrinsic operations.
 
 ### 5.9.3 Numeric conversions

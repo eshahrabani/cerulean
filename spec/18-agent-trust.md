@@ -32,19 +32,29 @@ authority delta soundly.
 
 All hashes in this chapter are `sha256:` followed by 64 lowercase hexadecimal
 digits. All spans are UTF-8 byte offsets, `start` inclusive, `end` exclusive
-(§4.2). Every hash input is canonical JSON: object keys sorted, no insignificant
-whitespace (`separators=(",", ":")`), UTF-8 encoded.
+(§4.2). Structured hashes (`artifact_hash`, `symbol_hash`, `interface_hash`,
+`obligation_hash`, `slice_hash`, `change_hash`, and `attestation_hash`) are
+computed over canonical JSON: object keys sorted, no insignificant whitespace
+(`separators=(",", ":")`), UTF-8 encoded. `program_hash` and the top-level
+attestation `source_hash` are byte-concatenation hashes over source bytes.
 
 | Name | Definition |
 |---|---|
-| `program_hash` | SHA-256 over every loaded module, in module-name order: name, `0x00`, exact source bytes, `0x00`. |
+| `program_hash` | SHA-256 over every loaded module, in sorted module-name order: module name bytes, `0x00`, exact module source bytes, `0x00`. |
 | `artifact_hash` | SHA-256 over the canonical typed-IR description of the program: module names and source hashes, sorted item names, function signatures with sorted capability sets, unsafe sites, and foreign-module names. It is a semantic hash, not a native binary hash. |
-| `source_hash` | SHA-256 of one item's exact source bytes. |
+| `source_hash` | SHA-256 of one item's exact source bytes; in an attestation (§18.5), the top-level `source_hash` is the whole-program digest defined below instead. |
 | `interface_hash` | Invariant of a function's callable surface (below). |
 | `symbol_hash` | Identity of one declared item (below). |
 | `obligation_hash` | Invariant of one symbol's proof obligations (below). |
 | `test_hash` | Identity of one test or property declaration. |
 | `item_text` | The exact source bytes of an item's span. |
+
+An attestation's top-level `source_hash` is the whole-program source digest:
+SHA-256 over every loaded module in sorted module-name order, concatenating
+module name bytes, `0x00`, exact module source bytes, `0x00` (byte
+concatenation, not canonical JSON, the same layout as `program_hash`). It is
+distinct from the item-level `source_hash` used in `symbol_hash` and related
+documents.
 
 `symbol_hash` is `sha256:` over canonical JSON of:
 
@@ -112,10 +122,10 @@ relative to the source root.
 `ceru slice --require-complete` exits nonzero with `E0905` when `complete` is
 false. Without that flag, an incomplete slice exits zero with `complete: false`.
 
-A token budget MAY drop optional content — associated tests, the omission list,
-then the target interface's rendered text — and MUST set `over_budget: true`
-when it does. A budget MUST NOT drop a required file and MUST NOT change
-`complete`.
+A token budget MAY drop optional content in this order: associated tests, the
+omission list, then the target interface's rendered text. It MUST set
+`over_budget: true` when it does. A budget MUST NOT drop a required file and
+MUST NOT change `complete`.
 
 ## 18.4 Patches
 
@@ -124,9 +134,10 @@ against.
 
 A patch document MUST contain `schema`, `base`, and a non-empty `edits`. It
 SHOULD contain `intent`. `base.program_hash` and `base.symbols` are required;
-`base.symbols` MAY be empty, and MUST contain the `symbol_hash` of every symbol
-whose span an edit touches. Each edit is `{file, start, end, replacement}` with
-UTF-8 byte offsets; `start == end` inserts, an empty replacement deletes.
+`base.symbols` MAY be empty only when no edit touches a symbol, and MUST
+contain the `symbol_hash` of every symbol whose span an edit touches. Each edit
+is `{file, start, end, replacement}` with UTF-8 byte offsets; `start == end`
+inserts, an empty replacement deletes.
 `file` MUST be a POSIX path relative to the source root; absolute paths, `..`
 segments, and paths outside the root are rejected.
 
@@ -155,7 +166,8 @@ A conforming checker MUST reject, with the codes in §18.6:
 Delta definitions are exact:
 
 - **Authority.** `caps(fn)` is the function's capability set; a function with a
-  `Caps` parameter also counts as broad authority. `added` maps each function
+  `Caps` parameter also counts as broad authority, represented literally as
+  `"Caps"` in `caps(fn)` and `capabilities_added`. `added` maps each function
   whose post-patch set is a strict superset of its pre-patch set to the sorted
   new capabilities; `removed` maps each function that lost capabilities to the
   sorted lost ones. Functions that did not exist before count as added when
@@ -209,8 +221,9 @@ An attestation is a deterministic whole-program record that another party can
 recompute.
 
 An attestation MUST include the toolchain string, the target triple, the test
-seed, the source hash, the artifact hash, the lockfile hash, the `symbol_hash`
-of every public function, public type, public constant, and test, the sorted
+seed, the whole-program `source_hash` (§18.2), the artifact hash, the lockfile
+hash, the `symbol_hash` of every public function, public type, public constant,
+and test, the sorted
 capability map, the policy status, the `unsafe` and foreign inventories, the
 contract proof results, the test results with seeds and hashes, the per-check
 booleans, and a canonical `attestation_hash`.
@@ -243,16 +256,9 @@ source, policy, seed, toolchain, or target changes `attestation_hash`.
 
 ## 18.6 Diagnostics
 
-| Code | Meaning | Fixable |
-|---|---|---|
-| `E0901` | Patch base is stale or missing a required symbol hash | No |
-| `E0902` | Patch changes authority or trust without a matching declaration | No |
-| `E0903` | Patch changes contracts, public API, or tests without a matching declaration; or declares a change that did not occur | No |
-| `E0904` | Patch edit is malformed, overlapping, out of range, non-canonical, or cannot be applied | No |
-| `E0905` | Semantic slice is incomplete or cannot be materialized | No |
-| `E0906` | Attestation does not match the current tree | No |
-
-An unknown or ambiguous symbol selector in `ceru identity` or `ceru slice` uses
+Codes `E0901`–`E0906` are defined in
+[`diagnostics/catalog.md`](diagnostics/catalog.md); all are non-fixable. An
+unknown or ambiguous symbol selector in `ceru identity` or `ceru slice` uses
 the existing `E0102` and names the candidates in the message.
 
 ## 18.7 Guarantees and non-guarantees

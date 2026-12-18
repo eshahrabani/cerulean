@@ -1,10 +1,11 @@
 # 17 — Self-hosting bootstrap
 
 This chapter defines what it means for a Cerulean implementation to provide a
-compiler written in Cerulean and to claim the self-hosting bootstrap profile.
-It does not require the bootstrap compiler to implement the full language; it
-requires the compiler to declare its subset and to prove that the subset is
-closed under compilation of the compiler itself.
+compiler written in Cerulean and to claim the self-hosting bootstrap profile
+([`CONFORMANCE.md`](CONFORMANCE.md), Level 8). It does not require the bootstrap
+compiler to implement the full language; it requires the compiler to declare
+its subset and to prove that the subset is closed under compilation of the
+compiler itself.
 
 ## 17.1 Problem
 
@@ -23,6 +24,8 @@ one-way port that cannot be rebuilt by its own output.
   claim; it is the seed.
 - **Stage 1** — the compiler produced by stage 0 from the self-hosted sources.
 - **Stage 2** — the compiler produced by stage 1 from the same sources.
+- **Stage 3** — the compiler produced by stage 2 from the same sources; the
+  bootstrap script compares the stage-2 and stage-3 artifacts.
 - **Bootstrap subset** — the declared language subset accepted by the
   self-hosted compiler. It MUST include every construct used by the compiler's
   own sources and by the published bootstrap corpus.
@@ -53,16 +56,27 @@ following hold.
    accept an intrinsic it cannot implement, or ignore a runtime-profile
    mismatch. A profile that does not enforce a mandatory unsafe or capability
    check MUST declare that unchecked area and MUST NOT report affected code as
-   conforming safe code. The reference profile accepts C foreign modules (and
-   C++ modules through its retained C backend), rejects foreign Rust/assembly
-   execution, inline assembly execution, `static mut`, and `async`, and does
-   not yet enforce all of the 2026-12 intrinsic/ABI/numeric rules described in
-   §17.4.
+   conforming safe code. The reference profile B0 supports C, C++, Rust, and
+   assembly foreign modules through the retained C/LLVM backends (the machine
+   backend's dynamic C ABI loader also handles C foreign declarations),
+   synchronous `async`/`await` lowering, `static mut` behind `unsafe`,
+   capability-type flow through aliases, aggregates, and impl methods, and
+   least-authority checks for public functions and methods. The 2026-12
+   intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`, the declared
+   intrinsic registry, path-like `link` rejection `E0806`, and retirement of
+   ambient `Raw.*`) are enforced by B0. Remaining declared gaps include partial
+   alias/lifetime inference beyond last-use extents, least-authority analysis
+   for indirect/dynamic dispatch, no sandboxed foreign/WASM import allowlist,
+   raw-loader limits (no symbol versioning, glibc initialization skipped,
+   hash-only soname dedup), and fast-math lowering currently on the machine
+   backend only.
 3. **Fixpoint evidence.** Stage 0 MUST build stage 1 from the published
    sources. Stage 1 MUST build stage 2 from the same sources. The stage-1 and
-   stage-2 compiler artifacts MUST be byte-identical. If the final artifacts are
-   not bit-reproducible, the implementation MUST instead publish byte-identical
-   generated C/IR text for stage 1 and stage 2 plus a documented
+   stage-2 compiler artifacts MUST be byte-identical. The reference script also
+   has stage 2 build stage 3 and asserts stage 2 == stage 3; the checked-in
+   stage-1, stage-2, and stage-3 artifacts are all byte-identical. If the final
+   artifacts are not bit-reproducible, the implementation MUST instead publish
+   byte-identical generated C/IR text for the compared stages plus a documented
    artifact-equivalence check and the reason the executable bytes differ. The
    reference fixpoint compares byte-identical C-free machine ELFs directly.
 4. **Positive corpus.** Stage 2 MUST compile and run the published bootstrap
@@ -79,13 +93,15 @@ following hold.
    unsafe/foreign/intrinsic boundary, capability flow, ownership, contract
    purity, interface conformance, floating-point width, or runtime-profile
    behavior. The reference bootstrap checker performs the declared ownership,
-   capability-policy, contract-purity, attribute, and interface checks listed in
-   §17.4, but does not claim full alias analysis, capability-type flow,
-   least-authority analysis, or enforcement of the newest intrinsic/ABI/numeric
-   profile rules. A bootstrap compiler MUST NOT claim a conformance level whose
-   checks it does not perform, and it MUST reject or explicitly mark as outside
-   the safe subset any foreign/intrinsic operation accepted outside an `unsafe`
-   block.
+   capability-policy, contract-purity, attribute, interface, capability-type
+   flow (aliases, aggregates, impl methods), least-authority (public functions
+   and methods), and 2026-12 intrinsic/ABI/numeric checks listed in §17.4. It
+   does not claim full alias/lifetime inference beyond last-use extents or
+   complete least-authority analysis for indirect/dynamic dispatch, and
+   declares the remaining gaps in §17.4. A bootstrap compiler MUST NOT claim a
+   conformance level whose checks it does not perform, and it MUST reject or
+   explicitly mark as outside the safe subset any foreign/intrinsic operation
+   accepted outside an `unsafe` block.
 7. **Bounded output.** Diagnostic collection MUST be bounded, and every parser
    loop MUST make progress or terminate. A compiler that can emit an unbounded
    diagnostic or print stream on malformed input does not satisfy the profile.
@@ -117,14 +133,18 @@ declares profile **B0**:
   loader for C ABI shared libraries;
 - retained LLVM IR (`--backend llvm`/`--emit llvm`) and portable C
   (`--backend c`) backends over `runtime/`; C foreign modules work through the
-  machine loader or retained backends, C++ foreign modules through the retained
-  C backend; unsupported programs fall back unless `--backend machine` is
-  forced;
+  machine loader or retained backends, C++/Rust/asm foreign modules through the
+  retained backends; unsupported programs fall back unless `--backend machine`
+  is forced;
 - a full-layout canonical `fmt`, schema-valid `verify` over files and
   directories, linear contract `prove`, `explain`, `caps`, `audit`, `context`,
-  `impact`, `fix`, `checkpoint`/`restore`, `doctor`, the `identity`/`slice`/
-  `patch`/`attest` trust commands, and a JSON-RPC `agent` subset with `check`,
-  `verify`, `valid_next`, `capabilities`, and `context`;
+  `impact`, `fix`, `checkpoint`/`restore`, `doctor`, and the `identity`/`slice`/
+  `patch`/`attest` trust commands; self-hosted WASM via `--backend wasm` and
+  `run --backend wasm` (the latter requires Node.js); manifest/package commands
+  `lock`, `update`, `vendor`, `add`, and `remove`; and the full agent JSON-RPC
+  method set (`check`, `verify`, `context`, `capabilities`, `type_at`,
+  `borrow_state`, `explain`, `fix`, `impact`, `valid_next`, `checkpoint`,
+  `restore`);
 - ownership checks for moves, field-granular moves, definite initialization,
   borrow conflicts through a view's last use, returned views, stored/rebound/
   passed-view rejection, move-out-of-index rejection, and `inout`/`take`
@@ -137,30 +157,36 @@ declares profile **B0**:
 - capability-policy checking for `--deny <cap>` by direct `caps.<cap>` use and
   call-graph propagation.
 
-B0 supports synchronous `async`/`await` lowering, inline assembly execution,
-foreign Rust/assembly lowering through the retained native backends, and
-`static mut` behind `unsafe`. Capability-type flow covers aliases, aggregates,
-and impl methods, and least-authority checks cover public functions and
-methods. Remaining gaps are partial alias/lifetime inference beyond last-use
-borrow extents and conservative handling of indirect/dynamic dispatch. The
-2026-12 intrinsic/ABI/numeric rules are enforced end-to-end: `E0217`, `E0613`,
-`E0810`, the declared intrinsic registry, rejection of absolute/path-like
-`link` entries, and retirement of ambient `Raw.*` are implemented; the Qwen4
-example uses declared runtime/device metadata. Fixed legacy-only deviations
-(WASM, manifests/lockfiles/packages, extra agent methods) are listed in
+B0 supports synchronous `async`/`await` lowering, `static mut` behind `unsafe`,
+and foreign C/C++/Rust/asm modules through the retained C/LLVM backends; the
+machine backend's raw ELF loader also loads C ABI shared libraries for C
+foreign declarations and supports SysV stack arguments beyond six. Inline
+assembly is fully lowered on the C backend, limited on the machine backend to
+`rdtsc`/`nop`/`pause` without `inout`, and rejected with `E0809` on LLVM.
+Capability-type flow covers aliases, aggregates, and impl methods, and
+least-authority checks cover public functions and methods. Remaining gaps are
+partial alias/lifetime inference beyond last-use extents, least-authority
+analysis for indirect/dynamic dispatch, no sandboxed foreign/WASM import
+allowlist, raw-loader limits (no symbol versioning, glibc initialization
+skipped, hash-only soname dedup), and fast-math lowering currently only on the
+machine backend. The 2026-12 intrinsic/ABI/numeric rules are enforced
+end-to-end: `E0217`, `E0613`, `E0810`, the declared intrinsic registry,
+path-like `link` rejection `E0806`, and retirement of ambient `Raw.*`. The
+originally listed legacy-only deviations (WASM, manifests/lockfiles/packages,
+extra agent methods) are implemented; the replacement-deviation count is 0 in
 `bootstrap/DEVIATIONS.md`.
 
 The reference bootstrap compiler publishes its active backend, target ABI
 profile, runtime profile, and declared gaps in `bootstrap/README.md`. The
 checked-in v0.1 reference fixpoint uses the direct C-free x86-64 machine-code
-backend; retained LLVM/C paths and any host-runtime use are separate declared
-backend profiles and do not silently change the fixpoint profile. The machine
-backend's raw ELF loader, limited dynamic C ABI loading, clone/futex threads, and
-TLS relocation support are declared machine-profile extensions, not a claim of
-C++/Rust/asm execution, host C runtime/TLS/thread support, or an intrinsic
-absent from the published surface. Any checked-in runtime used by a stage is
-part of the trust base: a change to that runtime requires a new bootstrap
-fixpoint run.
+backend; retained LLVM/C paths and any host-runtime
+use are separate declared backend profiles and do not silently change the
+fixpoint profile. The machine backend's raw ELF loader (with its declared
+limits), clone/futex threads, and TLS relocation support are declared
+machine-profile extensions, not a claim of C++/Rust/asm execution, host C
+runtime/TLS/thread support, or an intrinsic absent from the published surface.
+Any checked-in runtime used by a stage is part of the trust base: a change to
+that runtime requires a new bootstrap fixpoint run.
 
 ## 17.5 Evidence
 
@@ -177,7 +203,9 @@ sources, builds stage 1, checks stage 1, builds stage 2, checks stage 2, builds
 stage 3, compares the stage-2 and stage-3 ELF artifacts byte-for-byte, and uses
 stage 3 to run the feature fixture and negative checker fixtures. The checked-in
 test file performs the same fixpoint, static-ELF/no-libc, profile, and fixture
-checks under its declared resource limits.
+checks under its declared resource limits. The script and test assert only
+stage 2 == stage 3; the checked-in stage 1, stage 2, and stage 3 artifacts also
+compare equal manually.
 
 The reference implementation publishes its current module/function counts,
 artifact sizes, byte comparison, and SHA-256 hashes in
@@ -187,22 +215,20 @@ the active backend/profile are published with the profile evidence.
 
 The compiler benchmark suite in `benchmark/compiler/` publishes schema-validated
 measurements for checking, emitting, checking the examples tree, building the
-GUI and VLC applications, running the contract tests, running all nine runtime
-kernel checksums, and a historical C-text fixpoint. Its checked-in report
+GUI and VLC applications, running the contract tests, running the eight
+non-startup runtime kernel checksums (startup is omitted), and a historical
+C-text fixpoint. Its checked-in report
 predates the machine-backend cutover and has not been regenerated for the
 current default; it is descriptive compiler evidence, not the runtime-dominance
 contract.
 
 The major-language comparative profile in `benchmark/comparative/` measures the
 same 19 workloads in Cerulean and the top-ten general-purpose TIOBE languages.
-Checked-in records report the self-hosted C backend (2026-12-04) about 28–34x
-slower than Rust, C++, C, and Go on the geometric mean, and the optimized
-self-hosted LLVM backend (2026-12-07) 1.37x slower than the per-workload best of
-C/C++/Rust; the current default machine backend has no checked-in comparative
-record yet. Those gaps do not invalidate the fixpoint claim, but they MUST be
-cited with their backend provenance when describing self-hosted runtime
-performance; the profile MUST NOT be substituted for the §13.10.3 reference
-LLVM target.
+Checked-in records predate the default machine backend; see §14.6 and
+[`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) for ratios and provenance. Those
+gaps do not invalidate the fixpoint claim, but they MUST be cited with their
+backend provenance when describing self-hosted runtime performance; the profile
+MUST NOT be substituted for the §13.10.3 reference LLVM target.
 
 ## 17.6 Compatibility
 
@@ -227,9 +253,10 @@ The profile is falsified by any of the following:
 
 - stage 0 cannot build stage 1 from the published sources;
 - stage 1 cannot build stage 2 from the same sources;
+- stage 2 cannot build stage 3 from the same sources;
 - the published fixpoint artifacts (or the generated C/IR fallback text) differ
-  between stage 1 and stage 2;
-- a stage-2-compiled corpus program produces the wrong output or crashes;
+  between stage 1 and stage 2, or the reference script finds stage 2 differing from stage 3;
+- a corpus program compiled by stage 2 or stage 3 produces the wrong output or crashes;
 - a negative fixture exits successfully;
 - a negative fixture reports a code whose catalog meaning does not match the failure;
 - an unsupported intrinsic, `f32` width requirement, or runtime-profile/ABI mismatch is accepted or silently lowered instead of producing `E0613`/`E0809`/`E0810`;

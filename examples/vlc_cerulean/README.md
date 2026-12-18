@@ -2,16 +2,17 @@
 
 A pure Cerulean media cockpit written entirely in Cerulean. The app implements
 the library and playlist model, transport controls, seeking, volume policy,
-fixture header validation, drawing, input handling, and self-tests without
-external toolkits, codec libraries, or native bindings. The checked-in
-`vlc_canvas` module renders the interface in software and writes indexed PNG
-screenshots directly from Cerulean.
+fixture header validation, drawing, and self-tests without external toolkits,
+codec libraries, or native bindings. The checked-in `vlc_canvas` module renders
+the interface in software and writes indexed PNG screenshots directly from
+Cerulean. The CLI renders frames or screenshots and runs self-tests; it does not
+accept live input. There is no full audio/video decoding.
 
-## Build
+## Build and run
 
 ```bash
 ./ceru build examples/vlc_cerulean --out build/vlc_cerulean
-build/vlc_cerulean --fixtures tests/fixtures/media
+./build/vlc_cerulean --fixtures tests/fixtures/media
 ```
 
 The default build emits a self-contained static x86-64 ELF with direct Linux
@@ -24,13 +25,18 @@ syscalls and no C runtime or linker participation.
   --screenshot /tmp/vlc.png
 ```
 
-The self-test loads the checked-in WAV, OGG, and MP4 fixtures, validates their
-container headers in Cerulean, exercises play/pause/stop/seek/volume/playlist
-paths, models a software preview frame, and writes a 1280×800 PNG. It works
-without a display or host codec installation; audio/video decoding is not
-implemented.
+The self-test selects playlist tracks, validates basic container magic
+(RIFF/WAVE, `OggS`, `ftyp`) and WAV duration, exercises play/pause/stop/seek
+and volume bounds, models a software preview frame, and writes a 1280×800 PNG.
+It works without a display or host codec installation; it does not validate
+codecs or decoded frames. See
+[`tests/fixtures/media/README.md`](../../tests/fixtures/media/README.md) for fixture
+details.
 
 ## Keys
+
+These are library key handlers in `vlc_app`; the CLI does not run a live input
+loop.
 
 | Key | Action |
 |---|---|
@@ -45,5 +51,4 @@ implemented.
 ## Platform
 
 No platform libraries are required beyond Linux x86-64 syscalls used by the
-Cerulean machine runtime. The media fixtures are deterministic and checked in
-under `tests/fixtures/media/`.
+Cerulean machine runtime.

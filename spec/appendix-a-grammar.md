@@ -22,18 +22,18 @@ The lexer:
 - skips whitespace and comments between tokens;
 - recognizes ASCII identifiers `[A-Za-z_][A-Za-z0-9_]*`;
 - recognizes integer/float literals with type suffixes;
-- recognizes `"..."`, `r"..."`, `f"..."`, and `'...'` literals;
+- recognizes `"..."`, `b"..."`, `r"..."`, `f"..."`, and `'...'` literals;
 - recognizes `?.`, `??`, `..=`, `..`, `->`, `=>`, and the usual operators;
 - lexes `r"..."` as a raw string that may span lines and ends at the first following `"`; `\r\n` and lone `\r` inside the literal normalize to `\n`;
-- keeps ordinary `"..."` and `f"..."` strings single-line;
+- keeps ordinary `"..."`, `b"..."`, and `f"..."` strings single-line; `b"..."` permits only ASCII characters and `\xNN` escapes;
 - enters raw mode only after `code LANG` and exits at `end LANG`;
-- reports invalid UTF-8, invalid escapes, newlines in ordinary/interpolated strings, and unterminated literals as `E0004`.
+- reports invalid escapes, newlines in ordinary/interpolated strings, and unterminated literals as `E0004`; reports invalid UTF-8 or non-ASCII identifiers as `E0006`.
 
 There is no automatic semicolon insertion and no significant whitespace. Newline is whitespace.
 
 ## A.3 Contextual words
 
-`include`, `link`, `code`, `end`, and the language tags `C`, `C++`, `Rust`, `Asm` are contextual inside `foreign` blocks. `old`, `result`, and `implies` are contextual inside contract expressions. `mut` is contextual only in `static mut`. All other keywords are reserved globally.
+`include`, `link`, `code`, `end`, and the language tags `C`, `C++`, `Rust`, `Asm` are contextual inside `foreign` blocks. `old`, `result`, and `implies` are contextual inside contract expressions. `mut` is contextual only in `static mut` and in raw-pointer types (`*mut T`). All other keywords are reserved globally.
 
 `C++` is a single language tag token inside `code`/`end`, not an expression operator.
 
@@ -45,7 +45,7 @@ The grammar spells expressions as precedence levels, but an implementation shoul
 
 | Level | Operators/forms | Associativity |
 |---|---|---|
-| 1 | postfix: call `f(x)`, index `x[i]`, field `x.f`, optional field `x?.f` | left |
+| 1 | postfix: call `f(x)`, index `x[i]`, field `x.f`, optional field/method access `x?.f` | left |
 | — | `||` is logical OR in expression position and the empty parameter list in closure position | context |
 | 2 | prefix: `!`, `-`, `&`, `try`, `await` | right |
 | 3 | `as`, `as?`, `as!` | left |
@@ -65,7 +65,7 @@ The grammar spells expressions as precedence levels, but an implementation shoul
 
 Assignment (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) is a statement, not an expression. This prevents `if (x = y)` bugs.
 
-`if`, `match`, blocks, `unsafe`, and `asm` are primary expressions. `if`/`match`/block expressions do not require a trailing semicolon when used as statements; other expression statements do.
+`if`, `match`, blocks, and `unsafe` are block-like constructs: in value position they are expressions, and at statement position they are block statements that MUST NOT take a trailing semicolon (`E0002` if present; see [`04-lexical-and-syntax.md`](04-lexical-and-syntax.md#461-statementexpression-disambiguation)). `asm(...)` is an ordinary expression. Other expression statements require a trailing semicolon.
 
 ## A.5 Raw foreign blocks
 
@@ -82,7 +82,7 @@ Assignment (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) i
 - Build the AST from the CST; the formatter should work from the CST to preserve comments.
 - Do not parse expressions with ad-hoc precedence in multiple places. One Pratt parser and one precedence table.
 - Treat a struct/enum-variant literal as a postfix `{ field-inits }` on a type/variant path. The type checker restricts the base; the parser stays unambiguous.
-- Treat `if`/`match`/block as both expressions and statements; the statement form omits the semicolon.
+- Treat `if`/`match`/block/`unsafe` as both expressions and block statements; the statement form omits the semicolon.
 - Treat `break` and `continue` as statements only. There are no loop labels in v0.1.
 - Reject a `return` outside a function, `break`/`continue` outside a loop, `await` outside an async function, and `self` outside a method.
 - Reject `inout`/`take` in closure parameters unless the closure is immediately called in a context that can enforce the mode; v0.1 does not allow them in closures. Use an explicit function or `move`.

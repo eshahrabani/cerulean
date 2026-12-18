@@ -15,9 +15,10 @@ fn main(_caps: Caps) {
 ```
 
 The loader resolves `std.*` imports from this tree after user package roots.
-The standard library is never injected implicitly. Every module is pure
-Cerulean source: there are no `foreign` blocks, inline C code, linker
-libraries, or native runtime bindings in this tree.
+The standard library is never injected implicitly. Every module is Cerulean
+source with no inline C/C++/Rust/asm, linker libraries, or external runtime
+dependencies. `std.raw` and `std.platform` declare registry-backed
+`foreign "intrinsic"` blocks behind unsafe wrappers.
 
 | Module | Contents |
 |---|---|
@@ -52,13 +53,18 @@ libraries, or native runtime bindings in this tree.
 ## Runtime capabilities
 
 The self-hosted C-free machine runtime implements `Fs`, `Net`, `Args`, `Clock`,
-`Rng`, `Env`, `Stdin`, `Proc`, and `Spawn` with direct Linux syscalls and no C
-runtime. `std.net` exposes TCP connect/listen and connection read/write/close;
-`std.http.fetch` performs an HTTP/1.1 request through the capability. The
-retained legacy interpreter provides `Fs`, `Net`, `Clock`, `Rng`, `Env`,
-`Args`, and `Stdin`; its `Proc` returns an explicit error. The legacy native C
-and LLVM runtimes implement `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`,
-`Stdin`, and `Proc`. Fake capability handles are interpreter-only.
+`Rng`, `Env`, `Stdin`, `Proc`, `Spawn`, and `Gpu` with direct Linux syscalls and
+no C runtime; `Gpu` uses a deterministic CPU or unavailable fallback. `std.net`
+exposes TCP connect/listen and connection read/write/close; `std.http.fetch`
+performs an HTTP/1.1 request through the capability. The retained legacy
+interpreter provides `Fs`, `Net`, `Clock`, `Rng`, `Env`, `Args`, and `Stdin`;
+its `Proc` returns an explicit error. The legacy native C and LLVM runtimes
+implement `Fs`, `Net`, `Args`, `Clock`, `Rng`, `Env`, `Stdin`, and `Proc`.
+Fake capability handles are interpreter-only.
+
+`std.raw` is the low-level unsafe boundary over registry-backed intrinsics;
+safe wrappers in the other modules provide capability handles and `Result`
+validation.
 
 `std.math` implements its algorithms directly in Cerulean; `std.gui` renders
 to an in-memory software canvas and writes indexed PNG files through the `Fs`

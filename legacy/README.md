@@ -20,9 +20,15 @@ repository launcher `./ceru` executes the installed self-hosted binary at
 - `legacy/compiler/tests/` — the historical unittest suite, updated to import
   from this directory.
 
-Fixed capabilities that remain legacy-only (WASM emission, manifest/lockfile
-and package commands, extra agent JSON-RPC methods) are listed in
-`bootstrap/DEVIATIONS.md`.
+WASM emission, manifest/lockfile and package commands, and the full agent
+JSON-RPC surface (including `checkpoint`/`restore`) are implemented by the
+self-hosted compiler; [`../bootstrap/DEVIATIONS.md`](../bootstrap/DEVIATIONS.md)
+records 0 resolved replacement deviations. The legacy compiler retains its own
+historical implementations of these features but its `agent` surface is the
+earlier 10-method subset without `checkpoint`/`restore`, and it does not
+enforce the newest intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`).
+Its known limitations include no `Drop` execution or full field-granular move
+tracking, no Rust/asm execution, and inline asm being checked but not executed.
 
 ## Running the legacy implementation
 
@@ -35,9 +41,8 @@ python3 -m unittest discover -s legacy/compiler/tests -v
 
 `legacy/ceru` is the only supported legacy entry point; `./ceru` is the
 self-hosted compiler. The legacy implementation remains useful as the
-differential parity oracle (`tests/parity/run_parity.py`), the optional stage-0
-seed for `bootstrap/bootstrap.sh` when no self-hosted seed exists, and the
-implementation of capabilities outside the self-hosted surface.
+differential parity oracle (`tests/parity/run_parity.py`) and the optional
+stage-0 seed for `bootstrap/bootstrap.sh` when no self-hosted seed exists.
 
 See [`compiler/README.md`](compiler/README.md) for the legacy layout, command
 summary, supported subset, known deviations, and tests.

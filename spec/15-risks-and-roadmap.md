@@ -14,17 +14,17 @@
 10. **“Provably better” overreach.** Universal dominance is not provable. The project must publish the scoped contract and its failures.
 11. **Ecosystem.** A systems language needs a standard library, package registry, build tooling, and bindings. Agents can port libraries, but the core must be usable first.
 12. **Async complexity.** Borrows across `await`, cancellation, and executor choice are hard. v0.1 restricts async to avoid a second ownership model.
-13. **Self-hosting can overclaim.** A compiler written in Cerulean but backed by a dynamic runtime and a partial checker may pass a fixpoint while missing the language's static guarantees. The Level 8 profile is therefore separate from Levels 0–7, requires declared unchecked areas, and does not count as conformance evidence for them.
+13. **Self-hosting can overclaim.** A compiler written in Cerulean but backed by a dynamic runtime and a partial checker may pass a fixpoint while missing the language's static guarantees. The Level 8 profile is therefore separate from Levels 0–7 ([`CONFORMANCE.md`](CONFORMANCE.md)), requires declared unchecked areas, and does not count as conformance evidence for them.
 14. **The bootstrap runtime is far from native performance.** Checked-in
-    comparative records show the self-hosted C backend (2026-12-04) about
-    28–34x slower than Rust, C++, C, and Go on the geometric mean, and the
-    optimized self-hosted LLVM backend (2026-12-07) 1.37x slower than the
-    per-workload best of C/C++/Rust; the current default machine backend has no
-    checked-in comparative report yet. A self-hosted fixpoint is not evidence
-    of runtime viability. Mitigation: keep the reference LLVM target separate,
-    publish all records with backend provenance, add machine-backend
-    measurements, and close the gap with typed/native code generation and
-    measured fast paths before claiming systems readiness.
+    comparative records (indexed in
+    [`docs/BENCHMARKS.md`](../docs/BENCHMARKS.md) and summarized in §14.6)
+    show the self-hosted C and LLVM backends far from the native target; the
+    current default machine backend has no checked-in comparative report yet.
+    A self-hosted fixpoint is not evidence of runtime viability. Mitigation:
+    keep the reference LLVM target separate, publish all records with backend
+    provenance, add machine-backend measurements, and close the gap with
+    typed/native code generation and measured fast paths before claiming
+    systems readiness.
 
 ## 15.2 Open questions
 
@@ -73,7 +73,9 @@ Deliverables:
 - CLI: `check`, `fmt`, `fix`, `test`, `verify`;
 - JSON diagnostics with fixes;
 - context packets;
-- a self-hosted B0 compiler with a stage-0 → stage-1 → stage-2 fixpoint (Level 8 profile).
+- a self-hosted B0 compiler with a stage 0 → stage 1 → stage 2 → stage 3
+  fixpoint (stage 2 == stage 3; the checked-in stage 1/2/3 also compare equal)
+  under the Level 8 profile ([`CONFORMANCE.md`](CONFORMANCE.md)).
 
 Exit criteria:
 
@@ -145,26 +147,18 @@ Exit criteria:
 
 ## 15.4 Kill criteria
 
-Stop or redesign if any of these hold after a fair evaluation:
-
-1. Restricted Rust beats Cerulean on success and cost on repository repair and feature extension.
-2. Capability plumbing increases cost by more than 15% without a measurable security/correctness gain.
-3. Removing lifetime syntax does not reduce ownership repair turns versus Rust.
-4. Structured diagnostics and fixes do not reduce repair turns versus plain diagnostics.
-5. The compiler cannot meet the latency targets on a 100k-line project.
-6. The language requires a large proprietary fine-tune to approach baseline usability.
-7. The only wins are on tasks where Cerulean’s standard library, not the language, is better.
-
+The normative kill criteria are in
+[`13-evaluation.md`](13-evaluation.md) §13.9. They are not duplicated here.
 A kill criterion is a successful experiment, not a failure of the project.
 
 ## 15.5 Next implementation actions
 
-1. Enforce the 2026-12 intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`, declared intrinsic registry, absolute `link` path rejection, retirement of ambient `Raw.*`) in both compilers and the examples.
+1. Keep the 2026-12 intrinsic/ABI/numeric rules (`E0217`, `E0613`, `E0810`, declared intrinsic registry, path-like `link` rejection `E0806`, retirement of ambient `Raw.*`) enforced by self-hosted B0 and reflected in the examples; the legacy Python compiler does not enforce the newest rules and MUST NOT be cited as evidence for them.
 2. Measure and publish the current default machine backend in the native and comparative suites; close the runtime gap with typed/native code generation and fast paths.
-3. Resolve or retain explicitly the fixed legacy-only deviations: WASM emission, manifest/lockfile/package commands, and extra agent JSON-RPC methods.
-4. Complete the Level 7 media/profile work: decoded audio/video frames and the `std.simd`/`std.gpu` library profiles.
-5. Align the self-hosted checker's remaining ownership/capability/interface gaps with the declared subset and extend the conformance/golden corpus.
+3. Keep the replacement-deviations count at 0 (`bootstrap/DEVIATIONS.md`): self-hosted WASM, manifest/lockfile/vendor/package commands, and the additional agent JSON-RPC methods are implemented; cover them in product and differential tests.
+4. Complete the Level 7 media/profile work: decoded audio/video frames with a host codec engine beyond the current header/state/screenshot example; `std.simd` and `std.gpu` now exist.
+5. Close the remaining B0 gaps listed in `bootstrap/README.md` and §17.4 — partial alias/lifetime inference beyond last-use extents, least-authority analysis for indirect/dynamic dispatch, the documented raw-loader limits, and fast-math lowering beyond the machine backend — while keeping unsupported constructs explicitly declared.
 6. Run the first CADS pilot, publish the failures, and revise.
-7. Regenerate benchmark reports with exact current-compiler provenance and keep the Level 8 fixpoint evidence green.
+7. Regenerate benchmark reports with exact current-compiler provenance, including default-machine comparative and native records, and keep the Level 8 fixpoint evidence green (`bootstrap/fixpoint.md`, `docs/BENCHMARKS.md`).
 
 See [`../docs/IMPLEMENTATION.md`](../docs/IMPLEMENTATION.md) for a concrete compiler/toolchain plan.

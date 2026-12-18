@@ -1,19 +1,19 @@
 # Examples
 
 These files are illustrative Cerulean programs. They are **not** conformance
-fixtures; they make the specification concrete and seed the future
-example/conformance corpus. On x86-64 Linux every example builds with the
-default self-contained machine backend into a static C-free ELF without
-build-time external libraries, toolkits, or native bindings. `ceru verify
-examples` is green and files are kept in canonical `ceru fmt` form.
+fixtures; they make the specification concrete and seed the example corpus. On
+x86-64 Linux every single-file example builds with the default self-contained
+machine backend into a static C-free ELF without build-time external
+libraries, toolkits, or native bindings.
 
-`examples/qwen4_infer/` is the exception to the "no foreign declarations"
-statement: it contains an optional CUDA-driver foreign block and machine-backend
-`Raw.*` intrinsics for GPU acceleration and GGUF mmap. Its CPU path is pure
-Cerulean and needs no driver, but the example is an application prototype that
-predates and does not satisfy the declared intrinsic/ABI rules in
-[`spec/10-foreign-and-asm.md`](../spec/10-foreign-and-asm.md) and
-[`spec/appendix-d-abi-and-runtime.md`](../spec/appendix-d-abi-and-runtime.md).
+`examples/qwen4_infer/` is the exception to that statement: it contains an
+optional `foreign "c" cuda` block that links the logical library name
+`libcuda.so.1`, uses `std.raw` intrinsic wrappers, and has no `cerulean.toml`
+manifest. Its CPU path needs no driver, but the example is an application
+prototype that is not conformance evidence;
+[`examples/qwen4_infer/README.md`](qwen4_infer/README.md) records its scope and
+its relationship to [`spec/10-foreign-and-asm.md`](../spec/10-foreign-and-asm.md)
+and [`spec/appendix-d-abi-and-runtime.md`](../spec/appendix-d-abi-and-runtime.md).
 
 Caveats:
 
@@ -21,6 +21,10 @@ Caveats:
 - Some examples assume prelude types such as `Option`, `Result`, `Text`, `List`, `TaskError`, and `IoError`.
 - The examples deliberately use explicit signatures even where local inference is allowed, except where demonstrating inference.
 - If an example and the specification disagree, the specification wins.
+
+`ffi-c.ceru`, `ffi-cpp.ceru`, `ffi-rust.ceru`, `ffi-asm.ceru`, and
+`inline-asm.ceru` are retained pure-Cerulean equivalents of former native
+FFI/assembly demos; they use no foreign declarations or inline assembly.
 
 | File | Demonstrates |
 |---|---|
@@ -38,16 +42,16 @@ Caveats:
 | `inline-asm.ceru` | Pure Cerulean deterministic counter |
 | `concurrency.ceru` | Structured scope, tasks, borrowed slices |
 | `call_interop.ceru` | Pure Cerulean command dispatch over `Args` |
-| `gui_studio/` | Pure Cerulean software-rendered dashboard and PNG export |
+| `gui_studio/` | Pure Cerulean software-rendered dashboard and PNG export (see [`gui_studio/README.md`](gui_studio/README.md)) |
 
 Additional applications:
 
 | Path | Demonstrates |
 |---|---|
-| `vlc_cerulean/` | Pure Cerulean media cockpit: fixture header checks, playlist, transport, seeking, volume, software drawing, and PNG screenshots |
-| `qwen4_infer/` | GGUF/Qwen4 LLM inference engine: mmap reader, byte-level BPE tokenizer, dequantizers, Qwen4 hyper-connection/GDN/full-attention/MoE/PLE forward pass, optional CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation |
+| `vlc_cerulean/` | Pure Cerulean media cockpit: fixture header checks, playlist, transport, seeking, volume, software drawing, and PNG screenshots (see [`vlc_cerulean/README.md`](vlc_cerulean/README.md)) |
+| `qwen4_infer/` | GGUF/Qwen4 LLM inference engine: mmap reader, byte-level BPE tokenizer, dequantizers, Qwen4 forward pass, optional CUDA-driver GPU acceleration with CPU fallback, greedy and sampled generation (see [`qwen4_infer/README.md`](qwen4_infer/README.md)) |
 
-The GUI applications use their own pure Cerulean `gui_canvas`/`vlc_canvas`
-module for software rendering and a self-contained indexed-PNG writer built on
-`Bytes` and `Fs`. The inference engine uses machine-backend `Raw` intrinsics for
-mmap/syscalls and loads the CUDA driver only when a usable device is present.
+The GUI and VLC CLI mains currently render frames, screenshots, or run
+self-tests and exit; their libraries include key/click handlers for host
+integration, but the CLIs do not read live input. Application-specific scope
+and features live in each application's README.

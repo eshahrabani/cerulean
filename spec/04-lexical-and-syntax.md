@@ -62,6 +62,7 @@ Primitive type names and prelude names are reserved and cannot be shadowed.
 | Float | `1.0`, `1e9`, suffixes `f32`, `f64` |
 | Character | `'a'`, `'\n'`, `'\u{1F600}'` |
 | String | `"..."` with `\n`, `\t`, `\r`, `\\`, `\"`, `\0`, `\u{...}` |
+| Bytes | `b"..."` with ASCII characters and `\xNN` escapes |
 | Raw string | `r"..."`, no escapes, may span lines, may not contain `"` |
 | Interpolated string | `f"..."` with `{}` holes and `{{`/`}}` escapes |
 
@@ -70,7 +71,7 @@ Primitive type names and prelude names are reserved and cannot be shadowed.
 - There are no implicit numeric conversions. `1u8 + 1u32` is a type error.
 - Ordinary `"..."` and interpolated `f"..."` strings are single-line. A newline in one is `E0004`. Use explicit joins, a multiline raw string, or a foreign `code` block.
 - A raw string `r"..."` may span multiple lines. Its content is the exact UTF-8 text between the opening `r"` and the first following `"`, which terminates it. There are no escapes; `"` cannot appear in the content. Line endings inside the literal are normalized: `\r\n` and lone `\r` become `\n`; all other bytes, including indentation and trailing spaces, are preserved. An unterminated raw string is `E0004`.
-- `Text` literals are UTF-8. `Bytes` literals use `Bytes.from_utf8("...")` or `b"..."`? v0.1 defines `b"..."` as a byte string with only ASCII and `\xNN` escapes.
+- `Text` literals are UTF-8. `Bytes` values use `Bytes.from_utf8("...")` for UTF-8 input or the single-line byte string `b"..."`, which contains only ASCII characters and `\xNN` escapes. A non-ASCII character or any other escape in `b"..."` is `E0004`.
 
 ## 4.5 Statements, blocks, delimiters
 
@@ -115,7 +116,7 @@ Properties:
 2. **No automatic semicolon insertion.** A missing semicolon is always an error, never a newline-sensitive interpretation.
 3. **No angle-bracket generics.** Type arguments use `[]`: `List[T]`, `Map[K, V]`. `<` and `>` are always comparison operators.
 4. **No generic turbofish.** Generic call arguments are inferred; there is no `::<T>` form.
-5. **No context-sensitive identifiers.** Keywords are reserved. The only contextual words are `include`, `link`, `code`, `end`, the language tags, the contract words `old`, `result`, `implies`, and `mut` after `static`/in raw-pointer types.
+5. **No context-sensitive identifiers.** Keywords are reserved. The only contextual words are `include`, `link`, `code`, `end`, the language tags, the contract words `old`, `result`, `implies`, and `mut` after `static` or in raw-pointer types.
 6. **One raw lexical mode.** Inside `code LANG ... end LANG`, the body is raw text terminated by a line whose first non-space token is `end` followed by the same language tag. This mode is entered only by `code LANG` and is lexed locally. Multiline raw string literals (`r"..."`) are ordinary literal tokens, not a raw lexical mode.
 7. **One declaration syntax per concept.** No alternate function, struct, enum, import, or match syntax.
 8. **One statement/expression parse.** The parser uses the context rules in §4.6.1; a block-like construct is either a statement or an expression, never both.
@@ -235,7 +236,7 @@ Attributes are a closed set, not macros. An unknown attribute is an error. Attri
 | `@inline`, `@cold` | Optimization hints. |
 | `@deprecated("message")` | Deprecation diagnostic at use sites. |
 | `@must_use` | Ignoring the result is a warning/error. |
-| `@allow(W####, "reason")` | Suppress a specific lint with an audited reason. Blanket allows are not permitted. |
+| `@allow(W####, "reason")` | Suppress a specific `W####` warning with an audited reason. Blanket allows and suppressing errors are not permitted. |
 
 `@cfg` is evaluated from the target, profile, and manifest-declared features. It must be deterministic. `ceru context` reports active cfg values.
 
@@ -260,7 +261,7 @@ Cerulean has one formatter and no configuration.
 
 `ceru fmt --check` is part of `ceru verify`. `ceru build --release` and CI require canonical form. The compiler accepts non-canonical form while editing, but the final gate rejects it.
 
-`ceru hash` returns a canonical AST hash. `ceru diff --semantic` compares ASTs, not lines. This lets an agent distinguish formatting churn from a behavior change.
+There is no standalone `ceru hash` command. `ceru diff --semantic` compares ASTs, not lines, while content-addressed hashes are exposed by `ceru identity` (`program_hash`, `artifact_hash`, and per-symbol hashes), `ceru slice` interface hashes, and the `source_hash`/`artifact_hash` recorded with `ceru checkpoint`. Together these let an agent distinguish formatting churn from a behavior change.
 
 ## 4.11 Visibility and scoping
 
@@ -268,7 +269,7 @@ Cerulean has one formatter and no configuration.
 - There is no `pub(crate)` or `pub(super)`; the module is the visibility unit.
 - Local variables must be declared before use.
 - Shadowing is forbidden: a local may not reuse the name of a local, parameter, or item in an enclosing scope. The compiler reports the previous definition and suggests a rename.
-- Unused locals, unused imports, dead code, and unreachable code are errors, not warnings. They cannot be suppressed with `@allow`; remove the item or use it.
+- Unused locals and parameters, unused imports, dead items, and unreachable code are errors, not warnings (`E0112`, `E0115`, `E0116`). Use `_` for an intentionally unused binding; otherwise remove or use the item. `@allow` suppresses only `W####` warnings and cannot suppress these errors.
 - Every code path must return a value or diverge. Missing return is a compile error.
 - Definite initialization is checked: `let x: T;` may be declared without a value, but it must be assigned before any use.
 

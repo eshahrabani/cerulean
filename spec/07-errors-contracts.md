@@ -28,8 +28,8 @@ Rules:
 - `??` coalesces `Option`; `?.` short-circuits optional chains.
 - `unwrap()` and `expect("...")` panic and are discouraged in library code; `@no_panic` rejects them.
 - `panic("...")` is for violated invariants, not user input. It unwinds by default. Unwinding across an FFI boundary is rejected and converted to an abort or an error at the shim.
-- Safe wrappers over `std.raw`, `std.sys`, or native platform bindings MUST translate raw syscall/errno/status values into a typed `Result[T, E]`. Exposing a bare sentinel status or raw negative error code from a safe API is an error.
-- Process termination is not a safe library primitive. Programs terminate by returning from `main`, panicking, aborting, or calling an audited unsafe `std.process.exit` wrapper; there is no ambient `Raw.exit`.
+- `std.raw` and `std.platform` declare the low-level registry-backed `foreign "intrinsic"` boundary behind unsafe wrappers; there is no ambient `Raw.*`. Safe wrappers over these blocks, syscall/OS bindings (`std.sys`), or native foreign modules MUST translate raw intrinsic/syscall/errno/status values into a typed `Result[T, E]`. Exposing a bare sentinel status or raw negative error code from a safe API is an error.
+- Process termination is not a safe library primitive. Programs terminate by returning from `main`, panicking, aborting, or calling an explicitly audited termination wrapper in `std.raw` (for example `std.raw.exit`); there is no ambient `Raw.exit`.
 - There is no `catch` and no exception type.
 
 ## 7.2 Contracts
@@ -117,9 +117,7 @@ Rules:
 - Tests are deterministic by default. Time, randomness, filesystem/memory mapping, network, processes, environment, arguments, stdin, and accelerator/device access are capabilities; tests receive fakes such as `FakeFs`, `FakeGpu`, `FakeClock`, `FakeRng`, `FakeArgs`, and `FakeStdin`.
 - There is no ambient I/O in tests.
 - There is no mocking framework. A fake is a real implementation of a capability interface with explicit behavior. Agents are good at writing fakes; mocks encode call assumptions and age badly.
-- `ceru test --coverage` reports line and branch coverage.
-- `ceru test --mutate` runs mutation testing and reports surviving mutants.
-- `ceru test --affected` runs only tests whose dependency closure is impacted by a change.
+- Target CLI surface (not implemented by the current self-hosted B0 reference compiler; see [`../bootstrap/README.md`](../bootstrap/README.md)): `ceru test --coverage` reports line and branch coverage; `ceru test --mutate` runs mutation testing and reports surviving mutants; `ceru test --affected` runs only tests whose dependency closure is impacted by a change. When these commands are provided, they MUST preserve the deterministic, isolated test semantics in this section.
 - Tests are isolated and may run in parallel. A test that needs a temporary directory receives a scoped `Fs` capability from the harness, not the real home directory.
 
 ## 7.4 Resource analyses
@@ -148,17 +146,12 @@ ceru verify
 
 It returns one exit code and one JSON document. `ceru run` and `ceru test` perform the same checks first; there is no way to execute ill-typed safe code. This avoids the TypeScript failure mode where the program runs even though the type checker fails.
 
-`ceru verify --certificate out.json` emits a proof-carrying build record:
+`ceru verify --certificate out.json` writes the verification report with a `certificate` object conforming to [`verify.schema.json`](verify.schema.json):
 
-- source hashes;
-- toolchain, target, runtime profile, and declared ABI profile;
-- capability graph;
-- unsafe/foreign/intrinsic/asm inventory, including foreign symbol requirements, declared dynamic libraries/sonames, and runtime profile requirements;
-- active fast-math mode;
-- contract results;
-- test results and seeds;
-- policy status;
-- build reproducibility hash.
+- required `source_hash`, `artifact_hash`, `toolchain`, `target`, and `policy_ok`;
+- optional `capabilities`, `unsafe`, and `foreign` inventories.
+
+The report separately records contract check status and test results and seeds in its `checks` and `tests` fields. The build certificate emitted by `ceru build` additionally records the runtime and declared ABI profile, `manifest_hash`, `lockfile_hash`, resolved package list, intrinsic/asm/library and foreign symbol/SONAME inventory, and active fast-math mode (see [`09-modules-and-builds.md`](09-modules-and-builds.md) §9.4).
 
 Agents can attach the certificate to a pull request; reviewers can verify it without rerunning every tool. The certificate is evidence, not a proof of functional correctness.
 
@@ -188,4 +181,4 @@ Panic is for bugs and invariants, not expected control flow. Libraries that prom
 - For `@no_panic`, compute a call-graph fixpoint. Treat unknown foreign calls conservatively.
 - For `@no_alloc`, compute allocation reachability through generics and trait objects. A `dyn` call that may allocate is an error.
 - For property tests, record the seed and shrink trace. A failing property without a minimized input is not actionable.
-- `ceru verify` must run all phases unless `--fail-fast` is requested; the JSON report includes per-phase status and timing.
+- `ceru verify` must run all phases unless `--fail-fast` is requested; the JSON report includes per-phase status and timing. (The current self-hosted B0 CLI does not implement `--fail-fast`; it runs all phases. See [`../bootstrap/README.md`](../bootstrap/README.md).)

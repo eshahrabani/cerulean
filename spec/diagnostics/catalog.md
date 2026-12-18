@@ -170,7 +170,7 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 | `E0803` | Required foreign toolchain or target missing | No |
 | `E0804` | Package dependency cycle | No |
 | `E0805` | Undeclared feature | Yes |
-| `E0806` | Invalid manifest | No |
+| `E0806` | Invalid manifest or build/foreign metadata (including path-like link or soname) | No |
 | `E0807` | Foreign source/header changed without cache invalidation | Yes |
 | `E0808` | Policy/feature mismatch across target | No |
 | `E0809` | Construct is not supported by the selected backend | No |
@@ -178,10 +178,11 @@ This catalog is normative for the listed codes. Codes are stable: a code may be 
 
 ## Agent trust protocol and verification integrity
 
-Codes in this range report a rejected proof-carrying operation from
-[`../18-agent-trust.md`](../18-agent-trust.md). They are not fixable: a fix
-would have to author the change, the declaration, or the base hashes, which is
-the caller's decision, not a mechanical edit.
+Codes `E0901`–`E0906` are canonically defined in this catalog and report a
+rejected proof-carrying operation from [`../18-agent-trust.md`](../18-agent-trust.md)
+(§18.6 links here). They are not fixable: a fix would have to author the
+change, the declaration, or the base hashes, which is the caller's decision,
+not a mechanical edit.
 
 | Code | Meaning | Fixable |
 |---|---|---|
@@ -256,7 +257,7 @@ Rules:
 ## Adding codes
 
 1. Choose the correct range.
-2. Add the code to this catalog with meaning, severity, fixability, and an example.
+2. Add the code to this catalog with meaning and fixability; severity follows the range policy above.
 3. Add a fixture under `fixtures/` that validates against the schema.
 4. Add a conformance test.
 5. Do not change the meaning of an existing code. Deprecate and add a new one.
