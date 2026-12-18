@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "cruntime.h"
 
+static CrValue cr_float_trunc_method(double x, const char *name);
+static CrValue io_error_value(const char *message);
 static int map_get(CrMap *m, CrValue key, CrValue *out);
 static CrValue seq_item(CrSeq *seq, size_t index);
 static void i64map_alloc(CrMap *m, size_t cap);
@@ -23,6 +25,12 @@ static void cr_pool_init(void);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef CR_FREESTANDING
+#include <setjmp.h>
+static _Thread_local jmp_buf cr_task_jmp;
+static _Thread_local int cr_task_active = 0;
+static _Thread_local char cr_task_error[256];
+#endif
 
 
 typedef void *(*CrHandleClosureFn)(void **args, size_t argc, void *env);
@@ -31,7 +39,7 @@ typedef void *(*CrHandleClosureFn)(void **args, size_t argc, void *env);
 
 static void *cr_alloc(size_t n) {
     void *p = malloc(n ? n : 1);
-    if (!p) cr_fail("R0007", "out of memory");
+    if (!p) cr_fail("R0005", "out of memory");
     return p;
 }
 
@@ -80,12 +88,12 @@ static void *cr_obj_alloc(size_t n) {
     n = (n + 7) & ~(size_t)7;
     if (n > block) {
         void *large = malloc(n);
-        if (!large) cr_fail("R0007", "out of memory");
+        if (!large) cr_fail("R0005", "out of memory");
         return large;
     }
     if (cr_obj_arena.base == NULL || cr_obj_arena.cap - cr_obj_arena.used < n) {
         unsigned char *base = (unsigned char *)malloc(block);
-        if (!base) cr_fail("R0007", "out of memory");
+        if (!base) cr_fail("R0005", "out of memory");
         cr_obj_arena.base = base;
         cr_obj_arena.used = 0;
         cr_obj_arena.cap = block;
@@ -95,8 +103,34 @@ static void *cr_obj_alloc(size_t n) {
     return p;
 }
 
+#ifdef CERU_TESTING
+jmp_buf cr_test_jmp;
+int cr_test_active = 0;
+char cr_test_error[512];
+#endif
+
 void cr_fail(const char *code, const char *fmt, ...) {
     va_list ap;
+#ifndef CR_FREESTANDING
+    if (cr_task_active) {
+        int n = snprintf(cr_task_error, sizeof(cr_task_error), "runtime error [%s]: ", code);
+        va_start(ap, fmt);
+        vsnprintf(cr_task_error + (n < 0 ? 0 : (size_t)n), sizeof(cr_task_error) - (n < 0 ? 0 : (size_t)n), fmt, ap);
+        va_end(ap);
+        cr_task_active = 0;
+        longjmp(cr_task_jmp, 1);
+    }
+#endif
+#ifdef CERU_TESTING
+    if (cr_test_active) {
+        int n = snprintf(cr_test_error, sizeof(cr_test_error), "runtime error [%s]: ", code);
+        va_start(ap, fmt);
+        vsnprintf(cr_test_error + (n < 0 ? 0 : (size_t)n), sizeof(cr_test_error) - (n < 0 ? 0 : (size_t)n), fmt, ap);
+        va_end(ap);
+        cr_test_active = 0;
+        longjmp(cr_test_jmp, 1);
+    }
+#endif
     fflush(stdout);
     fprintf(stderr, "runtime error [%s]: ", code);
     va_start(ap, fmt);
@@ -124,7 +158,7 @@ static void buf_reserve(CrBuf *b, size_t extra) {
     if (need <= b->cap) return;
     while (b->cap < need) b->cap *= 2;
     b->data = (char *)realloc(b->data, b->cap);
-    if (!b->data) cr_fail("R0007", "out of memory");
+    if (!b->data) cr_fail("R0005", "out of memory");
 }
 
 static void buf_putn(CrBuf *b, const char *s, size_t n) {
@@ -488,11 +522,11 @@ void cr_i64seq_grow(CrSeq *seq) {
             return;
         }
         long long *items = (long long *)realloc(seq->i64_items, sizeof(long long) * cap);
-        if (!items) cr_fail("R0007", "out of memory");
+        if (!items) cr_fail("R0005", "out of memory");
         seq->i64_items = items;
     } else {
         CrValue *items = (CrValue *)realloc(seq->items, sizeof(CrValue) * cap);
-        if (!items) cr_fail("R0007", "out of memory");
+        if (!items) cr_fail("R0005", "out of memory");
         seq->items = items;
     }
     seq->cap = cap;
@@ -522,7 +556,7 @@ void cr_native_seq_grow(CrSeq *seq) {
     size_t fields = seq->native_fields ? seq->native_fields : 1;
     size_t cap = seq->cap ? seq->cap * 2 : 8;
     long long *items = (long long *)realloc(seq->i64_items, sizeof(long long) * cap * fields);
-    if (!items) cr_fail("R0007", "out of memory");
+    if (!items) cr_fail("R0005", "out of memory");
     seq->i64_items = items;
     seq->cap = cap;
 }
@@ -637,6 +671,7 @@ static CrValue cr_obj_new_impl(const char *type, const char *variant, size_t len
         obj->names = NULL;
     }
     obj->fields = (CrValue *)(obj + 1);
+    obj->dropped = 0;
     if (len) memcpy(obj->fields, fields, sizeof(CrValue) * len);
     return v;
 }
@@ -738,13 +773,32 @@ CrValue cr_set_new(void) {
     return v;
 }
 
-CrValue cr_closure_new(CrClosureFn fn, CrValue env) {
+void cr_set_insert_value(CrValue set, CrValue key) {
+    if (set.tag != CR_SET || set.u.set == NULL) return;
+    CrSet *s = set.u.set;
+    for (size_t i = 0; i < s->len; i++) {
+        if (cr_equal(s->items[i], key)) return;
+    }
+    if (s->len == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 4;
+        s->items = (CrValue *)realloc(s->items, sizeof(CrValue) * s->cap);
+        if (!s->items) cr_fail("R0005", "out of memory");
+    }
+    s->items[s->len++] = key;
+}
+
+CrValue cr_closure_new_c(CrClosureFn fn, CrValue env, void *cptr) {
     CrValue v = cr_unit();
     v.tag = CR_CLOSURE;
     v.u.closure = (CrClosure *)cr_obj_alloc(sizeof(CrClosure));
     v.u.closure->fn = fn;
     v.u.closure->env = env;
+    v.u.closure->cptr = cptr;
     return v;
+}
+
+CrValue cr_closure_new(CrClosureFn fn, CrValue env) {
+    return cr_closure_new_c(fn, env, NULL);
 }
 
 static CrValue cr_call_handle_closure(CrValue fn, CrValue *args, size_t argc) {
@@ -755,10 +809,10 @@ static CrValue cr_call_handle_closure(CrValue fn, CrValue *args, size_t argc) {
         return result ? *(CrValue *)result : cr_unit();
     }
     CrValue **argv = (CrValue **)malloc(sizeof(CrValue *) * argc);
-    if (!argv) cr_fail("R0007", "out of memory");
+    if (!argv) cr_fail("R0005", "out of memory");
     for (size_t i = 0; i < argc; i++) {
         argv[i] = (CrValue *)malloc(sizeof(CrValue));
-        if (!argv[i]) cr_fail("R0007", "out of memory");
+        if (!argv[i]) cr_fail("R0005", "out of memory");
         *argv[i] = args[i];
     }
     void *result = call((void **)argv, argc, env);
@@ -800,7 +854,7 @@ static CrValue cr_args_value(void) {
         if (s->len == s->cap) {
             s->cap = s->cap ? s->cap * 2 : 4;
             s->items = (CrValue *)realloc(s->items, sizeof(CrValue) * s->cap);
-            if (!s->items) cr_fail("R0007", "out of memory");
+            if (!s->items) cr_fail("R0005", "out of memory");
         }
         s->items[s->len++] = item;
     }
@@ -843,9 +897,9 @@ static CrValue cr_instant_value(unsigned long long nanos) {
 CrValue cr_caps(void) {
     char cwd[4096];
     if (!getcwd(cwd, sizeof(cwd))) cwd[0] = '\0';
-    const char *names[] = {"fs", "net", "clock", "rng", "env", "proc", "spawn", "args", "stdin"};
+    const char *names[] = {"fs", "net", "clock", "rng", "env", "proc", "spawn", "args", "stdin", "gpu"};
     CrValue fields[] = {
-        cr_fs_value(cwd),
+        cr_fs_value(""),
         cr_obj_new("Net", "", 0, NULL, NULL),
         cr_clock_value(),
         cr_rng_value(),
@@ -854,8 +908,9 @@ CrValue cr_caps(void) {
         cr_obj_new("Spawn", "", 0, NULL, NULL),
         ({ const char *names[] = {"values"}; CrValue values[] = {cr_args_value()}; cr_obj_new("Args", "", 1, names, values); }),
         cr_stdin_value(),
+        cr_obj_new("Gpu", "", 0, NULL, NULL),
     };
-    return cr_obj_new("Caps", "", 9, names, fields);
+    return cr_obj_new("Caps", "", 10, names, fields);
 }
 
 /* ---------------------------------------------------------------- render */
@@ -1114,6 +1169,12 @@ void cr_print(CrValue value, int to_stderr) {
     if (s->len) fwrite(s->data, 1, s->len, out);
     fputc('\n', out);
     fflush(out);
+}
+
+CrValue cr_text_u64(CrValue value) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)cr_to_u64(value));
+    return cr_text(buf);
 }
 
 void cr_assert(CrValue cond, CrValue message) {
@@ -1474,8 +1535,84 @@ int cr_compare(CrValue a, CrValue b) {
     if (a.tag == CR_CHAR && b.tag == CR_CHAR) return (a.u.c > b.u.c) - (a.u.c < b.u.c);
     if (a.tag == CR_BOOL && b.tag == CR_BOOL) return (a.u.b > b.u.b) - (a.u.b < b.u.b);
     if (a.tag == CR_TEXT && b.tag == CR_TEXT) return text_cmp(a.u.str, b.u.str);
+    if (a.tag == CR_OBJ && b.tag == CR_OBJ) {
+        CrObj *x = a.u.obj;
+        CrObj *y = b.u.obj;
+        int tc = strcmp(x->type, y->type);
+        if (tc) return tc;
+        size_t n = x->len < y->len ? x->len : y->len;
+        for (size_t i = 0; i < n; i++) {
+            int c = cr_compare(x->fields[i], y->fields[i]);
+            if (c) return c;
+        }
+        return (x->len > y->len) - (x->len < y->len);
+    }
+    if (a.tag == CR_SEQ && b.tag == CR_SEQ) {
+        size_t n = a.u.seq->len < b.u.seq->len ? a.u.seq->len : b.u.seq->len;
+        for (size_t i = 0; i < n; i++) {
+            int c = cr_compare(seq_item(a.u.seq, i), seq_item(b.u.seq, i));
+            if (c) return c;
+        }
+        return (a.u.seq->len > b.u.seq->len) - (a.u.seq->len < b.u.seq->len);
+    }
     cr_fail("R0003", "values are not ordered");
     return 0;
+}
+
+static uint64_t cr_hash_value(CrValue value) {
+    uint64_t h = UINT64_C(1469598103934665603);
+    switch (value.tag) {
+        case CR_UNIT: return h;
+        case CR_BOOL: return h ^ (uint64_t)value.u.b;
+        case CR_INT: return h ^ (uint64_t)value.u.i;
+        case CR_FLOAT: { uint64_t bits = 0; memcpy(&bits, &value.u.f, sizeof(bits)); return h ^ bits; }
+        case CR_CHAR: return h ^ (uint64_t)value.u.c;
+        case CR_TEXT: return h ^ cr_intern_hash(value.u.str->data, value.u.str->len);
+        case CR_BYTES:
+            for (size_t i = 0; i < value.u.bytes->len; i++) {
+                h ^= value.u.bytes->data[i];
+                h *= UINT64_C(1099511628211);
+            }
+            return h;
+        case CR_OBJ: {
+            CrObj *obj = value.u.obj;
+            for (size_t i = 0; i < obj->len; i++) {
+                h ^= cr_hash_value(obj->fields[i]);
+                h *= UINT64_C(1099511628211);
+            }
+            return h;
+        }
+        default:
+            return h ^ (uint64_t)value.tag;
+    }
+}
+
+static CrValue cr_clone_value(CrValue value) {
+    if (value.tag == CR_BYTES) return cr_bytes(value.u.bytes->data, value.u.bytes->len);
+    if (value.tag == CR_SEQ) {
+        size_t len = value.u.seq->len;
+        CrValue *items = (CrValue *)cr_alloc(sizeof(CrValue) * (len ? len : 1));
+        for (size_t i = 0; i < len; i++) items[i] = cr_clone_value(seq_item(value.u.seq, i));
+        return cr_seq_from(len, items);
+    }
+    if (value.tag == CR_TUPLE) {
+        CrValue *items = (CrValue *)cr_alloc(sizeof(CrValue) * (value.u.tuple->len ? value.u.tuple->len : 1));
+        for (size_t i = 0; i < value.u.tuple->len; i++) items[i] = cr_clone_value(value.u.tuple->items[i]);
+        return cr_tuple_new(value.u.tuple->len, items);
+    }
+    if (value.tag == CR_OBJ) {
+        CrObj *obj = value.u.obj;
+        if (obj == NULL) return value;
+        if (strcmp(obj->type, "Fs") == 0 || strcmp(obj->type, "Net") == 0 || strcmp(obj->type, "Proc") == 0 ||
+            strcmp(obj->type, "Env") == 0 || strcmp(obj->type, "Clock") == 0 || strcmp(obj->type, "Rng") == 0 ||
+            strcmp(obj->type, "Spawn") == 0 || strcmp(obj->type, "Gpu") == 0 || strcmp(obj->type, "Caps") == 0) {
+            return value;
+        }
+        CrValue *fields = (CrValue *)cr_alloc(sizeof(CrValue) * (obj->len ? obj->len : 1));
+        for (size_t i = 0; i < obj->len; i++) fields[i] = cr_clone_value(obj->fields[i]);
+        return cr_obj_new(obj->type, obj->variant, obj->len, obj->names, fields);
+    }
+    return value;
 }
 
 static long long int_checked(long long value) { return value; }
@@ -1483,6 +1620,9 @@ static long long int_checked(long long value) { return value; }
 CrValue cr_binary(const char *op, CrValue a, CrValue b) {
     if (strcmp(op, "==") == 0) return cr_bool(cr_equal(a, b));
     if (strcmp(op, "!=") == 0) return cr_bool(!cr_equal(a, b));
+    if ((a.tag == CR_FLOAT && a.u.f != a.u.f) || (b.tag == CR_FLOAT && b.u.f != b.u.f)) {
+        if (strcmp(op, "<") == 0 || strcmp(op, "<=") == 0 || strcmp(op, ">") == 0 || strcmp(op, ">=") == 0) return cr_bool(0);
+    }
     if (strcmp(op, "<") == 0) return cr_bool(cr_compare(a, b) < 0);
     if (strcmp(op, "<=") == 0) return cr_bool(cr_compare(a, b) <= 0);
     if (strcmp(op, ">") == 0) return cr_bool(cr_compare(a, b) > 0);
@@ -1588,9 +1728,10 @@ static int target_is_float(const char *target) {
 
 static int target_matches_unknown(CrValue value, const char *target) {
     const char *tag = value.u.unknown.tag;
-    if (target_is_int(target)) return strcmp(tag, "Int") == 0;
-    if (target_is_float(target)) return strcmp(tag, "Float") == 0;
-    if (strcmp(target, "bool") == 0) return strcmp(tag, "Bool") == 0;
+    if (target_is_int(target) || strcmp(target, "Int") == 0) return strcmp(tag, "Int") == 0;
+    if (target_is_float(target) || strcmp(target, "Float") == 0) return strcmp(tag, "Float") == 0;
+    if (strcmp(target, "bool") == 0 || strcmp(target, "Bool") == 0) return strcmp(tag, "Bool") == 0;
+    if (strcmp(target, "Null") == 0) return strcmp(tag, "Null") == 0;
     if (strcmp(target, "Text") == 0) return strcmp(tag, "Text") == 0;
     if (strcmp(target, "Bytes") == 0) return strcmp(tag, "Bytes") == 0;
     if (strncmp(target, "List", 4) == 0) return strcmp(tag, "List") == 0;
@@ -1616,6 +1757,40 @@ static CrValue cast_numeric(CrValue value, const char *target, int *ok, int forc
         double x = value.u.f;
         if (target_is_float(target)) return cr_float(target[1] == '3' ? (double)(float)x : x);
         if (target_is_int(target)) {
+            if (!force) {
+                int is_signed_t = 0;
+                int bits_t = target_int_bits(target, &is_signed_t);
+                if (x != x || x > 1.7976931348623157e308 || x < -1.7976931348623157e308) {
+                    *ok = 0;
+                    return cr_unit();
+                }
+                if (bits_t > 0) {
+                    double lo = 0.0;
+                    double hi = 18446744073709551616.0;
+                    if (is_signed_t) {
+                        if (bits_t < 64) {
+                            lo = -(double)(1ULL << (bits_t - 1));
+                            hi = (double)(1ULL << (bits_t - 1));
+                        } else {
+                            lo = -9223372036854775808.0;
+                            hi = 9223372036854775808.0;
+                        }
+                    } else if (bits_t < 64) {
+                        hi = (double)(1ULL << bits_t);
+                    }
+                    if (x < lo || x >= hi) {
+                        *ok = 0;
+                        return cr_unit();
+                    }
+                    if (!is_signed_t && bits_t == 64) {
+                        unsigned long long uv = (unsigned long long)x;
+                        return cr_int((long long)uv);
+                    }
+                    long long v = (long long)x;
+                    return cr_int(force ? wrap_target(v, target) : v);
+                }
+            }
+            if (x != x || x > 1.7976931348623157e308 || x < -1.7976931348623157e308) return cr_int(0);
             long long v = (long long)x;
             if (!force && !int_fits_target(v, target)) {
                 *ok = 0;
@@ -1676,6 +1851,15 @@ CrValue cr_cast_checked(CrValue value, const char *target) {
         return ok ? cr_some(out) : cr_none();
     }
     return cr_some(value);
+}
+
+CrValue cr_cast_checked_typed(CrValue value, const char *target, const char *source) {
+    if (value.tag == CR_INT &&
+        (strcmp(source, "u64") == 0 || strcmp(source, "usize") == 0) &&
+        (strcmp(target, "i64") == 0 || strcmp(target, "isize") == 0)) {
+        if (value.u.i < 0) return cr_none();
+    }
+    return cr_cast_checked(value, target);
 }
 
 CrValue cr_cast_force(CrValue value, const char *target) {
@@ -1774,6 +1958,46 @@ static size_t utf8_count(const char *s, size_t len) {
     return n;
 }
 
+static unsigned int utf8_decode_one(const char *s, size_t len, size_t *advance) {
+    const unsigned char *p = (const unsigned char *)s;
+    if (len == 0) {
+        *advance = 0;
+        return 0;
+    }
+    if (p[0] < 0x80) {
+        *advance = 1;
+        return p[0];
+    }
+    unsigned int cp = 0;
+    size_t need = 0;
+    if ((p[0] & 0xe0) == 0xc0) { need = 2; cp = p[0] & 0x1f; }
+    else if ((p[0] & 0xf0) == 0xe0) { need = 3; cp = p[0] & 0x0f; }
+    else if ((p[0] & 0xf8) == 0xf0) { need = 4; cp = p[0] & 0x07; }
+    else { *advance = 1; return p[0]; }
+    if (need > len) { *advance = 1; return p[0]; }
+    for (size_t i = 1; i < need; i++) {
+        if ((p[i] & 0xc0) != 0x80) { *advance = 1; return p[0]; }
+        cp = (cp << 6) | (p[i] & 0x3f);
+    }
+    *advance = need;
+    return cp;
+}
+
+static int is_grapheme_extend(unsigned int cp) {
+    if (cp >= 0x0300 && cp <= 0x036f) return 1;
+    if (cp >= 0x0483 && cp <= 0x0489) return 1;
+    if (cp >= 0x0591 && cp <= 0x05bd) return 1;
+    if (cp >= 0x0610 && cp <= 0x061a) return 1;
+    if (cp >= 0x064b && cp <= 0x065f) return 1;
+    if (cp >= 0x1ab0 && cp <= 0x1aff) return 1;
+    if (cp >= 0x1dc0 && cp <= 0x1dff) return 1;
+    if (cp >= 0x20d0 && cp <= 0x20ff) return 1;
+    if (cp >= 0xfe00 && cp <= 0xfe0f) return 1;
+    if (cp >= 0xfe20 && cp <= 0xfe2f) return 1;
+    if (cp >= 0x1f3fb && cp <= 0x1f3ff) return 1;
+    return 0;
+}
+
 static int text_contains(CrStr *hay, CrStr *needle) {
     if (needle->len == 0) return 1;
     if (needle->len > hay->len) return 0;
@@ -1803,6 +2027,7 @@ static CrValue text_case(CrValue recv, int upper) {
 
 static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t argc) {
     CrStr *s = recv.u.str;
+    if (strcmp(name, "ptr") == 0) return cr_int((long long)(intptr_t)s->data);
     if (strcmp(name, "byte_len") == 0) return cr_int((long long)s->len);
     if (strcmp(name, "len") == 0) return cr_int((long long)utf8_count(s->data, s->len));
     if (strcmp(name, "is_empty") == 0) return cr_bool(s->len == 0);
@@ -1814,6 +2039,7 @@ static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t
     if (strcmp(name, "to_lower") == 0) return text_case(recv, 0);
     if (strcmp(name, "bytes") == 0 || strcmp(name, "as_bytes") == 0)
         return cr_bytes_view((const unsigned char *)s->data, s->len);
+    if (strcmp(name, "as_cstr") == 0) return recv;
     if (strcmp(name, "chars") == 0) {
         CrValue out = cr_seq_new();
         size_t i = 0;
@@ -1825,7 +2051,7 @@ static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t
             if (seq->len == seq->cap) {
                 seq->cap = seq->cap ? seq->cap * 2 : 4;
                 seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
-                if (!seq->items) cr_fail("R0007", "out of memory");
+                if (!seq->items) cr_fail("R0005", "out of memory");
             }
             seq->items[seq->len++] = ch;
         }
@@ -1843,7 +2069,7 @@ static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t
                 if (seq->len == seq->cap) {
                     seq->cap = seq->cap ? seq->cap * 2 : 4;
                     seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
-                    if (!seq->items) cr_fail("R0007", "out of memory");
+                    if (!seq->items) cr_fail("R0005", "out of memory");
                 }
                 seq->items[seq->len++] = piece;
                 i += sep->len;
@@ -1857,10 +2083,210 @@ static CrValue text_method(CrValue recv, const char *name, CrValue *args, size_t
         if (seq->len == seq->cap) {
             seq->cap = seq->cap ? seq->cap * 2 : 4;
             seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
-            if (!seq->items) cr_fail("R0007", "out of memory");
+            if (!seq->items) cr_fail("R0005", "out of memory");
         }
         seq->items[seq->len++] = piece;
         return out;
+    }
+    if (strcmp(name, "lines") == 0) {
+        return text_method(recv, "split", (CrValue[]){cr_text_len("\n", 1)}, 1);
+    }
+    if (strcmp(name, "graphemes") == 0) {
+        CrValue out = cr_seq_new();
+        size_t i = 0;
+        while (i < s->len) {
+            size_t start = i;
+            size_t adv = 0;
+            unsigned int cp = utf8_decode_one(s->data + i, s->len - i, &adv);
+            i += adv;
+            while (i < s->len) {
+                size_t next_adv = 0;
+                unsigned int next_cp = utf8_decode_one(s->data + i, s->len - i, &next_adv);
+                if (is_grapheme_extend(next_cp)) {
+                    i += next_adv;
+                    continue;
+                }
+                if (cp == 0x200d) {
+                    cp = next_cp;
+                    i += next_adv;
+                    continue;
+                }
+                break;
+            }
+            if (cp == 0x200d && i < s->len) {
+                i += 1;
+            }
+            CrValue cluster = cr_text_len(s->data + start, i - start);
+            CrSeq *seq = out.u.seq;
+            if (seq->len == seq->cap) {
+                seq->cap = seq->cap ? seq->cap * 2 : 4;
+                seq->items = (CrValue *)realloc(seq->items, sizeof(CrValue) * seq->cap);
+                if (!seq->items) cr_fail("R0005", "out of memory");
+            }
+            seq->items[seq->len++] = cluster;
+        }
+        return out;
+    }
+    if (strcmp(name, "trim") == 0 || strcmp(name, "trim_start") == 0 || strcmp(name, "trim_end") == 0) {
+        size_t start = 0;
+        size_t end = s->len;
+        if (strcmp(name, "trim_end") != 0) {
+            while (start < end && (s->data[start] == ' ' || s->data[start] == '\t' || s->data[start] == '\n' || s->data[start] == '\r' || s->data[start] == '\v' || s->data[start] == '\f')) start++;
+        }
+        if (strcmp(name, "trim_start") != 0) {
+            while (end > start && (s->data[end - 1] == ' ' || s->data[end - 1] == '\t' || s->data[end - 1] == '\n' || s->data[end - 1] == '\r' || s->data[end - 1] == '\v' || s->data[end - 1] == '\f')) end--;
+        }
+        return cr_text_len(s->data + start, end - start);
+    }
+    if (strcmp(name, "replace") == 0) {
+        CrStr *needle = arg_at(args, argc, 0).u.str;
+        CrStr *repl = arg_at(args, argc, 1).u.str;
+        if (needle->len == 0) return cr_text_len(s->data, s->len);
+        size_t cap = s->len + 16;
+        size_t len = 0;
+        char *buf = (char *)cr_alloc(cap);
+        size_t i = 0;
+        while (i < s->len) {
+            int hit = i + needle->len <= s->len && memcmp(s->data + i, needle->data, needle->len) == 0;
+            size_t add = hit ? repl->len : 1;
+            if (len + add + 1 > cap) {
+                while (len + add + 1 > cap) cap *= 2;
+                char *nb = (char *)cr_alloc(cap);
+                memcpy(nb, buf, len);
+                free(buf);
+                buf = nb;
+            }
+            if (hit) {
+                memcpy(buf + len, repl->data, repl->len);
+                len += repl->len;
+                i += needle->len;
+            } else {
+                buf[len++] = s->data[i++];
+            }
+        }
+        CrValue out = cr_text_len(buf, len);
+        free(buf);
+        return out;
+    }
+    if (strcmp(name, "slice") == 0 || strcmp(name, "substring") == 0) {
+        long long start = (long long)cr_to_i64(arg_at(args, argc, 0));
+        long long end = argc > 1 ? (long long)cr_to_i64(arg_at(args, argc, 1)) : (long long)s->len;
+        if (start < 0) start = 0;
+        if (end < start) end = start;
+        if ((size_t)start > s->len) start = (long long)s->len;
+        if ((size_t)end > s->len) end = (long long)s->len;
+        return cr_text_len(s->data + start, (size_t)(end - start));
+    }
+    if (strcmp(name, "find") == 0) {
+        CrValue needle_v = arg_at(args, argc, 0);
+        if (needle_v.tag != CR_TEXT || needle_v.u.str == NULL) return cr_none();
+        CrStr *needle = needle_v.u.str;
+        if (needle->len == 0) return cr_some(cr_int(0));
+        if (needle->len <= s->len) {
+            for (size_t i = 0; i + needle->len <= s->len; i++) {
+                if (memcmp(s->data + i, needle->data, needle->len) == 0) return cr_some(cr_int((long long)i));
+            }
+        }
+        return cr_none();
+    }
+    if (strcmp(name, "parse_i64") == 0 || strcmp(name, "parse_u64") == 0 || strcmp(name, "parse_f64") == 0) {
+        if (s->len == 0) {
+            return cr_err(io_error_value("invalid numeric literal"));
+        }
+        if (strcmp(name, "parse_f64") == 0) {
+            size_t i = 0;
+            int neg = 0;
+            if (s->data[i] == '+' || s->data[i] == '-') {
+                neg = s->data[i] == '-';
+                i++;
+            }
+            int any = 0;
+            double value = 0.0;
+            while (i < s->len && s->data[i] >= '0' && s->data[i] <= '9') {
+                value = value * 10.0 + (double)(s->data[i] - '0');
+                any = 1;
+                i++;
+            }
+            if (i < s->len && s->data[i] == '.') {
+                i++;
+                double scale = 0.1;
+                while (i < s->len && s->data[i] >= '0' && s->data[i] <= '9') {
+                    value += (double)(s->data[i] - '0') * scale;
+                    scale *= 0.1;
+                    any = 1;
+                    i++;
+                }
+            }
+            if (!any) {
+                return cr_err(io_error_value("invalid float"));
+            }
+            if (i < s->len && (s->data[i] == 'e' || s->data[i] == 'E')) {
+                i++;
+                int eneg = 0;
+                if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) {
+                    eneg = s->data[i] == '-';
+                    i++;
+                }
+                int exp = 0;
+                int edigits = 0;
+                while (i < s->len && s->data[i] >= '0' && s->data[i] <= '9') {
+                    if (exp < 10000) exp = exp * 10 + (s->data[i] - '0');
+                    edigits = 1;
+                    i++;
+                }
+                if (!edigits) {
+                    return cr_err(io_error_value("invalid float exponent"));
+                }
+                if (eneg) exp = -exp;
+                for (int k = 0; k < exp; k++) value *= 10.0;
+                for (int k = 0; k > exp; k--) value /= 10.0;
+            }
+            if (i != s->len) {
+                return cr_err(io_error_value("invalid float"));
+            }
+            if (neg) value = -value;
+            return cr_ok(cr_float(value));
+        }
+        size_t i = 0;
+        int neg = 0;
+        if (s->data[i] == '+' || s->data[i] == '-') {
+            neg = s->data[i] == '-';
+            i++;
+        }
+        if (strcmp(name, "parse_u64") == 0 && neg) {
+            return cr_err(io_error_value("invalid unsigned integer"));
+        }
+        if (i >= s->len) {
+            return cr_err(io_error_value("invalid integer"));
+        }
+        unsigned long long value = 0;
+        while (i < s->len) {
+            if (s->data[i] < '0' || s->data[i] > '9') {
+                return cr_err(io_error_value("invalid integer"));
+            }
+            unsigned long long digit = (unsigned long long)(s->data[i] - '0');
+            if (value > (18446744073709551615ULL - digit) / 10ULL) {
+                return cr_err(io_error_value("integer out of range"));
+            }
+            value = value * 10ULL + digit;
+            i++;
+        }
+        if (strcmp(name, "parse_u64") == 0) {
+            return cr_ok(cr_int((long long)value));
+        }
+        if (neg) {
+            if (value > 9223372036854775808ULL) {
+                return cr_err(io_error_value("integer out of range"));
+            }
+            if (value == 9223372036854775808ULL) {
+                return cr_ok(cr_int((long long)(-9223372036854775807LL - 1)));
+            }
+            return cr_ok(cr_int(-(long long)value));
+        }
+        if (value > 9223372036854775807ULL) {
+            return cr_err(io_error_value("integer out of range"));
+        }
+        return cr_ok(cr_int((long long)value));
     }
     cr_fail("R0007", "Text.%s is not implemented", name);
     return cr_unit();
@@ -1891,8 +2317,16 @@ static int valid_utf8(const unsigned char *s, size_t len) {
 
 static CrValue bytes_method(CrValue recv, const char *name, CrValue *args, size_t argc) {
     CrBytes *b = recv.u.bytes;
+    if (strcmp(name, "ptr") == 0) return cr_int((long long)(intptr_t)b->data);
     if (strcmp(name, "len") == 0) return cr_int((long long)b->len);
+    if (strcmp(name, "byte_len") == 0) return cr_int((long long)b->len);
     if (strcmp(name, "is_empty") == 0) return cr_bool(b->len == 0);
+    if (strcmp(name, "view") == 0) return cr_bytes_view(b->data, b->len);
+    if (strcmp(name, "as_cstr") == 0) return cr_text_len((const char *)b->data, b->len);
+    if (strcmp(name, "to_text") == 0) {
+        if (!valid_utf8(b->data, b->len)) return cr_err(io_error_value("invalid UTF-8"));
+        return cr_ok(cr_text_len((const char *)b->data, b->len));
+    }
     if (strcmp(name, "push") == 0) {
         CrValue v = arg_at(args, argc, 0);
         if (v.tag != CR_INT) cr_fail("R0007", "Bytes.push expects an integer");
@@ -1913,7 +2347,7 @@ static CrValue bytes_method(CrValue recv, const char *name, CrValue *args, size_
                 b->data = data;
             } else {
                 unsigned char *data = (unsigned char *)realloc(b->data, cap);
-                if (!data) cr_fail("R0007", "out of memory");
+                if (!data) cr_fail("R0005", "out of memory");
                 b->data = data;
             }
             b->cap = cap;
@@ -1937,6 +2371,30 @@ static CrValue bytes_method(CrValue recv, const char *name, CrValue *args, size_
     }
     cr_fail("R0007", "Bytes.%s is not implemented", name);
     return cr_unit();
+}
+
+static CrValue seq_load_item(CrSeq *seq, size_t index) {
+    return seq->mode ? seq_item(seq, index) : seq->items[index];
+}
+
+static void seq_store_item(CrSeq *seq, size_t index, CrValue value) {
+    if (seq->mode == 1) {
+        if (value.tag != CR_INT) cr_fail("R0003", "int64 list requires an integer value");
+        seq->i64_items[index] = value.u.i;
+    } else if (seq->mode == 3) {
+        native_seq_store(seq, index, value);
+    } else {
+        seq->items[index] = value;
+    }
+}
+
+static void seq_push_item(CrSeq *seq, CrValue value) {
+    if (seq->len == seq->cap) {
+        if (seq->mode == 3) cr_native_seq_grow(seq);
+        else cr_i64seq_grow(seq);
+    }
+    seq_store_item(seq, seq->len, value);
+    seq->len++;
 }
 
 static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t argc) {
@@ -2048,6 +2506,42 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
         seq->len = 0;
         return cr_unit();
     }
+    if (strcmp(name, "append") == 0) {
+        CrValue other = arg_at(args, argc, 0);
+        size_t count = 0;
+        if (other.tag == CR_SEQ) count = other.u.seq->len;
+        else if (other.tag == CR_SLICE) count = other.u.slice.len;
+        else cr_fail("R0007", "append expects a List or slice");
+        for (size_t k = 0; k < count; k++) {
+            CrValue item = other.tag == CR_SEQ && other.u.seq == seq ? seq_item(seq, k) : cr_item(other, k);
+            seq_push_item(seq, item);
+        }
+        return cr_unit();
+    }
+    if (strcmp(name, "reverse") == 0) {
+        for (size_t k = 0; k < seq->len / 2; k++) {
+            size_t other = seq->len - 1 - k;
+            CrValue a = seq_load_item(seq, k);
+            CrValue b = seq_load_item(seq, other);
+            seq_store_item(seq, k, b);
+            seq_store_item(seq, other, a);
+        }
+        return cr_unit();
+    }
+    if (strcmp(name, "sort") == 0) {
+        for (size_t k = 1; k < seq->len; k++) {
+            CrValue key = seq_load_item(seq, k);
+            size_t j = k;
+            while (j > 0) {
+                CrValue prev = seq_load_item(seq, j - 1);
+                if (cr_compare(prev, key) <= 0) break;
+                seq_store_item(seq, j, prev);
+                j--;
+            }
+            seq_store_item(seq, j, key);
+        }
+        return cr_unit();
+    }
     if (strcmp(name, "clone") == 0) {
         if (seq->mode == 1) {
             CrValue out = cr_i64seq_with_capacity(seq->len);
@@ -2078,6 +2572,10 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
 static CrValue io_error_value(const char *message);
 
 static int fs_join(char *out, size_t cap, const char *root, const char *path) {
+    if (root == NULL || root[0] == '\0') {
+        if (snprintf(out, cap, "%s", path) < 0) return 0;
+        return 1;
+    }
     if (path[0] == '/') return 0;
     /* Conservative scope check for paths that do not exist yet. */
     const char *p = path;
@@ -2330,9 +2828,25 @@ static void cr_task_done(CrTask *task) {
     pthread_mutex_unlock(&cr_task_pool.lock);
 }
 
+static void cr_execute_task(CrTask *task) {
+#ifndef CR_FREESTANDING
+    cr_task_error[0] = '\0';
+    if (setjmp(cr_task_jmp) == 0) {
+        cr_task_active = 1;
+        task->result = cr_call_value(task->closure, NULL, 0);
+        cr_task_active = 0;
+    } else {
+        task->failed = 1;
+        task->result = task_error_value(cr_task_error[0] ? cr_task_error : "task panicked");
+    }
+#else
+    task->result = cr_call_value(task->closure, NULL, 0);
+#endif
+}
+
 static void *cr_task_thread(void *opaque) {
     CrTask *task = (CrTask *)opaque;
-    task->result = cr_call_value(task->closure, NULL, 0);
+    cr_execute_task(task);
     cr_task_done(task);
     return NULL;
 }
@@ -2351,7 +2865,7 @@ static void *cr_pool_worker(void *opaque) {
         if (pool->head == NULL) pool->tail = NULL;
         pool->idle--;
         pthread_mutex_unlock(&pool->lock);
-        task->result = cr_call_value(task->closure, NULL, 0);
+        cr_execute_task(task);
         cr_task_done(task);
         pthread_mutex_lock(&pool->lock);
         pool->idle++;
@@ -2382,7 +2896,7 @@ static void cr_pool_init(void) {
 
 static CrTask *cr_task_start(CrValue closure) {
     CrTask *task = (CrTask *)calloc(1, sizeof(CrTask));
-    if (!task) cr_fail("R0007", "out of memory");
+    if (!task) cr_fail("R0005", "out of memory");
     task->closure = closure;
     task->result = cr_unit();
     CrTaskPool *pool = &cr_task_pool;
@@ -2437,7 +2951,7 @@ static CrValue cr_task_join(CrTask *task) {
 
 static CrScope *cr_scope_new(void) {
     CrScope *scope = (CrScope *)calloc(1, sizeof(CrScope));
-    if (!scope) cr_fail("R0007", "out of memory");
+    if (!scope) cr_fail("R0005", "out of memory");
     return scope;
 }
 
@@ -2446,7 +2960,7 @@ static void cr_scope_add(CrScope *scope, CrTask *task) {
     if (scope->len == scope->cap) {
         scope->cap = scope->cap ? scope->cap * 2 : 8;
         scope->tasks = (CrTask **)realloc(scope->tasks, sizeof(CrTask *) * scope->cap);
-        if (!scope->tasks) cr_fail("R0007", "out of memory");
+        if (!scope->tasks) cr_fail("R0005", "out of memory");
     }
     scope->tasks[scope->len++] = task;
 }
@@ -2935,6 +3449,150 @@ void cr_register_method(const char *type, const char *name, CrMethodFn fn) {
     }
 }
 
+static int cr_int_type_bounds(const char *type, int *is_signed, int *bits) {
+    struct { const char *name; int bits; int is_signed; } table[] = {
+        {"i8", 8, 1}, {"i16", 16, 1}, {"i32", 32, 1}, {"i64", 64, 1},
+        {"isize", 64, 1}, {"u8", 8, 0}, {"u16", 16, 0}, {"u32", 32, 0},
+        {"u64", 64, 0}, {"usize", 64, 0}, {"char", 32, 0},
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        if (strcmp(type, table[i].name) == 0) {
+            *is_signed = table[i].is_signed;
+            *bits = table[i].bits;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static unsigned long long cr_int_width_mask(int bits) {
+    if (bits >= 64) return ~0ULL;
+    return (1ULL << bits) - 1ULL;
+}
+
+static CrValue cr_int_from_bits(unsigned long long bitsval, int is_signed, int bits) {
+    unsigned long long mask = cr_int_width_mask(bits);
+    bitsval &= mask;
+    if (is_signed && bits < 64 && (bitsval & (1ULL << (bits - 1)))) bitsval |= ~mask;
+    return cr_int((long long)bitsval);
+}
+
+CrValue cr_int_arith_typed(CrValue receiver, const char *name, CrValue rhs, const char *type) {
+    if (receiver.tag != CR_INT || rhs.tag != CR_INT) cr_fail("R0007", "integer arithmetic method requires two integers");
+    int is_signed = 1;
+    int bits = 64;
+    if (!cr_int_type_bounds(type, &is_signed, &bits)) cr_fail("R0007", "unknown integer type for arithmetic method");
+    int is_checked = strncmp(name, "checked_", 8) == 0;
+    int is_wrapping = strncmp(name, "wrapping_", 9) == 0;
+    int is_saturating = strncmp(name, "saturating_", 11) == 0;
+    unsigned long long mask = cr_int_width_mask(bits);
+    unsigned long long ua = ((unsigned long long)receiver.u.i) & mask;
+    unsigned long long ub = ((unsigned long long)rhs.u.i) & mask;
+    if (is_signed && bits < 64) {
+        if (ua & (1ULL << (bits - 1))) ua |= ~mask;
+        if (ub & (1ULL << (bits - 1))) ub |= ~mask;
+    }
+    long long lo = 0;
+    long long hi = 0;
+    unsigned long long uhi = mask;
+    if (is_signed) {
+        lo = bits >= 64 ? (-9223372036854775807LL - 1) : -(1LL << (bits - 1));
+        hi = bits >= 64 ? 9223372036854775807LL : ((1LL << (bits - 1)) - 1);
+    }
+    int is_add = strstr(name, "_add") != NULL;
+    int is_sub = strstr(name, "_sub") != NULL;
+    int is_mul = strstr(name, "_mul") != NULL;
+    int is_div = strstr(name, "_div") != NULL;
+    long long sres = 0;
+    unsigned long long ures = 0;
+    int overflow = 0;
+    int div_zero = 0;
+    int div_min_overflow = 0;
+    if (is_signed) {
+        long long a = (long long)ua;
+        long long b = (long long)ub;
+        if (is_add) {
+            if (__builtin_add_overflow(a, b, &sres)) overflow = 1;
+        } else if (is_sub) {
+            if (__builtin_sub_overflow(a, b, &sres)) overflow = 1;
+        } else if (is_mul) {
+            if (__builtin_mul_overflow(a, b, &sres)) overflow = 1;
+        } else if (is_div) {
+            if (b == 0) {
+                div_zero = 1;
+            } else if (a == (-9223372036854775807LL - 1) && b == -1) {
+                div_min_overflow = 1;
+                sres = a;
+            } else {
+                sres = a / b;
+            }
+        } else {
+            cr_fail("R0007", "unknown integer arithmetic method");
+        }
+    } else {
+        unsigned long long a = ua;
+        unsigned long long b = ub;
+        if (is_add) {
+            ures = a + b;
+            if (ures < a) overflow = 1;
+        } else if (is_sub) {
+            if (a < b) overflow = 1;
+            ures = a - b;
+        } else if (is_mul) {
+            if (__builtin_mul_overflow(a, b, &ures)) overflow = 1;
+        } else if (is_div) {
+            if (b == 0) {
+                div_zero = 1;
+            } else {
+                ures = a / b;
+            }
+        } else {
+            cr_fail("R0007", "unknown integer arithmetic method");
+        }
+    }
+    if (div_zero) {
+        if (is_checked) return cr_none();
+        cr_fail("R0003", "division by zero");
+    }
+    int fits = 1;
+    if (is_signed) {
+        if (overflow || div_min_overflow || sres < lo || sres > hi) fits = 0;
+    } else if (overflow || ures > uhi) {
+        fits = 0;
+    }
+    if (is_checked) {
+        if (!fits) return cr_none();
+        if (is_signed) return cr_some(cr_int_from_bits((unsigned long long)sres, 1, bits));
+        return cr_some(cr_int_from_bits(ures, 0, bits));
+    }
+    if (is_wrapping) {
+        if (is_signed) {
+            if (is_div && div_min_overflow) return cr_int_from_bits((unsigned long long)lo, 1, bits);
+            return cr_int_from_bits((unsigned long long)sres, 1, bits);
+        }
+        return cr_int_from_bits(ures, 0, bits);
+    }
+    if (is_saturating) {
+        if (is_signed) {
+            if (is_div && div_min_overflow) return cr_int(hi);
+            if (overflow) {
+                if (is_add) sres = ((long long)ub >= 0) ? hi : lo;
+                else if (is_sub) sres = ((long long)ub < 0) ? hi : lo;
+                else if (is_mul) sres = (((long long)ua < 0) == ((long long)ub < 0)) ? hi : lo;
+                else sres = hi;
+            }
+            if (sres < lo) sres = lo;
+            if (sres > hi) sres = hi;
+            return cr_int_from_bits((unsigned long long)sres, 1, bits);
+        }
+        if (is_sub && ua < ub) return cr_int_from_bits(0, 0, bits);
+        if (overflow || ures > uhi) ures = uhi;
+        return cr_int_from_bits(ures, 0, bits);
+    }
+    cr_fail("R0007", "unsupported integer arithmetic method");
+    return cr_unit();
+}
+
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Fs") == 0) {
         CrValue root_value = cr_field(receiver, "__root");
@@ -2967,6 +3625,31 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             data[got] = '\0';
             return cr_ok(cr_text_owned(data, got));
         }
+        if (strcmp(name, "open") == 0) {
+            CrValue path_value = arg_at(args, argc, 0);
+            const char *path = path_value.tag == CR_TEXT ? path_value.u.str->data : "";
+            char joined[4096];
+            if (!fs_join(joined, sizeof(joined), root, path)) return cr_err(io_error_value("path escapes the filesystem capability scope"));
+            const char *fnames[] = {"__path"};
+            CrValue ffields[] = {cr_text(joined)};
+            return cr_ok(cr_obj_new("File", "", 1, fnames, ffields));
+        }
+        if (strcmp(name, "append_text") == 0) {
+            CrValue path_value = arg_at(args, argc, 0);
+            CrValue data_value = arg_at(args, argc, 1);
+            const char *path = path_value.tag == CR_TEXT ? path_value.u.str->data : "";
+            char joined[4096];
+            if (!fs_join(joined, sizeof(joined), root, path)) return cr_err(io_error_value("path escapes the filesystem capability scope"));
+            FILE *f = fopen(joined, "ab");
+            if (!f) return cr_err(io_error_value("cannot append file"));
+            if (data_value.tag == CR_TEXT) {
+                fwrite(data_value.u.str->data, 1, data_value.u.str->len, f);
+            } else if (data_value.tag == CR_BYTES) {
+                fwrite(data_value.u.bytes->data, 1, data_value.u.bytes->len, f);
+            }
+            fclose(f);
+            return cr_ok(cr_unit());
+        }
         if (strcmp(name, "write_text") == 0) {
             CrValue path_value = arg_at(args, argc, 0);
             CrValue data_value = arg_at(args, argc, 1);
@@ -2987,6 +3670,72 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             return cr_ok(cr_unit());
         }
         return cr_err(io_error_value("filesystem method is not implemented"));
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "File") == 0) {
+        CrValue path_value = cr_field(receiver, "__path");
+        const char *path = path_value.tag == CR_TEXT ? path_value.u.str->data : "";
+        int has_fake = 0;
+        if (receiver.u.obj->names != NULL) {
+            for (size_t fi = 0; fi < receiver.u.obj->len; fi++) {
+                if (receiver.u.obj->names[fi] != NULL && strcmp(receiver.u.obj->names[fi], "__fake") == 0) {
+                    has_fake = 1;
+                    break;
+                }
+            }
+        }
+        CrValue fake_flag = has_fake ? cr_field(receiver, "__fake") : cr_bool(0);
+        if (fake_flag.tag == CR_BOOL && fake_flag.u.b) {
+            CrValue fake_text = cr_field(receiver, "__fake_text");
+            size_t fake_len = fake_text.tag == CR_TEXT ? fake_text.u.str->len : 0;
+            if (strcmp(name, "size") == 0) return cr_ok(cr_int((long long)fake_len));
+            if (strcmp(name, "map_readonly") == 0) {
+                const unsigned char *bytes = fake_text.tag == CR_TEXT ? (const unsigned char *)fake_text.u.str->data : (const unsigned char *)"";
+                CrValue payload = cr_bytes(bytes, fake_len);
+                const char *mnames[] = {"__data", "len"};
+                CrValue mfields[] = {payload, cr_int((long long)fake_len)};
+                return cr_ok(cr_obj_new("Mapping", "", 2, mnames, mfields));
+            }
+            return cr_err(io_error_value("fake file method is not implemented"));
+        }
+        if (strcmp(name, "size") == 0) {
+            FILE *f = fopen(path, "rb");
+            if (!f) return cr_err(io_error_value("cannot open file"));
+            fseek(f, 0, SEEK_END);
+            long size = ftell(f);
+            fclose(f);
+            if (size < 0) size = 0;
+            return cr_ok(cr_int((long long)size));
+        }
+        if (strcmp(name, "map_readonly") == 0) {
+            FILE *f = fopen(path, "rb");
+            if (!f) return cr_err(io_error_value("cannot map file"));
+            fseek(f, 0, SEEK_END);
+            long size = ftell(f);
+            if (size < 0) size = 0;
+            fseek(f, 0, SEEK_SET);
+            unsigned char *data = (unsigned char *)cr_alloc((size_t)size + 1);
+            size_t got = fread(data, 1, (size_t)size, f);
+            fclose(f);
+            CrValue payload = cr_bytes(data, got);
+            const char *mnames[] = {"__data", "len"};
+            CrValue mfields[] = {payload, cr_int((long long)got)};
+            return cr_ok(cr_obj_new("Mapping", "", 2, mnames, mfields));
+        }
+        return cr_err(io_error_value("file method is not implemented"));
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Mapping") == 0) {
+        if (strcmp(name, "len") == 0) return cr_int((long long)cr_to_i64(cr_field(receiver, "len")));
+        if (strcmp(name, "view") == 0) {
+            CrValue data = cr_field(receiver, "__data");
+            if (data.tag == CR_BYTES) return cr_bytes_view(data.u.bytes->data, data.u.bytes->len);
+            return cr_bytes_view(NULL, 0);
+        }
+        return cr_err(io_error_value("mapping method is not implemented"));
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Gpu") == 0) {
+        if (strcmp(name, "available") == 0) return cr_bool(0);
+        if (strcmp(name, "scope") == 0) return cr_ok(receiver);
+        cr_fail("R0007", "Gpu.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Net") == 0) {
         if (strcmp(name, "scope") == 0) return receiver;
@@ -3088,7 +3837,7 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
                     cap = cap ? cap * 2 : 8192;
                     while (cap < len + got) cap *= 2;
                     data = (unsigned char *)realloc(data, cap);
-                    if (!data) cr_fail("R0007", "out of memory");
+                    if (!data) cr_fail("R0005", "out of memory");
                 }
                 memcpy(data + len, chunk, got);
                 len += got;
@@ -3129,9 +3878,15 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             size_t got;
             while ((got = fread(buffer, 1, sizeof(buffer), pipe)) > 0) buf_putn(&output, buffer, got);
             int status = pclose(pipe);
+            long long status_code = -1;
+            if (status != -1) {
+                if (WIFEXITED(status)) status_code = WEXITSTATUS(status);
+                else if (WIFSIGNALED(status)) status_code = 128 + WTERMSIG(status);
+                else status_code = status;
+            }
             const char *names[] = {"status", "stdout", "stderr"};
             CrValue values[] = {
-                cr_int(status == -1 ? -1 : WEXITSTATUS(status)),
+                cr_int(status_code),
                 cr_text_len(output.data, output.len),
                 cr_text(""),
             };
@@ -3182,6 +3937,8 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
     if (receiver.tag == CR_MAP) {
         CrMap *m = receiver.u.map;
         if (strcmp(name, "len") == 0) return cr_int((long long)m->len);
+        if (strcmp(name, "is_empty") == 0) return cr_bool(m->len == 0);
+        if (strcmp(name, "clear") == 0) { m->len = 0; m->order_len = 0; return cr_unit(); }
         if (strcmp(name, "insert") == 0) {
             CrValue key = arg_at(args, argc, 0);
             CrValue value = arg_at(args, argc, 1);
@@ -3270,6 +4027,8 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
     if (receiver.tag == CR_SET) {
         CrSet *set = receiver.u.set;
         if (strcmp(name, "len") == 0) return cr_int((long long)set->len);
+        if (strcmp(name, "is_empty") == 0) return cr_bool(set->len == 0);
+        if (strcmp(name, "clear") == 0) { set->len = 0; return cr_unit(); }
         if (strcmp(name, "insert") == 0) {
             CrValue key = arg_at(args, argc, 0);
             for (size_t i = 0; i < set->len; i++)
@@ -3277,7 +4036,7 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             if (set->len == set->cap) {
                 set->cap = set->cap ? set->cap * 2 : 4;
                 set->items = (CrValue *)realloc(set->items, sizeof(CrValue) * set->cap);
-                if (!set->items) cr_fail("R0007", "out of memory");
+                if (!set->items) cr_fail("R0005", "out of memory");
             }
             set->items[set->len++] = key;
             return cr_bool(1);
@@ -3312,34 +4071,238 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
     if (receiver.tag == CR_BYTES) return bytes_method(receiver, name, args, argc);
     if (receiver.tag == CR_SEQ || receiver.tag == CR_SLICE || receiver.tag == CR_TUPLE)
         return seq_method(receiver, name, args, argc);
+    if (receiver.tag == CR_FLOAT) {
+        double x = receiver.u.f;
+        if (strcmp(name, "is_nan") == 0) return cr_bool(x != x);
+        if (strcmp(name, "is_infinite") == 0) return cr_bool(x > 1.7976931348623157e308 || x < -1.7976931348623157e308);
+        if (strcmp(name, "is_finite") == 0) return cr_bool(!(x != x) && !(x > 1.7976931348623157e308 || x < -1.7976931348623157e308));
+        if (strcmp(name, "to_f32") == 0) return cr_from_f32((float)x);
+        if (strcmp(name, "to_f64") == 0 || strcmp(name, "clone") == 0) return receiver;
+        if (strcmp(name, "to_bits") == 0) return cr_f64_to_bits(receiver);
+        if (strcmp(name, "abs") == 0) {
+            uint64_t raw = 0;
+            memcpy(&raw, &x, sizeof(raw));
+            raw &= 0x7FFFFFFFFFFFFFFFULL;
+            double out = 0.0;
+            memcpy(&out, &raw, sizeof(out));
+            return cr_float(out);
+        }
+        if (strcmp(name, "floor") == 0 || strcmp(name, "ceil") == 0 || strcmp(name, "round") == 0 || strcmp(name, "trunc") == 0) {
+            if (x != x || x > 1.0e18 || x < -1.0e18) return cr_float(x);
+            long long iv = (long long)x;
+            double out = (double)iv;
+            if (strcmp(name, "floor") == 0 && out > x) out -= 1.0;
+            if (strcmp(name, "ceil") == 0 && out < x) out += 1.0;
+            if (strcmp(name, "round") == 0 && x >= 0 && x - out >= 0.5) out += 1.0;
+            if (strcmp(name, "round") == 0 && x < 0 && out - x >= 0.5) out -= 1.0;
+            return cr_float(out);
+        }
+        if (strncmp(name, "trunc_", 6) == 0) return cr_float_trunc_method(x, name);
+        cr_fail("R0007", "float method `%s` is not implemented", name);
+    }
     if (receiver.tag == CR_INT || receiver.tag == CR_FLOAT || receiver.tag == CR_CHAR) {
-        if (strcmp(name, "checked_add") == 0 || strcmp(name, "wrapping_add") == 0 || strcmp(name, "saturating_add") == 0) {
+        if (strcmp(name, "checked_add") == 0 || strcmp(name, "checked_sub") == 0 || strcmp(name, "checked_mul") == 0 || strcmp(name, "checked_div") == 0 ||
+            strcmp(name, "wrapping_add") == 0 || strcmp(name, "wrapping_sub") == 0 || strcmp(name, "wrapping_mul") == 0 || strcmp(name, "wrapping_div") == 0 ||
+            strcmp(name, "saturating_add") == 0 || strcmp(name, "saturating_sub") == 0 || strcmp(name, "saturating_mul") == 0 || strcmp(name, "saturating_div") == 0) {
             CrValue rhs = arg_at(args, argc, 0);
             if (receiver.tag == CR_INT && rhs.tag == CR_INT) {
+                long long a = receiver.u.i;
+                long long b = rhs.u.i;
                 long long out = 0;
-                if (strcmp(name, "checked_add") == 0 && __builtin_add_overflow(receiver.u.i, rhs.u.i, &out))
-                    return cr_none();
-                if (strcmp(name, "wrapping_add") == 0)
-                    return cr_int((long long)((unsigned long long)receiver.u.i + (unsigned long long)rhs.u.i));
-                if (strcmp(name, "saturating_add") == 0) {
-                    if (__builtin_add_overflow(receiver.u.i, rhs.u.i, &out))
-                        return cr_int(rhs.u.i > 0 ? 9223372036854775807LL : (-9223372036854775807LL - 1));
-                    return cr_int(out);
+                int overflow = 0;
+                unsigned long long ua = (unsigned long long)a;
+                unsigned long long ub = (unsigned long long)b;
+                if (strstr(name, "_add")) {
+                    overflow = __builtin_add_overflow(a, b, &out);
+                    if (strncmp(name, "wrapping_", 9) == 0) out = (long long)(ua + ub);
+                    if (strncmp(name, "saturating_", 11) == 0 && overflow)
+                        out = b > 0 ? 9223372036854775807LL : (-9223372036854775807LL - 1);
+                } else if (strstr(name, "_sub")) {
+                    overflow = __builtin_sub_overflow(a, b, &out);
+                    if (strncmp(name, "wrapping_", 9) == 0) out = (long long)(ua - ub);
+                    if (strncmp(name, "saturating_", 11) == 0 && overflow)
+                        out = b < 0 ? 9223372036854775807LL : (-9223372036854775807LL - 1);
+                } else if (strstr(name, "_mul")) {
+                    overflow = __builtin_mul_overflow(a, b, &out);
+                    if (strncmp(name, "wrapping_", 9) == 0) out = (long long)(ua * ub);
+                    if (strncmp(name, "saturating_", 11) == 0 && overflow) {
+                        int a_neg = a < 0;
+                        int b_neg = b < 0;
+                        int positive = a_neg == b_neg;
+                        if (a == 0 || b == 0) out = 0;
+                        else out = positive ? 9223372036854775807LL : (-9223372036854775807LL - 1);
+                    }
+                } else {
+                    overflow = b == 0 || (a == (-9223372036854775807LL - 1) && b == -1);
+                    if (!overflow) out = a / b;
+                    else if (b == 0) out = strncmp(name, "saturating_", 11) == 0 ? 0 : 0;
+                    else out = strncmp(name, "wrapping_", 9) == 0 || strncmp(name, "saturating_", 11) == 0 ? a : 0;
                 }
-                return cr_some(cr_int(out));
+                if (strncmp(name, "checked_", 8) == 0) {
+                    if (overflow) return cr_none();
+                    return cr_some(cr_int(out));
+                }
+                if ((strstr(name, "wrapping_div") != NULL || strstr(name, "saturating_div") != NULL) && overflow) {
+                    if (b == 0) cr_fail("R0003", "division by zero");
+                    if (strncmp(name, "saturating_div", 14) == 0)
+                        return cr_int(a < 0 ? (-9223372036854775807LL - 1) : 9223372036854775807LL);
+                    return cr_int(a);
+                }
+                return cr_int(out);
             }
         }
+        if (strcmp(name, "to_f32") == 0) return cr_from_f32((float)receiver.u.i);
+        if (strcmp(name, "to_f64") == 0) return cr_float((double)receiver.u.i);
         cr_fail("R0007", "scalar method `%s` is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeFs") == 0) {
         if (strcmp(name, "read_text") == 0) {
+            CrValue arg = arg_at(args, argc, 0);
+            CrValue has = cr_field(receiver, "__has");
+            if (has.tag == CR_BOOL && has.u.b) {
+                CrValue path = cr_field(receiver, "__path");
+                if (path.tag == CR_TEXT && arg.tag == CR_TEXT && strcmp(path.u.str->data, arg.u.str->data) == 0) {
+                    return cr_ok(cr_field(receiver, "__text"));
+                }
+            }
             CrValue values[] = {cr_text("fake filesystem: path not found")};
             return cr_err(cr_obj_new("IoError", "", 1, NULL, values));
         }
-        if (strcmp(name, "write_text") == 0) return cr_ok(cr_unit());
+        if (strcmp(name, "open") == 0) {
+            CrValue arg = arg_at(args, argc, 0);
+            CrValue has = cr_field(receiver, "__has");
+            if (has.tag == CR_BOOL && has.u.b) {
+                CrValue path = cr_field(receiver, "__path");
+                if (path.tag == CR_TEXT && arg.tag == CR_TEXT && strcmp(path.u.str->data, arg.u.str->data) == 0) {
+                    const char *fnames[] = {"__path", "__fake", "__fake_text"};
+                    CrValue ffields[] = {path, cr_bool(1), cr_field(receiver, "__text")};
+                    return cr_ok(cr_obj_new("File", "", 3, fnames, ffields));
+                }
+            }
+            CrValue values[] = {cr_text("fake filesystem: path not found")};
+            return cr_err(cr_obj_new("IoError", "", 1, NULL, values));
+        }
+        if (strcmp(name, "write_text") == 0) {
+            cr_field_assign(&receiver, "__has", cr_bool(1));
+            cr_field_assign(&receiver, "__path", arg_at(args, argc, 0));
+            cr_field_assign(&receiver, "__text", arg_at(args, argc, 1));
+            return cr_ok(cr_unit());
+        }
         if (strcmp(name, "scope") == 0) return cr_ok(receiver);
-        if (strcmp(name, "append_text") == 0) return cr_ok(cr_unit());
+        if (strcmp(name, "append_text") == 0) {
+            CrValue arg = arg_at(args, argc, 0);
+            CrValue data = arg_at(args, argc, 1);
+            CrValue has = cr_field(receiver, "__has");
+            CrValue existing = cr_text("");
+            if (has.tag == CR_BOOL && has.u.b) {
+                CrValue path = cr_field(receiver, "__path");
+                if (path.tag == CR_TEXT && arg.tag == CR_TEXT && strcmp(path.u.str->data, arg.u.str->data) == 0) {
+                    existing = cr_field(receiver, "__text");
+                }
+            }
+            CrValue combined = existing;
+            if (existing.tag == CR_TEXT && data.tag == CR_TEXT) {
+                combined = cr_concat(existing, data);
+            } else if (existing.tag == CR_TEXT && data.tag == CR_BYTES) {
+                CrStr *es = existing.u.str;
+                size_t n = es->len + data.u.bytes->len;
+                char *buf = (char *)cr_alloc(n + 1);
+                if (es->len) memcpy(buf, es->data, es->len);
+                if (data.u.bytes->len) memcpy(buf + es->len, data.u.bytes->data, data.u.bytes->len);
+                buf[n] = '\0';
+                combined = cr_text_owned(buf, n);
+            }
+            cr_field_assign(&receiver, "__has", cr_bool(1));
+            cr_field_assign(&receiver, "__path", arg);
+            cr_field_assign(&receiver, "__text", combined);
+            return cr_ok(cr_unit());
+        }
+        if (strcmp(name, "exists") == 0) {
+            CrValue arg = arg_at(args, argc, 0);
+            CrValue has = cr_field(receiver, "__has");
+            if (has.tag == CR_BOOL && has.u.b) {
+                CrValue path = cr_field(receiver, "__path");
+                if (path.tag == CR_TEXT && arg.tag == CR_TEXT && strcmp(path.u.str->data, arg.u.str->data) == 0) return cr_bool(1);
+            }
+            return cr_bool(0);
+        }
         cr_fail("R0007", "FakeFs.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeClock") == 0) {
+        if (strcmp(name, "now") == 0) {
+            return cr_instant_value((unsigned long long)cr_to_i64(cr_field(receiver, "__nanos")));
+        }
+        if (strcmp(name, "sleep") == 0 || strcmp(name, "advance") == 0) {
+            CrValue duration = arg_at(args, argc, 0);
+            long long add = 0;
+            if (duration.tag == CR_OBJ && duration.u.obj->len > 0) {
+                add = cr_to_i64(duration.u.obj->fields[0]);
+            }
+            long long cur = cr_to_i64(cr_field(receiver, "__nanos"));
+            cr_field_assign(&receiver, "__nanos", cr_int(cur + add));
+            return cr_unit();
+        }
+        cr_fail("R0007", "FakeClock.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeRng") == 0) {
+        if (strcmp(name, "next_u64") == 0) {
+            unsigned long long state = (unsigned long long)cr_to_i64(cr_field(receiver, "__state"));
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            if (state == 0) state = 0x9e3779b97f4a7c15ULL;
+            cr_field_assign(&receiver, "__state", cr_int((long long)state));
+            return cr_int((long long)(state * 2685821657736338717ULL));
+        }
+        if (strcmp(name, "fill") == 0) {
+            CrValue target = arg_at(args, argc, 0);
+            if (target.tag == CR_BYTES) {
+                CrBytes *b = target.u.bytes;
+                unsigned long long state = (unsigned long long)cr_to_i64(cr_field(receiver, "__state"));
+                for (size_t i = 0; i < b->len; i++) {
+                    state ^= state >> 12;
+                    state ^= state << 25;
+                    state ^= state >> 27;
+                    if (state == 0) state = 0x9e3779b97f4a7c15ULL;
+                    b->data[i] = (unsigned char)((state * 2685821657736338717ULL) & 0xFF);
+                }
+                cr_field_assign(&receiver, "__state", cr_int((long long)state));
+            }
+            return cr_unit();
+        }
+        cr_fail("R0007", "FakeRng.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeEnv") == 0) {
+        if (strcmp(name, "get") == 0) return cr_none();
+        if (strcmp(name, "scope") == 0) return receiver;
+        cr_fail("R0007", "FakeEnv.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeArgs") == 0) {
+        if (strcmp(name, "values") == 0) return cr_seq_new();
+        cr_fail("R0007", "FakeArgs.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeStdin") == 0) {
+        if (strcmp(name, "read_line") == 0) return cr_ok(cr_text(""));
+        if (strcmp(name, "read_all") == 0) return cr_ok(cr_bytes(NULL, 0));
+        cr_fail("R0007", "FakeStdin.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && (strcmp(receiver.u.obj->type, "FakeNet") == 0)) {
+        if (strcmp(name, "connect") == 0 || strcmp(name, "listen") == 0) return cr_err(net_error_value("fake network unavailable"));
+        if (strcmp(name, "scope") == 0) return cr_ok(receiver);
+        cr_fail("R0007", "FakeNet.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeProc") == 0) {
+        if (strcmp(name, "run") == 0) {
+            CrValue values[] = {cr_text("fake process unavailable")};
+            return cr_err(cr_obj_new("ProcError", "", 1, NULL, values));
+        }
+        if (strcmp(name, "scope") == 0) return receiver;
+        cr_fail("R0007", "FakeProc.%s is not implemented", name);
+    }
+    if (receiver.tag == CR_OBJ && (strcmp(receiver.u.obj->type, "FakeGpu") == 0 || strcmp(receiver.u.obj->type, "Gpu") == 0)) {
+        if (strcmp(name, "available") == 0) return cr_bool(0);
+        if (strcmp(name, "scope") == 0) return cr_ok(receiver);
+        cr_fail("R0007", "FakeGpu.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && is_option(receiver)) {
         if (strcmp(name, "is_some") == 0) return cr_bool(is_some(receiver));
@@ -3358,6 +4321,15 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             if (!is_some(receiver)) return cr_none();
             CrValue payload = option_payload(receiver);
             return cr_some(cr_call_value(arg_at(args, argc, 0), &payload, 1));
+        }
+        if (strcmp(name, "and_then") == 0) {
+            if (!is_some(receiver)) return cr_none();
+            CrValue payload = option_payload(receiver);
+            return cr_call_value(arg_at(args, argc, 0), &payload, 1);
+        }
+        if (strcmp(name, "unwrap_or_else") == 0) {
+            if (is_some(receiver)) return option_payload(receiver);
+            return cr_call_value(arg_at(args, argc, 0), NULL, 0);
         }
         cr_fail("R0007", "Option.%s is not implemented", name);
     }
@@ -3391,17 +4363,65 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             CrValue payload = result_payload(receiver);
             return cr_err(cr_call_value(arg_at(args, argc, 0), &payload, 1));
         }
+        if (strcmp(name, "and_then") == 0) {
+            if (!is_ok(receiver)) return receiver;
+            CrValue payload = result_payload(receiver);
+            return cr_call_value(arg_at(args, argc, 0), &payload, 1);
+        }
+        if (strcmp(name, "unwrap_or") == 0) {
+            if (is_ok(receiver)) return result_payload(receiver);
+            return arg_at(args, argc, 0);
+        }
+        if (strcmp(name, "unwrap_or_else") == 0) {
+            if (is_ok(receiver)) return result_payload(receiver);
+            CrValue payload = result_payload(receiver);
+            return cr_call_value(arg_at(args, argc, 0), &payload, 1);
+        }
         cr_fail("R0007", "Result.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ) {
+        if (strcmp(name, "drop") == 0) {
+            for (size_t i = 0; i < cr_method_count; i++) {
+                if (strcmp(cr_methods[i].type, receiver.u.obj->type) == 0 && strcmp(cr_methods[i].name, "drop") == 0) {
+                    cr_drop_value(receiver);
+                    return cr_unit();
+                }
+            }
+        }
         for (size_t i = 0; i < cr_method_count; i++) {
             if (strcmp(cr_methods[i].type, receiver.u.obj->type) == 0 && strcmp(cr_methods[i].name, name) == 0) {
                 return cr_methods[i].fn(receiver, args, argc);
             }
         }
+        if (strcmp(name, "eq") == 0 && argc == 1) return cr_bool(cr_equal(receiver, args[0]));
+        if (strcmp(name, "cmp") == 0 && argc == 1) return cr_int((long long)cr_compare(receiver, args[0]));
+        if (strcmp(name, "clone") == 0) return cr_clone_value(receiver);
+        if (strcmp(name, "hash") == 0) return cr_int((long long)cr_hash_value(receiver));
+        if (strcmp(name, "debug") == 0) return cr_text_owned(cr_render(receiver)->data, cr_render(receiver)->len);
     }
     cr_fail("R0007", "method `%s` is not implemented for this value", name);
     return cr_unit();
+}
+
+void cr_drop_value(CrValue value) {
+    if (value.tag != CR_OBJ || value.u.obj == NULL) {
+        return;
+    }
+    CrObj *obj = value.u.obj;
+    if (obj->dropped) {
+        return;
+    }
+    obj->dropped = 1;
+    for (size_t i = 0; i < cr_method_count; i++) {
+        if (strcmp(cr_methods[i].name, "drop") == 0 &&
+            strcmp(cr_methods[i].type, obj->type) == 0) {
+            (void)cr_methods[i].fn(value, NULL, 0);
+            break;
+        }
+    }
+    for (size_t i = 0; i < obj->len; i++) {
+        cr_drop_value(obj->fields[i]);
+    }
 }
 
 CrValue cr_optional_method(CrValue receiver, const char *name, CrValue *args, size_t argc) {
@@ -3493,7 +4513,52 @@ CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t
         return cr_ok(out);
     }
     if (strcmp(type, "FakeFs") == 0 && strcmp(name, "new") == 0) {
-        return cr_obj_new("FakeFs", "", 0, NULL, NULL);
+        const char *names[] = {"__has", "__path", "__text"};
+        CrValue fields[] = {cr_bool(0), cr_text(""), cr_text("")};
+        return cr_obj_new("FakeFs", "", 3, names, fields);
+    }
+    if (strcmp(type, "FakeFs") == 0 && strcmp(name, "with_file") == 0) {
+        const char *names[] = {"__has", "__path", "__text"};
+        CrValue fields[] = {cr_bool(1), arg_at(args, argc, 0), arg_at(args, argc, 1)};
+        return cr_obj_new("FakeFs", "", 3, names, fields);
+    }
+    if (strcmp(type, "FakeClock") == 0 && strcmp(name, "new") == 0) {
+        const char *names[] = {"__nanos"};
+        CrValue fields[] = {cr_int(0)};
+        return cr_obj_new("FakeClock", "", 1, names, fields);
+    }
+    if (strcmp(type, "FakeRng") == 0 && (strcmp(name, "new") == 0 || strcmp(name, "_seeded") == 0)) {
+        unsigned long long seed = 0;
+        if (strcmp(name, "_seeded") == 0) seed = (unsigned long long)cr_to_i64(arg_at(args, argc, 0));
+        const char *names[] = {"__state"};
+        CrValue fields[] = {cr_int((long long)seed)};
+        return cr_obj_new("FakeRng", "", 1, names, fields);
+    }
+    if (strcmp(type, "FakeEnv") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeEnv", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "FakeArgs") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeArgs", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "FakeStdin") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeStdin", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "FakeNet") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeNet", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "FakeProc") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeProc", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "FakeGpu") == 0 && strcmp(name, "new") == 0) {
+        return cr_obj_new("FakeGpu", "", 0, NULL, NULL);
+    }
+    if (strcmp(type, "CString") == 0 && (strcmp(name, "new") == 0 || strcmp(name, "from_text") == 0)) {
+        CrValue text_value = arg_at(args, argc, 0);
+        if (text_value.tag == CR_TEXT) return cr_ok(text_value);
+        return cr_err(io_error_value("expected Text"));
+    }
+    if (strcmp(type, "CStr") == 0 && (strcmp(name, "from_text") == 0 || strcmp(name, "new") == 0)) {
+        return arg_at(args, argc, 0);
     }
     if (strncmp(type, "Fake", 4) == 0) {
         cr_fail("R0007", "fake capability `%s` is not available in a native executable", type);
@@ -3555,6 +4620,7 @@ long long cr_to_i64(CrValue value) {
     if (value.tag == CR_INT) return value.u.i;
     if (value.tag == CR_FLOAT) return (long long)value.u.f;
     if (value.tag == CR_BOOL) return value.u.b;
+    if (value.tag == CR_CLOSURE) return (long long)(intptr_t)value.u.closure->cptr;
     cr_fail("R0007", "FFI integer argument has the wrong type");
     return 0;
 }
@@ -3572,9 +4638,69 @@ const char *cr_to_cstr(CrValue value) {
     if (value.tag != CR_TEXT) cr_fail("R0007", "FFI string argument has the wrong type");
     return value.u.str->data;
 }
+void *cr_to_ptr(CrValue value) {
+    if (value.tag == CR_INT) return (void *)(intptr_t)value.u.i;
+    if (value.tag == CR_BYTES) return value.u.bytes->data;
+    if (value.tag == CR_TEXT) return value.u.str->data;
+    if (value.tag == CR_CLOSURE) return value.u.closure->cptr;
+    cr_fail("R0007", "FFI pointer argument has the wrong type");
+    return NULL;
+}
+CrValue cr_from_ptr(void *value) { return cr_int((long long)(intptr_t)value); }
 CrValue cr_from_i64(long long value) { return cr_int(value); }
 CrValue cr_from_u64(uint64_t value) { return cr_int((long long)value); }
 CrValue cr_from_f64(double value) { return cr_float(value); }
 CrValue cr_from_f32(float value) { return cr_float((double)value); }
+
+CrValue cr_f32_from_bits(CrValue bits) {
+    unsigned int raw = (unsigned int)cr_to_u64(bits);
+    float value = 0.0f;
+    memcpy(&value, &raw, sizeof(raw));
+    return cr_from_f32(value);
+}
+
+CrValue cr_f64_from_bits(CrValue bits) {
+    uint64_t raw = cr_to_u64(bits);
+    double value = 0.0;
+    memcpy(&value, &raw, sizeof(raw));
+    return cr_float(value);
+}
+
+CrValue cr_f32_to_bits(CrValue value) {
+    float f = cr_to_f32(value);
+    unsigned int raw = 0;
+    memcpy(&raw, &f, sizeof(raw));
+    return cr_from_u64((uint64_t)raw);
+}
+
+CrValue cr_f64_to_bits(CrValue value) {
+    double d = cr_to_f64(value);
+    uint64_t raw = 0;
+    memcpy(&raw, &d, sizeof(raw));
+    return cr_from_u64(raw);
+}
+
+static CrValue cr_float_trunc_method(double x, const char *name) {
+    if (x != x) cr_fail("R0003", "float conversion from NaN");
+    if (x > 1.7976931348623157e308 || x < -1.7976931348623157e308) cr_fail("R0003", "float conversion from infinity");
+    if (name[0] == 't' && name[1] == 'r' && name[2] == 'u' && name[3] == 'n' && name[4] == 'c' && name[5] == '_') {
+        const char *target = name + 6;
+        int bits = 0;
+        int is_signed = 0;
+        if (!cr_int_type_info(target, &bits, &is_signed)) cr_fail("R0007", "unknown truncation target `%s`", target);
+        if (is_signed) {
+            double hi = bits < 64 ? (double)(1ULL << (bits - 1)) : 9223372036854775808.0;
+            double lo = bits < 64 ? -(double)(1ULL << (bits - 1)) : -9223372036854775808.0;
+            if (x < lo || x >= hi) cr_fail("R0003", "float conversion out of range for `%s`", target);
+            long long iv = (long long)x;
+            return cr_int(cr_width_normalize((unsigned long long)iv, bits, 1));
+        }
+        double uhi = bits < 64 ? (double)(1ULL << bits) : 18446744073709551616.0;
+        if (x < 0.0 || x >= uhi) cr_fail("R0003", "float conversion out of range for `%s`", target);
+        unsigned long long uv = (unsigned long long)x;
+        return cr_int(cr_width_normalize(uv, bits, 0));
+    }
+    return cr_float(x);
+}
 CrValue cr_from_bool(int value) { return cr_bool(value); }
 CrValue cr_from_cstr(const char *value) { return cr_text(value ? value : ""); }

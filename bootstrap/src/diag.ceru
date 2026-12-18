@@ -1,5 +1,7 @@
 module diag;
 
+import catalog;
+
 // Diagnostics shared by the bootstrap lexer, parser, checker, and driver.
 pub struct Diag {
     pub code: Text,
@@ -16,6 +18,9 @@ pub struct Diag {
     pub fix_start: usize,
     pub fix_end: usize,
     pub fix_replacement: Text,
+    pub labels: Text,
+    pub expected: Text,
+    pub found: Text,
 }
 
 pub struct Ctx {
@@ -32,7 +37,32 @@ pub fn emit(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize,
         ctx.failed = true;
         return;
     }
-    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
+    var safe_line = line;
+    if (safe_line < 1) {
+        safe_line = 1;
+    }
+    var safe_col = col;
+    if (safe_col < 1) {
+        safe_col = 1;
+    }
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: safe_line, col: safe_col, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" });
+    ctx.failed = true;
+}
+pub fn error_borrow(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize, borrow_start: usize, borrow_end: usize, borrow_line: usize, borrow_col: usize, borrow_message: Text, expected: Text, found: Text) {
+    if (ctx.diags.len() >= 200) {
+        ctx.failed = true;
+        return;
+    }
+    var safe_line = line;
+    if (safe_line < 1) { safe_line = 1; }
+    var safe_col = col;
+    if (safe_col < 1) { safe_col = 1; }
+    var safe_bl = borrow_line;
+    if (safe_bl < 1) { safe_bl = 1; }
+    var safe_bc = borrow_col;
+    if (safe_bc < 1) { safe_bc = 1; }
+    let labels = f"[{{\"file\": \"{json_escape(file)}\", \"start\": {borrow_start}, \"end\": {borrow_end}, \"line\": {safe_bl}, \"column\": {safe_bc}, \"message\": \"{json_escape(borrow_message)}\"}}]";
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: safe_line, col: safe_col, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: labels, expected: expected, found: found });
     ctx.failed = true;
 }
 
@@ -46,7 +76,15 @@ pub fn error_fix(ctx: inout Ctx, code: Text, message: Text, file: Text, start: u
         return;
     }
     let fixes = f"[{{\"title\": \"{json_escape(title)}\", \"confidence\": 0.9, \"semantics_preserving\": true, \"edits\": [{{\"file\": \"{json_escape(file)}\", \"start\": {edit_start}, \"end\": {edit_end}, \"replacement\": \"{json_escape(replacement)}\"}}]}}]";
-    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "error", fixes: fixes, fixable: true, fix_title: title, fix_start: edit_start, fix_end: edit_end, fix_replacement: replacement });
+    var safe_line = line;
+    if (safe_line < 1) {
+        safe_line = 1;
+    }
+    var safe_col = col;
+    if (safe_col < 1) {
+        safe_col = 1;
+    }
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: safe_line, col: safe_col, severity: "error", fixes: fixes, fixable: true, fix_title: title, fix_start: edit_start, fix_end: edit_end, fix_replacement: replacement, labels: "[]", expected: "", found: "" });
     ctx.failed = true;
 }
 
@@ -54,16 +92,80 @@ pub fn warn(ctx: inout Ctx, code: Text, message: Text, file: Text, start: usize,
     if (ctx.diags.len() >= 200) {
         return;
     }
-    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: line, col: col, severity: "warning", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
+    var safe_line = line;
+    if (safe_line < 1) {
+        safe_line = 1;
+    }
+    var safe_col = col;
+    if (safe_col < 1) {
+        safe_col = 1;
+    }
+    ctx.diags.push(Diag { code: code, message: message, file: file, start: start, end: end, line: safe_line, col: safe_col, severity: "warning", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" });
 }
 
 pub fn note(ctx: inout Ctx, message: Text, file: Text, start: usize, end: usize, line: usize, col: usize) {
-    ctx.diags.push(Diag { code: "N0001", message: message, file: file, start: start, end: end, line: line, col: col, severity: "note", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" });
+    if (ctx.diags.len() >= 200) {
+        return;
+    }
+    var safe_line = line;
+    if (safe_line < 1) {
+        safe_line = 1;
+    }
+    var safe_col = col;
+    if (safe_col < 1) {
+        safe_col = 1;
+    }
+    ctx.diags.push(Diag { code: "N0001", message: message, file: file, start: start, end: end, line: safe_line, col: safe_col, severity: "note", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" });
+}
+
+fn diag_before(a: Diag, b: Diag) -> bool {
+    if (a.file != b.file) {
+        return a.file < b.file;
+    }
+    if (a.start != b.start) {
+        return a.start < b.start;
+    }
+    if (a.code != b.code) {
+        return a.code < b.code;
+    }
+    return a.message < b.message;
+}
+
+fn same_diag(a: Diag, b: Diag) -> bool {
+    return a.code == b.code && a.severity == b.severity && a.file == b.file && a.start == b.start && a.end == b.end && a.message == b.message;
+}
+
+fn sorted_diags(items: List[Diag]) -> List[Diag] {
+    var out: List[Diag] = List.new();
+    for (item in items) {
+        var duplicate = false;
+        for (existing in out) {
+            if (same_diag(item, existing)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        var at = out.len();
+        var i: usize = 0;
+        while (i < out.len()) {
+            let current = out.get(i) ?? item;
+            if (diag_before(item, current)) {
+                at = i;
+                break;
+            }
+            i += 1;
+        }
+        out.insert(at, item);
+    }
+    return out;
 }
 
 pub fn render(ctx: Ctx) -> Text {
     var out = "";
-    for (item in ctx.diags) {
+    for (item in sorted_diags(ctx.diags)) {
         out = f"{out}{item.file}:{item.line}:{item.col}: {item.code}: {item.message}\n";
     }
     return out;
@@ -123,38 +225,76 @@ fn category(code: Text) -> Text {
     if (code.starts_with("E6")) {
         return "unsafe";
     }
+    if (code.starts_with("E7")) {
+        return "concurrency";
+    }
     if (code.starts_with("E8")) {
         return "backend";
+    }
+    if (code.starts_with("E9")) {
+        return "trust";
+    }
+    if (code.starts_with("F")) {
+        return "foreign";
+    }
+    if (code.starts_with("W")) {
+        return "warning";
+    }
+    if (code.starts_with("R")) {
+        return "runtime";
     }
     return "compiler";
 }
 
+fn category_of(code: Text) -> Text {
+    let pair = catalog.category_rule(code).split("|");
+    return pair.get(0) ?? category(code);
+}
+
+fn rule_of(code: Text) -> Text {
+    let pair = catalog.category_rule(code).split("|");
+    return pair.get(1) ?? "bootstrap";
+}
+
+fn diag_json(item: Diag) -> Text {
+    var extras = "";
+    if (item.expected != "") {
+        extras = f"{extras}, \"expected\": {item.expected}";
+    }
+    if (item.found != "") {
+        extras = f"{extras}, \"found\": {item.found}";
+    }
+    return f"{{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{json_escape(category_of(item.code))}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": {item.start}, \"end\": {item.end}, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": {item.labels}, \"rule\": \"{json_escape(rule_of(item.code))}\", \"fixes\": {item.fixes}{extras}, \"docs\": \"ceru://diagnostics/{json_escape(item.code)}\"}}";
+}
+
 pub fn render_json(ctx: Ctx) -> Text {
+    let items = sorted_diags(ctx.diags);
     var out = "{\n  \"schema\": \"cerulean.diagnostics.v1\",";
     let ok = !ctx.failed;
-    out = f"{out}\n  \"ok\": {ok},\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"diagnostics\": [";
+    out = f"{out}\n  \"ok\": {ok},\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"target\": \"x86_64-unknown-linux-gnu\",\n  \"diagnostics\": [";
     var i: usize = 0;
-    while (i < ctx.diags.len()) {
-        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" };
+    while (i < items.len()) {
+        let item = items.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 1, col: 1, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" };
         if (i > 0) {
             out = f"{out},";
         }
-        out = f"{out}\n    {{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": {item.start}, \"end\": {item.end}, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": {item.fixes}, \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
+        out = f"{out}\n    {diag_json(item)}";
         i += 1;
     }
-    out = f"{out}\n  ],\n  \"summary\": {{\"errors\": {error_count(ctx)}, \"warnings\": {warning_count(ctx)}, \"notes\": 0}}\n}}";
+    out = f"{out}\n  ],\n  \"summary\": {{\"errors\": {error_count(ctx)}, \"warnings\": {warning_count(ctx)}, \"notes\": {note_count(ctx)}}}\n}}";
     return out;
 }
 
 pub fn render_json_array(ctx: Ctx) -> Text {
+    let items = sorted_diags(ctx.diags);
     var out = "[";
     var i: usize = 0;
-    while (i < ctx.diags.len()) {
-        let item = ctx.diags.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "" };
+    while (i < items.len()) {
+        let item = items.get(i) ?? Diag { code: "", message: "", file: "", start: 0, end: 0, line: 1, col: 1, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" };
         if (i > 0) {
             out = f"{out},";
         }
-        out = f"{out}{{\"code\": \"{json_escape(item.code)}\", \"severity\": \"{item.severity}\", \"category\": \"{category(item.code)}\", \"message\": \"{json_escape(item.message)}\", \"primary\": {{\"file\": \"{json_escape(item.file)}\", \"start\": {item.start}, \"end\": {item.end}, \"line\": {item.line}, \"column\": {item.col}}}, \"labels\": [], \"rule\": \"bootstrap\", \"fixes\": {item.fixes}, \"docs\": \"https://cerulean.dev/diagnostics/{json_escape(item.code)}\"}}";
+        out = f"{out}{diag_json(item)}";
         i += 1;
     }
     out = f"{out}]";
@@ -197,6 +337,16 @@ pub fn warning_count(ctx: Ctx) -> usize {
     var total: usize = 0;
     for (item in ctx.diags) {
         if (item.severity == "warning") {
+            total += 1;
+        }
+    }
+    return total;
+}
+
+pub fn note_count(ctx: Ctx) -> usize {
+    var total: usize = 0;
+    for (item in ctx.diags) {
+        if (item.severity == "note") {
             total += 1;
         }
     }

@@ -59,6 +59,7 @@ class Formatter:
     # -- public -------------------------------------------------------
     def format_program(self, program: ast.Program) -> str:
         out: list[str] = []
+        self._emit_leading(program.span.start, 0, out)
         out.append("module " + ".".join(program.module_path) + ";")
         out.append("")
 
@@ -138,11 +139,13 @@ class Formatter:
         elif isinstance(item, ast.StructDecl):
             lines.append(pad + f"{prefix}struct {item.name}{self._format_type_params(item.type_params)} {{")
             for field in item.fields:
+                self._emit_leading(field.span.start, indent + 4, lines)
                 fprefix = "pub " if field.pub else ""
                 lines.append(
                     " " * (indent + 4)
                     + f"{fprefix}{field.name}: {self._format_type(field.ty)},"
                 )
+                self._take_trailing(field.span, lines)
             if item.invariant is not None:
                 lines.append(
                     " " * (indent + 4)
@@ -588,7 +591,7 @@ class Formatter:
                 head = f"{move}||"
             body = self._expr(expr.body, indent)
             if isinstance(expr.body, ast.BlockExpr):
-                return head + " " + body
+                return head + " " + body.lstrip()
             return head + " " + body
         return "/* expr */"
 

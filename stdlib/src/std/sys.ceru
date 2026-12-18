@@ -1,0 +1,63 @@
+module std.sys;
+
+// Capability-aware wrappers for low-level system services.  No ambient OS
+// authority exists; each function requires the explicit capability value.
+pub fn args_values(args: Args) -> [Text] {
+    return args.values();
+}
+
+pub fn env_get(env: Env, key: Text) -> Option[Text] {
+    return env.get(key);
+}
+
+pub fn env_scope(env: Env, keys: [Text]) -> Env {
+    return env.scope(keys);
+}
+
+pub fn fs_read_text(fs: Fs, path: Text) -> Result[Text, IoError] {
+    return fs.read_text(path);
+}
+
+pub fn fs_write_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
+    return fs.write_text(path, value);
+}
+
+pub fn fs_scope(fs: Fs, root: Text) -> Result[Fs, IoError] {
+    return fs.scope(root);
+}
+
+pub fn clock_now(clock: Clock) -> Instant {
+    return clock.now();
+}
+
+pub fn clock_sleep(clock: Clock, duration: Duration) {
+    clock.sleep(duration);
+}
+
+pub fn random_u64(rng: Rng) -> u64 {
+    return rng.next_u64();
+}
+
+pub fn random_fill(rng: Rng, bytes: inout [u8]) {
+    rng.fill(bytes);
+}
+
+pub fn stdin_line(stdin: Stdin) -> Result[Text, IoError] {
+    return stdin.read_line();
+}
+
+pub fn stdin_all(stdin: Stdin) -> Result[Bytes, IoError] {
+    return stdin.read_all();
+}
+
+pub fn net_scope(net: Net, host: Text, port: u16) -> Result[Net, NetError] {
+    return net.scope(host, port);
+}
+
+pub fn proc_scope(proc: Proc, programs: [Text]) -> Proc {
+    return proc.scope(programs);
+}
+
+pub fn proc_run(proc: Proc, program: Text, args: [Text]) -> Result[Output, ProcError] {
+    return proc.run(program, args);
+}

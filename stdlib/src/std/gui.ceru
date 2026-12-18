@@ -489,11 +489,7 @@ pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
     let iend_end = out.len();
     let iend_crc = crc_range(out, iend_start, iend_end, table);
     push_be32(inout out, iend_crc);
-    let payload = match (Text.from_utf8(out)) {
-        Ok(value) => value,
-        Err(_) => "",
-    };
-    return match (fs.write_text(path, payload)) {
+    return match (fs.write_text(path, out)) {
         Ok(_) => true,
         Err(_) => false,
     };

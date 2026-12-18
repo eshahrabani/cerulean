@@ -1,15 +1,17 @@
 module libc_getpid;
 
 foreign "c" host {
-    link "/usr/lib/x86_64-linux-gnu/libc.so.6";
+    link "libc.so.6";
     pub fn getpid() -> i32;
 }
 
 fn main(_caps: Caps) {
-    let pid = host.getpid();
-    if (pid > 0) {
-        print("pid-ok");
-    } else {
-        print("pid-bad");
+    unsafe "libc getpid is a declared host ABI symbol" {
+        let pid = host.getpid();
+        if (pid > 0) {
+            print("pid-ok");
+        } else {
+            print("pid-bad");
+        }
     }
 }

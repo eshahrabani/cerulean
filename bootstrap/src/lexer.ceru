@@ -33,7 +33,7 @@ fn byte_at(lx: Lexer, index: usize) -> u8 {
 
 fn bump(lx: inout Lexer) {
     let value = byte_at(lx, lx.pos);
-    if (value == 10) {
+    if (value == 10 || (value == 13 && byte_at(lx, lx.pos + 1) != 10)) {
         lx.line += 1;
         lx.col = 1;
     } else {
@@ -246,19 +246,13 @@ fn op_char(a: u8) -> Text {
     if (a == 64) {
         return "@";
     }
-    if (a == 36) {
-        return "$";
-    }
-    if (a == 126) {
-        return "~";
-    }
     return "";
 }
 
 fn scan_line_comment(lx: inout Lexer) {
     bump(inout lx);
     bump(inout lx);
-    while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+    while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10 && byte_at(lx, lx.pos) != 13) {
         bump(inout lx);
     }
 }
@@ -298,7 +292,143 @@ fn scan_ident(lx: inout Lexer) {
     }
 }
 
-fn scan_number(lx: inout Lexer) {
+fn is_int_literal_suffix(value: Text) -> bool {
+    return value == "" || value == "i8" || value == "i16" || value == "i32" || value == "i64" || value == "u8" || value == "u16" || value == "u32" || value == "u64" || value == "isize" || value == "usize";
+}
+
+fn is_float_literal_suffix(value: Text) -> bool {
+    return value == "" || value == "f32" || value == "f64";
+}
+
+fn valid_number_token(raw: Text) -> bool {
+    let bytes = raw.bytes();
+    if (bytes.len() == 0) {
+        return false;
+    }
+    var i: usize = 0;
+    if (bytes.len() >= 2 && (bytes.get(0) ?? 0) == 48u8) {
+        let b1 = bytes.get(1) ?? 0;
+        if (b1 == 120u8 || b1 == 88u8 || b1 == 98u8 || b1 == 66u8 || b1 == 111u8 || b1 == 79u8) {
+            var base: usize = 16;
+            if (b1 == 98u8 || b1 == 66u8) {
+                base = 2;
+            } else if (b1 == 111u8 || b1 == 79u8) {
+                base = 8;
+            }
+            i = 2;
+            var digits: usize = 0;
+            var prev_under = false;
+            while (i < bytes.len()) {
+                let c = bytes.get(i) ?? 0;
+                if (c == 95u8) {
+                    if (digits == 0 || prev_under) {
+                        return false;
+                    }
+                    prev_under = true;
+                    i += 1;
+                    continue;
+                }
+                var val: i64 = -1;
+                if (c >= 48u8 && c <= 57u8) {
+                    val = (((c as? i64) ?? 0) - 48);
+                } else if (c >= 65u8 && c <= 70u8) {
+                    val = ((c as? i64) ?? 0) - 55;
+                } else if (c >= 97u8 && c <= 102u8) {
+                    val = ((c as? i64) ?? 0) - 87;
+                }
+                if (val < 0 || val >= ((base as? i64) ?? 0)) {
+                    break;
+                }
+                digits += 1;
+                prev_under = false;
+                i += 1;
+            }
+            if (digits == 0 || prev_under) {
+                return false;
+            }
+            let suffix = slice_text(raw, i, bytes.len());
+            return is_int_literal_suffix(suffix);
+        }
+    }
+    var digits: usize = 0;
+    var prev_under = false;
+    while (i < bytes.len()) {
+        let c = bytes.get(i) ?? 0;
+        if (c == 95u8) {
+            if (digits == 0 || prev_under) {
+                return false;
+            }
+            prev_under = true;
+            i += 1;
+            continue;
+        }
+        if (c >= 48u8 && c <= 57u8) {
+            digits += 1;
+            prev_under = false;
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if (digits == 0 || prev_under) {
+        return false;
+    }
+    var is_float = false;
+    if (i < bytes.len() && (bytes.get(i) ?? 0) == 46u8) {
+        is_float = true;
+        i += 1;
+        var frac_digits: usize = 0;
+        prev_under = false;
+        while (i < bytes.len()) {
+            let c = bytes.get(i) ?? 0;
+            if (c == 95u8) {
+                if (frac_digits == 0 || prev_under) {
+                    return false;
+                }
+                prev_under = true;
+                i += 1;
+                continue;
+            }
+            if (c >= 48u8 && c <= 57u8) {
+                frac_digits += 1;
+                prev_under = false;
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        if (frac_digits == 0 || prev_under) {
+            return false;
+        }
+    }
+    if (i < bytes.len() && ((bytes.get(i) ?? 0) == 101u8 || (bytes.get(i) ?? 0) == 69u8)) {
+        is_float = true;
+        i += 1;
+        if (i < bytes.len() && ((bytes.get(i) ?? 0) == 43u8 || (bytes.get(i) ?? 0) == 45u8)) {
+            i += 1;
+        }
+        var exp_digits: usize = 0;
+        while (i < bytes.len()) {
+            let c = bytes.get(i) ?? 0;
+            if (c >= 48u8 && c <= 57u8) {
+                exp_digits += 1;
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if (exp_digits == 0) {
+            return false;
+        }
+    }
+    let suffix = slice_text(raw, i, bytes.len());
+    if (is_float) {
+        return is_float_literal_suffix(suffix);
+    }
+    return is_int_literal_suffix(suffix);
+}
+
+fn scan_number(lx: inout Lexer, ctx: inout diag.Ctx) {
     let start = lx.pos;
     let line = lx.line;
     let col = lx.col;
@@ -355,6 +485,10 @@ fn scan_number(lx: inout Lexer) {
     while (lx.pos < lx.bytes.len() && is_alnum(byte_at(lx, lx.pos))) {
         bump(inout lx);
     }
+    let raw_value = slice_text(lx.source, start, lx.pos);
+    if (!valid_number_token(raw_value)) {
+        diag.error(inout ctx, "E0004", f"invalid numeric literal `{raw_value}`", lx.file, start, lx.pos, line, col);
+    }
     if (is_float) {
         let end = lx.pos;
         token(inout lx, "float", start, end, line, col);
@@ -362,6 +496,187 @@ fn scan_number(lx: inout Lexer) {
         let end = lx.pos;
         token(inout lx, "int", start, end, line, col);
     }
+}
+
+fn hex_val(value: u8) -> i64 {
+    if (value >= 48 && value <= 57) {
+        return (value as i64) - 48;
+    }
+    if (value >= 65 && value <= 70) {
+        return (value as i64) - 55;
+    }
+    if (value >= 97 && value <= 102) {
+        return (value as i64) - 87;
+    }
+    return -1;
+}
+
+fn scan_escape(lx: inout Lexer, ctx: inout diag.Ctx, allow_quote: bool) {
+    let esc_start = lx.pos;
+    let esc_line = lx.line;
+    let esc_col = lx.col;
+    bump(inout lx);
+    if (lx.pos >= lx.bytes.len()) {
+        return;
+    }
+    let code = byte_at(lx, lx.pos);
+    if (code == 117) {
+        bump(inout lx);
+        if (byte_at(lx, lx.pos) != 123) {
+            diag.error(inout ctx, "E0004", "invalid unicode escape", lx.file, esc_start, lx.pos, esc_line, esc_col);
+            return;
+        }
+        bump(inout lx);
+        var digits: usize = 0;
+        var code_value: u64 = 0;
+        while (lx.pos < lx.bytes.len() && hex_val(byte_at(lx, lx.pos)) >= 0) {
+            let hv = hex_val(byte_at(lx, lx.pos));
+            code_value = code_value * 16 + ((hv as? u64) ?? 0u64);
+            bump(inout lx);
+            digits += 1;
+        }
+        if (digits == 0 || digits > 6 || byte_at(lx, lx.pos) != 125) {
+            diag.error(inout ctx, "E0004", "invalid unicode escape", lx.file, esc_start, lx.pos, esc_line, esc_col);
+            return;
+        }
+        bump(inout lx);
+        if (code_value > 0x10FFFFu64 || (code_value >= 0xD800u64 && code_value <= 0xDFFFu64)) {
+            diag.error(inout ctx, "E0004", "invalid unicode scalar value", lx.file, esc_start, lx.pos, esc_line, esc_col);
+        }
+        return;
+    }
+    bump(inout lx);
+    if (code == 110 || code == 116 || code == 114 || code == 92 || code == 34 || code == 48) {
+        return;
+    }
+    if (code == 39 && allow_quote) {
+        return;
+    }
+    diag.error(inout ctx, "E0004", "invalid escape sequence", lx.file, esc_start, lx.pos, esc_line, esc_col);
+}
+
+fn recover_to_quote(lx: inout Lexer, quote: u8) {
+    let scan_start = lx.pos;
+    var i = scan_start;
+    var skipped_newline = false;
+    while (i < lx.bytes.len()) {
+        let value = byte_at(lx, i);
+        if (value == quote) {
+            while (lx.pos <= i) {
+                bump(inout lx);
+            }
+            return;
+        }
+        if (value == 10 || value == 13) {
+            if (skipped_newline) {
+                break;
+            }
+            skipped_newline = true;
+            i += 1;
+            if (value == 13 && byte_at(lx, i) == 10) {
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn scan_raw_string(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    bump(inout lx);
+    var out = Bytes.new();
+    var closed = false;
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        if (value == 34) {
+            bump(inout lx);
+            closed = true;
+            break;
+        }
+        if (value == 13) {
+            bump(inout lx);
+            if (byte_at(lx, lx.pos) == 10) {
+                bump(inout lx);
+            }
+            out.push(10);
+            continue;
+        }
+        out.push(value);
+        bump(inout lx);
+    }
+    if (!closed) {
+        diag.error(inout ctx, "E0004", "unterminated raw string literal", lx.file, start, lx.pos, line, col);
+        lx.toks.push(Token { kind: "rawstr", text: "", line: line, col: col, start: start, end: lx.pos });
+        return;
+    }
+    let body = match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+    lx.toks.push(Token { kind: "rawstr", text: body, line: line, col: col, start: start, end: lx.pos });
+}
+
+fn scan_byte_string(lx: inout Lexer, ctx: inout diag.Ctx) {
+    let start = lx.pos;
+    let line = lx.line;
+    let col = lx.col;
+    bump(inout lx);
+    bump(inout lx);
+    let body_start = lx.pos;
+    var bad = false;
+    while (lx.pos < lx.bytes.len()) {
+        let value = byte_at(lx, lx.pos);
+        if (value == 34) {
+            let body_end = lx.pos;
+            bump(inout lx);
+            let raw = slice_text(lx.source, body_start, body_end);
+            lx.toks.push(Token { kind: "bstr", text: raw, line: line, col: col, start: start, end: lx.pos });
+            return;
+        }
+        if (value == 10 || value == 13) {
+            break;
+        }
+        if (value == 92) {
+            let esc_start = lx.pos;
+            let esc_line = lx.line;
+            let esc_col = lx.col;
+            bump(inout lx);
+            if (lx.pos >= lx.bytes.len() || byte_at(lx, lx.pos) != 120) {
+                if (!bad) {
+                    diag.error(inout ctx, "E0004", "invalid byte string escape", lx.file, esc_start, lx.pos, esc_line, esc_col);
+                }
+                bad = true;
+                continue;
+            }
+            bump(inout lx);
+            if (hex_val(byte_at(lx, lx.pos)) < 0 || hex_val(byte_at(lx, lx.pos + 1)) < 0) {
+                if (!bad) {
+                    diag.error(inout ctx, "E0004", "invalid hex escape in byte string", lx.file, esc_start, lx.pos, esc_line, esc_col);
+                }
+                bad = true;
+                continue;
+            }
+            bump(inout lx);
+            bump(inout lx);
+            continue;
+        }
+        if (value >= 128) {
+            if (!bad) {
+                diag.error(inout ctx, "E0004", "byte string contains non-ASCII byte", lx.file, lx.pos, lx.pos + 1, lx.line, lx.col);
+            }
+            bad = true;
+        }
+        bump(inout lx);
+    }
+    if (!bad) {
+        diag.error(inout ctx, "E0004", "unterminated byte string literal", lx.file, start, lx.pos, line, col);
+    }
+    recover_to_quote(inout lx, 34);
+    lx.toks.push(Token { kind: "bstr", text: "", line: line, col: col, start: start, end: lx.pos });
 }
 
 fn scan_string(lx: inout Lexer, ctx: inout diag.Ctx) {
@@ -379,19 +694,18 @@ fn scan_string(lx: inout Lexer, ctx: inout diag.Ctx) {
             lx.toks.push(Token { kind: "str", text: raw, line: line, col: col, start: start, end: lx.pos });
             return;
         }
-        if (value == 10) {
+        if (value == 10 || value == 13) {
             break;
         }
         if (value == 92) {
-            bump(inout lx);
-            if (lx.pos < lx.bytes.len()) {
-                bump(inout lx);
-            }
+            scan_escape(inout lx, inout ctx, false);
             continue;
         }
         bump(inout lx);
     }
     diag.error(inout ctx, "E0004", "unterminated string literal", lx.file, start, lx.pos, line, col);
+    recover_to_quote(inout lx, 34);
+    lx.toks.push(Token { kind: "str", text: "", line: line, col: col, start: start, end: lx.pos });
 }
 
 fn scan_char(lx: inout Lexer, ctx: inout diag.Ctx) {
@@ -406,22 +720,134 @@ fn scan_char(lx: inout Lexer, ctx: inout diag.Ctx) {
             let body_end = lx.pos;
             bump(inout lx);
             let raw = slice_text(lx.source, body_start, body_end);
+            if (!valid_char_body(raw)) {
+                diag.error(inout ctx, "E0004", "invalid character literal", lx.file, start, lx.pos, line, col);
+            }
             lx.toks.push(Token { kind: "char", text: raw, line: line, col: col, start: start, end: lx.pos });
             return;
         }
-        if (value == 10) {
+        if (value == 10 || value == 13) {
             break;
         }
         if (value == 92) {
-            bump(inout lx);
-            if (lx.pos < lx.bytes.len()) {
-                bump(inout lx);
-            }
+            scan_escape(inout lx, inout ctx, true);
             continue;
         }
         bump(inout lx);
     }
     diag.error(inout ctx, "E0004", "unterminated character literal", lx.file, start, lx.pos, line, col);
+    recover_to_quote(inout lx, 39);
+    lx.toks.push(Token { kind: "char", text: "a", line: line, col: col, start: start, end: lx.pos });
+}
+
+fn valid_char_body(raw: Text) -> bool {
+    let bytes = raw.bytes();
+    if (bytes.len() == 0) {
+        return false;
+    }
+    let first = bytes.get(0) ?? 0;
+    if (first == 92u8) {
+        if (bytes.len() >= 4 && (bytes.get(1) ?? 0) == 117u8 && (bytes.get(2) ?? 0) == 123u8) {
+            var close_at: i64 = -1;
+            var i: usize = 3;
+            while (i < bytes.len()) {
+                if ((bytes.get(i) ?? 0) == 125u8) {
+                    close_at = i as? i64 ?? -1;
+                    break;
+                }
+                i += 1;
+            }
+            if (close_at < 0) {
+                return false;
+            }
+            let closing = close_at as? usize ?? 0;
+            return closing == bytes.len() - 1;
+        }
+        return bytes.len() == 2;
+    }
+    if (first < 128u8) {
+        return bytes.len() == 1;
+    }
+    var width: usize = 0;
+    if (first >= 240u8) {
+        width = 4;
+    } else if (first >= 224u8) {
+        width = 3;
+    } else if (first >= 192u8) {
+        width = 2;
+    } else {
+        return false;
+    }
+    if (bytes.len() != width) {
+        return false;
+    }
+    var i: usize = 1;
+    while (i < bytes.len()) {
+        let cont = bytes.get(i) ?? 0;
+        if (cont < 128u8 || cont > 191u8) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn utf8_sequence_width(data: Bytes, index: usize) -> usize {
+    let c = data.get(index) ?? 0;
+    if (c < 128u8) {
+        return 1;
+    }
+    var width: usize = 0;
+    if (c >= 194u8 && c <= 223u8) {
+        width = 2;
+    } else if (c >= 224u8 && c <= 239u8) {
+        width = 3;
+    } else if (c >= 240u8 && c <= 244u8) {
+        width = 4;
+    } else {
+        return 0;
+    }
+    if (index + width > data.len()) {
+        return 0;
+    }
+    var i: usize = 1;
+    while (i < width) {
+        let cont = data.get(index + i) ?? 0;
+        if (cont < 128u8 || cont > 191u8) {
+            return 0;
+        }
+        i += 1;
+    }
+    let b1 = data.get(index + 1) ?? 0;
+    if (width == 3) {
+        if (c == 224u8 && b1 < 160u8) {
+            return 0;
+        }
+        if (c == 237u8 && b1 > 159u8) {
+            return 0;
+        }
+    }
+    if (width == 4) {
+        if (c == 240u8 && b1 < 144u8) {
+            return 0;
+        }
+        if (c == 244u8 && b1 > 143u8) {
+            return 0;
+        }
+    }
+    return width;
+}
+
+fn first_invalid_utf8(data: Bytes) -> usize {
+    var i: usize = 0;
+    while (i < data.len()) {
+        let width = utf8_sequence_width(data, i);
+        if (width == 0) {
+            return i;
+        }
+        i += width;
+    }
+    return data.len();
 }
 
 fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
@@ -437,6 +863,9 @@ fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
     while (lx.pos < lx.bytes.len()) {
         let value = byte_at(lx, lx.pos);
         let next = byte_at(lx, lx.pos + 1);
+        if (value == 10 || value == 13) {
+            break;
+        }
         if (in_string) {
             if (escaped) {
                 escaped = false;
@@ -456,10 +885,7 @@ fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
             return;
         }
         if (value == 92 && depth == 0) {
-            bump(inout lx);
-            if (lx.pos < lx.bytes.len()) {
-                bump(inout lx);
-            }
+            scan_escape(inout lx, inout ctx, false);
             continue;
         }
         if (value == 123) {
@@ -489,12 +915,11 @@ fn scan_fstring(lx: inout Lexer, ctx: inout diag.Ctx) {
             bump(inout lx);
             continue;
         }
-        if (value == 10) {
-            break;
-        }
         bump(inout lx);
     }
     diag.error(inout ctx, "E0004", "unterminated interpolated string", lx.file, start, lx.pos, line, col);
+    recover_to_quote(inout lx, 34);
+    lx.toks.push(Token { kind: "fstr", text: "", line: line, col: col, start: start, end: lx.pos });
 }
 
 fn scan_op(lx: inout Lexer) -> bool {
@@ -552,6 +977,9 @@ fn code_header_lang(lx: Lexer) -> Text {
         if (c == 10 || c == 13) {
             break;
         }
+        if (c == 32 || c == 9) {
+            break;
+        }
         if (!(is_alpha(c) || c == 43)) {
             return "";
         }
@@ -560,13 +988,14 @@ fn code_header_lang(lx: Lexer) -> Text {
     if (i == lang_start) {
         return "";
     }
+    let lang_end = i;
     while (byte_at(lx, i) == 32 || byte_at(lx, i) == 9 || byte_at(lx, i) == 13) {
         i += 1;
     }
     if (byte_at(lx, i) != 10) {
         return "";
     }
-    return slice_text(lx.source, lang_start, i);
+    return slice_text(lx.source, lang_start, lang_end);
 }
 
 fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
@@ -576,6 +1005,17 @@ fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
     let lang = code_header_lang(lx);
     if (lang == "") {
         return false;
+    }
+    if (lang != "C" && lang != "C++" && lang != "Rust" && lang != "Asm") {
+        let tag_end = lx.pos + 4 + lang.len();
+        diag.error(inout ctx, "E0005", f"unsupported raw code language tag `{lang}`", lx.file, start, tag_end, line, col);
+        while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
+            bump(inout lx);
+        }
+        if (lx.pos < lx.bytes.len()) {
+            bump(inout lx);
+        }
+        return true;
     }
     while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
         bump(inout lx);
@@ -604,12 +1044,17 @@ fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
                     j += 1;
                 }
                 var candidate = slice_text(lx.source, candidate_start, j);
-                while (candidate.ends_with("\r")) {
+                while (candidate.ends_with("\r") || candidate.ends_with(" ") || candidate.ends_with("\t")) {
                     candidate = slice_text(candidate, 0, candidate.len() - 1);
                 }
                 if (candidate == lang) {
                     body_end = line_start;
-                    while (body_end > body_start && (byte_at(lx, body_end - 1) == 10 || byte_at(lx, body_end - 1) == 13)) {
+                    if (body_end > body_start && byte_at(lx, body_end - 1) == 10) {
+                        body_end -= 1;
+                        if (body_end > body_start && byte_at(lx, body_end - 1) == 13) {
+                            body_end -= 1;
+                        }
+                    } else if (body_end > body_start && byte_at(lx, body_end - 1) == 13) {
                         body_end -= 1;
                     }
                     while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) != 10) {
@@ -631,7 +1076,7 @@ fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
         }
     }
     if (!found) {
-        diag.error(inout ctx, "E0004", f"unterminated `code {lang}` block", lx.file, start, lx.pos, line, col);
+        diag.error(inout ctx, "E0005", f"missing or mismatched `end {lang}` terminator", lx.file, start, lx.pos, line, col);
         return true;
     }
     let body = slice_text(lx.source, body_start, body_end);
@@ -641,6 +1086,25 @@ fn scan_code_block(lx: inout Lexer, ctx: inout diag.Ctx) -> bool {
 
 pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
     var lx = Lexer { source: source, bytes: source.bytes(), pos: 0, line: 1, col: 1, toks: List.new(), file: file };
+    let source_bytes = source.bytes();
+    let invalid_at = first_invalid_utf8(source_bytes);
+    if (invalid_at < source_bytes.len()) {
+        var bad_line: usize = 1;
+        var bad_col: usize = 1;
+        var scan: usize = 0;
+        while (scan < invalid_at) {
+            if ((source_bytes.get(scan) ?? 0) == 10u8) {
+                bad_line += 1;
+                bad_col = 1;
+            } else {
+                bad_col += 1;
+            }
+            scan += 1;
+        }
+        diag.error(inout ctx, "E0006", "invalid UTF-8 source", file, invalid_at, invalid_at + 1, bad_line, bad_col);
+        lx.toks.push(Token { kind: "eof", text: "", line: bad_line, col: bad_col, start: invalid_at, end: invalid_at });
+        return lx.toks;
+    }
     while (lx.pos < lx.bytes.len()) {
         let value = byte_at(lx, lx.pos);
         if (is_space(value)) {
@@ -656,6 +1120,14 @@ pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
             scan_block_comment(inout lx, inout ctx);
             continue;
         }
+        if (value == 114 && next == 34) {
+            scan_raw_string(inout lx, inout ctx);
+            continue;
+        }
+        if (value == 98 && next == 34) {
+            scan_byte_string(inout lx, inout ctx);
+            continue;
+        }
         if (value == 34) {
             scan_string(inout lx, inout ctx);
             continue;
@@ -669,7 +1141,7 @@ pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
             continue;
         }
         if (is_digit(value)) {
-            scan_number(inout lx);
+            scan_number(inout lx, inout ctx);
             continue;
         }
         if (value == 99 && code_header_lang(lx) != "") {
@@ -686,8 +1158,15 @@ pub fn tokenize(source: Text, file: Text, ctx: inout diag.Ctx) -> List[Token] {
         let start = lx.pos;
         let line = lx.line;
         let col = lx.col;
-        diag.error(inout ctx, "E0001", "unexpected character in source", lx.file, start, lx.pos, line, col);
         bump(inout lx);
+        if (value >= 128) {
+            while (lx.pos < lx.bytes.len() && byte_at(lx, lx.pos) >= 128) {
+                bump(inout lx);
+            }
+            diag.error(inout ctx, "E0006", "invalid UTF-8 or non-ASCII identifier", lx.file, start, lx.pos, line, col);
+        } else {
+            diag.error(inout ctx, "E0001", "unexpected character in source", lx.file, start, lx.pos, line, col);
+        }
     }
     let line = lx.line;
     let col = lx.col;

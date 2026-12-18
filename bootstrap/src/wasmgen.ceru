@@ -1,0 +1,1645 @@
+module wasmgen;
+
+// Portable WebAssembly backend for the checked primitive/control-flow subset.
+// Emits a self-contained WASM binary with env.ceru_print* imports, linear
+// memory with a data segment for string literals, and the program entry point.
+import ast;
+import sha256;
+import std.text;
+
+const W_I32: i32 = 127;
+const W_I64: i32 = 126;
+const W_F32: i32 = 125;
+const W_F64: i32 = 124;
+const W_VOID: i32 = 0;
+
+pub struct WasmOutput {
+    pub binary: Bytes,
+    pub artifact_hash: Text,
+    pub exports: List[Text],
+    pub imports: List[Text],
+    pub wasm_bytes: usize,
+}
+
+struct WType {
+    pub params: List[i32],
+    pub results: List[i32],
+}
+
+struct WFunc {
+    pub name: Text,
+    pub export_name: Text,
+    pub params: List[i32],
+    pub param_names: List[Text],
+    pub param_src_types: List[Text],
+    pub ret: i32,
+    pub ret_src_type: Text,
+    pub local_names: List[Text],
+    pub local_types: List[i32],
+    pub body: List[ast.St],
+    pub type_index: usize,
+    pub index: usize,
+    pub is_wrapper: bool,
+    pub wrapper_target: usize,
+    pub ignore_result_return: bool,
+}
+
+struct StrRef {
+    pub off: usize,
+    pub len: usize,
+}
+
+struct DataStore {
+    pub data: Bytes,
+    pub keys: List[Text],
+    pub offs: List[usize],
+    pub lens: List[usize],
+}
+
+fn empty_wfunc() -> WFunc {
+    return WFunc {
+        name: "",
+        export_name: "",
+        params: List.new(),
+        param_names: List.new(),
+        param_src_types: List.new(),
+        ret: W_VOID,
+        ret_src_type: "",
+        local_names: List.new(),
+        local_types: List.new(),
+        body: List.new(),
+        type_index: 0,
+        index: 0,
+        is_wrapper: false,
+        wrapper_target: 0,
+        ignore_result_return: false,
+    };
+}
+
+fn emit_byte(out: inout Bytes, value: i32) {
+    out.push(value as? u8 ?? 0u8);
+}
+
+fn append_bytes(dst: inout Bytes, src: Bytes) {
+    for (item in src) {
+        dst.push(item);
+    }
+}
+
+fn uleb(out: inout Bytes, value: usize) {
+    var current = value;
+    if (current == 0) {
+        out.push(0u8);
+        return;
+    }
+    while (current > 0) {
+        let low = (current & 127) as? u8 ?? 0u8;
+        current = current >> 7;
+        if (current > 0) {
+            out.push(low | 128u8);
+        } else {
+            out.push(low);
+        }
+    }
+}
+
+fn sleb(out: inout Bytes, value: i64) {
+    var current = value;
+    var more = true;
+    while (more) {
+        let low = (current & 127) as? u8 ?? 0u8;
+        current = current >> 7;
+        let sign = (low & 64u8) != 0u8;
+        if ((current == 0 && !sign) || (current == -1 && sign)) {
+            out.push(low);
+            more = false;
+        } else {
+            out.push(low | 128u8);
+        }
+    }
+}
+
+fn wrap_body(body: Bytes) -> Bytes {
+    var out = Bytes.new();
+    uleb(inout out, body.len());
+    append_bytes(inout out, body);
+    return out;
+}
+
+fn vec_bytes(items: List[Bytes]) -> Bytes {
+    var out = Bytes.new();
+    uleb(inout out, items.len());
+    for (item in items) {
+        append_bytes(inout out, item);
+    }
+    return out;
+}
+
+fn name_bytes(value: Text) -> Bytes {
+    var out = Bytes.new();
+    let raw = value.bytes();
+    uleb(inout out, raw.len());
+    append_bytes(inout out, raw);
+    return out;
+}
+
+fn section(id: i32, payload: Bytes) -> Bytes {
+    var out = Bytes.new();
+    emit_byte(inout out, id);
+    uleb(inout out, payload.len());
+    append_bytes(inout out, payload);
+    return out;
+}
+
+fn same_i32_list(left: List[i32], right: List[i32]) -> bool {
+    if (left.len() != right.len()) {
+        return false;
+    }
+    var i: usize = 0;
+    while (i < left.len()) {
+        if ((left.get(i) ?? 0) != (right.get(i) ?? 0)) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn intern_type(types: inout List[WType], params: List[i32], results: List[i32]) -> usize {
+    var i: usize = 0;
+    while (i < types.len()) {
+        let item = types.get(i) ?? WType { params: List.new(), results: List.new() };
+        if (same_i32_list(item.params, params) && same_i32_list(item.results, results)) {
+            return i;
+        }
+        i += 1;
+    }
+    types.push(WType { params: params, results: results });
+    return types.len() - 1;
+}
+
+fn new_data_store() -> DataStore {
+    return DataStore { data: Bytes.new(), keys: List.new(), offs: List.new(), lens: List.new() };
+}
+
+fn intern_string(ds: inout DataStore, value: Text) -> StrRef {
+    var i: usize = 0;
+    while (i < ds.keys.len()) {
+        if ((ds.keys.get(i) ?? "") == value) {
+            return StrRef { off: ds.offs.get(i) ?? 0, len: ds.lens.get(i) ?? 0 };
+        }
+        i += 1;
+    }
+    let raw = value.bytes();
+    let off = 1024 + ds.data.len();
+    for (item in raw) {
+        ds.data.push(item);
+    }
+    ds.keys.push(value);
+    ds.offs.push(off);
+    ds.lens.push(raw.len());
+    return StrRef { off: off, len: raw.len() };
+}
+
+fn decode_text(raw: Text) -> Text {
+    let data = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 92u8 && i + 1 < data.len()) {
+            let next = data.get(i + 1) ?? 0;
+            if (next == 110u8) {
+                out.push(10u8);
+                i += 2;
+                continue;
+            }
+            if (next == 116u8) {
+                out.push(9u8);
+                i += 2;
+                continue;
+            }
+            if (next == 114u8) {
+                out.push(13u8);
+                i += 2;
+                continue;
+            }
+            if (next == 48u8) {
+                out.push(0u8);
+                i += 2;
+                continue;
+            }
+            if (next == 92u8) {
+                out.push(92u8);
+                i += 2;
+                continue;
+            }
+            if (next == 34u8) {
+                out.push(34u8);
+                i += 2;
+                continue;
+            }
+            if (next == 39u8) {
+                out.push(39u8);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn map_type(ty_text: Text) -> i32 {
+    let ty = text.trim(ty_text);
+    if (ty == "" || ty == "()") {
+        return W_VOID;
+    }
+    if (ty == "Caps" || ty == "Text") {
+        return W_I32;
+    }
+    if (ty == "bool" || ty == "char" || ty == "i8" || ty == "i16" || ty == "i32" || ty == "u8" || ty == "u16" || ty == "u32") {
+        return W_I32;
+    }
+    if (ty == "i64" || ty == "u64" || ty == "isize" || ty == "usize") {
+        return W_I64;
+    }
+    if (ty == "f32") {
+        return W_F32;
+    }
+    if (ty == "f64" || ty == "float") {
+        return W_F64;
+    }
+    return -1;
+}
+
+fn int_suffix_wasm(raw: Text) -> i32 {
+    if (raw.ends_with("i64") || raw.ends_with("u64") || raw.ends_with("isize") || raw.ends_with("usize")) {
+        return W_I64;
+    }
+    if (raw.ends_with("i8") || raw.ends_with("i16") || raw.ends_with("i32") || raw.ends_with("u8") || raw.ends_with("u16") || raw.ends_with("u32")) {
+        return W_I32;
+    }
+    return 0;
+}
+
+fn is_untyped_int(e: ast.Ex) -> bool {
+    return e.kind == "int" && int_suffix_wasm(e.text) == 0;
+}
+
+fn find_func(fns: List[WFunc], name: Text) -> WFunc {
+    var i: usize = 0;
+    while (i < fns.len()) {
+        let item = fns.get(i) ?? empty_wfunc();
+        if (!item.is_wrapper && item.export_name == name) {
+            return item;
+        }
+        i += 1;
+    }
+    return empty_wfunc();
+}
+
+fn find_func_index(fns: List[WFunc], name: Text) -> i64 {
+    var i: usize = 0;
+    while (i < fns.len()) {
+        let item = fns.get(i) ?? empty_wfunc();
+        if (!item.is_wrapper && item.export_name == name) {
+            return i as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn local_index(f: WFunc, name: Text) -> i64 {
+    var i: usize = 0;
+    while (i < f.param_names.len()) {
+        if ((f.param_names.get(i) ?? "") == name) {
+            return i as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < f.local_names.len()) {
+        if ((f.local_names.get(i) ?? "") == name) {
+            return (f.param_names.len() + i) as? i64 ?? -1;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn local_type(f: WFunc, name: Text) -> i32 {
+    var i: usize = 0;
+    while (i < f.param_names.len()) {
+        if ((f.param_names.get(i) ?? "") == name) {
+            return f.params.get(i) ?? W_I32;
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < f.local_names.len()) {
+        if ((f.local_names.get(i) ?? "") == name) {
+            return f.local_types.get(i) ?? W_I32;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn scope_type(pnames: List[Text], ptypes: List[i32], lnames: List[Text], ltypes: List[i32], name: Text) -> i32 {
+    var i: usize = 0;
+    while (i < pnames.len()) {
+        if ((pnames.get(i) ?? "") == name) {
+            return ptypes.get(i) ?? W_I32;
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < lnames.len()) {
+        if ((lnames.get(i) ?? "") == name) {
+            return ltypes.get(i) ?? W_I32;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn block_tail_type(block_expr: ast.Ex, pnames: List[Text], ptypes: List[i32], lnames: List[Text], ltypes: List[i32], fns: List[WFunc]) -> i32 {
+    if (block_expr.kind == "if") {
+        return expr_type_infer(block_expr, pnames, ptypes, lnames, ltypes, fns, 0);
+    }
+    if (block_expr.kind != "block") {
+        return 0;
+    }
+    var i = block_expr.stmts.len();
+    if (i == 0) {
+        return 0;
+    }
+    let last = block_expr.stmts.get(i - 1) ?? ast.new_st("expr", 0, 0, 0, 0);
+    if (last.kind == "tail") {
+        return expr_type_infer(last.target, pnames, ptypes, lnames, ltypes, fns, 0);
+    }
+    return 0;
+}
+
+fn expr_type_infer(e: ast.Ex, pnames: List[Text], ptypes: List[i32], lnames: List[Text], ltypes: List[i32], fns: List[WFunc], expected: i32) -> i32 {
+    if (e.kind == "unit") {
+        return W_VOID;
+    }
+    if (e.kind == "int") {
+        let explicit = int_suffix_wasm(e.text);
+        if (explicit != 0) {
+            return explicit;
+        }
+        if (expected == W_I64) {
+            return W_I64;
+        }
+        return W_I32;
+    }
+    if (e.kind == "float") {
+        if (e.text.ends_with("f32")) {
+            return W_F32;
+        }
+        if (expected == W_F32) {
+            return W_F32;
+        }
+        return W_F64;
+    }
+    if (e.kind == "bool" || e.kind == "char") {
+        return W_I32;
+    }
+    if (e.kind == "text" || e.kind == "rawstr" || e.kind == "fstring") {
+        return W_I32;
+    }
+    if (e.kind == "paren") {
+        return expr_type_infer(e.kids.get(0) ?? e, pnames, ptypes, lnames, ltypes, fns, expected);
+    }
+    if (e.kind == "path") {
+        if (e.names.len() == 1) {
+            return scope_type(pnames, ptypes, lnames, ltypes, e.names.get(0) ?? "");
+        }
+        return 0;
+    }
+    if (e.kind == "unary") {
+        if (e.op == "await") {
+            return expr_type_infer(e.kids.get(0) ?? e, pnames, ptypes, lnames, ltypes, fns, expected);
+        }
+        if (e.op == "!") {
+            return W_I32;
+        }
+        if (e.op == "-" || e.op == "~") {
+            return expr_type_infer(e.kids.get(0) ?? e, pnames, ptypes, lnames, ltypes, fns, expected);
+        }
+        return 0;
+    }
+    if (e.kind == "binary") {
+        if (e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "&&" || e.op == "||" || e.op == "and" || e.op == "or") {
+            return W_I32;
+        }
+        let left = e.kids.get(0) ?? e;
+        let right = e.kids.get(1) ?? e;
+        var ty = expr_type_infer(left, pnames, ptypes, lnames, ltypes, fns, expected);
+        if (is_untyped_int(left) || ty == 0) {
+            ty = expr_type_infer(right, pnames, ptypes, lnames, ltypes, fns, expected);
+        } else if (is_untyped_int(right)) {
+            ty = expr_type_infer(right, pnames, ptypes, lnames, ltypes, fns, ty);
+        }
+        if (ty == 0) {
+            if (expected == W_I64 || expected == W_F32 || expected == W_F64) {
+                return expected;
+            }
+            return W_I32;
+        }
+        return ty;
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? e;
+        if (callee.kind == "path" && !callee.names.is_empty()) {
+            let name = callee.names.get(callee.names.len() - 1) ?? "";
+            if (name == "print") {
+                return W_VOID;
+            }
+            let target = find_func(fns, name);
+            if (target.name != "") {
+                return target.ret;
+            }
+        }
+        return 0;
+    }
+    if (e.kind == "if") {
+        if (expected != 0) {
+            return expected;
+        }
+        let then_block = e.kids.get(1) ?? e;
+        return block_tail_type(then_block, pnames, ptypes, lnames, ltypes, fns);
+    }
+    if (e.kind == "block") {
+        if (expected != 0) {
+            return expected;
+        }
+        return block_tail_type(e, pnames, ptypes, lnames, ltypes, fns);
+    }
+    if (e.kind == "cast") {
+        return map_type(e.text);
+    }
+    return 0;
+}
+
+fn collect_locals_expr(e: ast.Ex, pnames: List[Text], ptypes: List[i32], fns: List[WFunc], lnames: inout List[Text], ltypes: inout List[i32]) -> Result[(), Text] {
+    if (e.kind == "if" || e.kind == "block") {
+        if (e.kind == "block") {
+            try collect_locals_stmts(e.stmts, pnames, ptypes, fns, inout lnames, inout ltypes);
+        }
+        for (kid in e.kids) {
+            if (kid.kind == "block") {
+                try collect_locals_stmts(kid.stmts, pnames, ptypes, fns, inout lnames, inout ltypes);
+            } else {
+                try collect_locals_expr(kid, pnames, ptypes, fns, inout lnames, inout ltypes);
+            }
+        }
+    }
+    for (arg in e.args) {
+        try collect_locals_expr(arg, pnames, ptypes, fns, inout lnames, inout ltypes);
+    }
+    return Ok(());
+}
+
+fn collect_locals_stmts(stmts: List[ast.St], pnames: List[Text], ptypes: List[i32], fns: List[WFunc], lnames: inout List[Text], ltypes: inout List[i32]) -> Result[(), Text] {
+    for (stmt in stmts) {
+        if (stmt.kind == "let" || stmt.kind == "var") {
+            var name = stmt.name;
+            if (stmt.kind == "let") {
+                if (stmt.pat.kind != "bind") {
+                    return Err("WASM backend supports only simple `let` bindings");
+                }
+                name = stmt.pat.text;
+            }
+            var local_ty = W_I32;
+            if (stmt.ty != "") {
+                local_ty = map_type(stmt.ty);
+                if (local_ty < 0) {
+                    return Err(f"WASM backend does not support type `{stmt.ty}`");
+                }
+            } else if (stmt.init.kind != "unit") {
+                local_ty = expr_type_infer(stmt.init, pnames, ptypes, lnames, ltypes, fns, 0);
+                if (local_ty == 0) {
+                    local_ty = W_I32;
+                }
+            }
+            lnames.push(name);
+            ltypes.push(local_ty);
+            if (stmt.init.kind != "unit") {
+                try collect_locals_expr(stmt.init, pnames, ptypes, fns, inout lnames, inout ltypes);
+            }
+            continue;
+        }
+        try collect_locals_stmts(stmt.body, pnames, ptypes, fns, inout lnames, inout ltypes);
+        try collect_locals_stmts(stmt.other, pnames, ptypes, fns, inout lnames, inout ltypes);
+        if (stmt.kind == "expr" || stmt.kind == "tail") {
+            try collect_locals_expr(stmt.target, pnames, ptypes, fns, inout lnames, inout ltypes);
+        }
+        if (stmt.kind == "assign") {
+            try collect_locals_expr(stmt.value, pnames, ptypes, fns, inout lnames, inout ltypes);
+        }
+        if (stmt.kind == "return") {
+            try collect_locals_expr(stmt.value, pnames, ptypes, fns, inout lnames, inout ltypes);
+        }
+        if (stmt.kind == "while") {
+            try collect_locals_expr(stmt.cond, pnames, ptypes, fns, inout lnames, inout ltypes);
+        }
+    }
+    return Ok(());
+}
+
+fn parse_wasm_float(raw: Text) -> f64 {
+    let bytes = raw.bytes();
+    var end = bytes.len();
+    if (end >= 3) {
+        let a = bytes.get(end - 3) ?? 0;
+        let b = bytes.get(end - 2) ?? 0;
+        let c = bytes.get(end - 1) ?? 0;
+        if (a == 102 && ((b == 51 && c == 50) || (b == 54 && c == 52))) {
+            end -= 3;
+        }
+    }
+    var mantissa: f64 = 0.0f64;
+    var seen_dot = false;
+    var frac_digits: i64 = 0;
+    var i: usize = 0;
+    var exp_sign: i64 = 1;
+    var exp_value: i64 = 0;
+    var seen_exp = false;
+    while (i < end) {
+        let c = bytes.get(i) ?? 0;
+        if (c == 95) {
+            i += 1;
+            continue;
+        }
+        if (c == 101 || c == 69) {
+            seen_exp = true;
+            i += 1;
+            if (i < end) {
+                let sign = bytes.get(i) ?? 0;
+                if (sign == 45) {
+                    exp_sign = -1;
+                    i += 1;
+                } else if (sign == 43) {
+                    i += 1;
+                }
+            }
+            break;
+        }
+        if (c == 46) {
+            seen_dot = true;
+            i += 1;
+            continue;
+        }
+        if (c >= 48 && c <= 57) {
+            let digit = c - 48;
+            let d: f64 = digit as f64;
+            mantissa = mantissa * 10.0f64 + d;
+            if (seen_dot) {
+                frac_digits += 1;
+            }
+        }
+        i += 1;
+    }
+    if (seen_exp) {
+        while (i < end) {
+            let c = bytes.get(i) ?? 0;
+            if (c >= 48 && c <= 57) {
+                exp_value = exp_value * 10 + ((c - 48) as i64);
+            }
+            i += 1;
+        }
+    }
+    var scale: i64 = exp_sign * exp_value - frac_digits;
+    while (scale > 0) {
+        mantissa = mantissa * 10.0f64;
+        scale -= 1;
+    }
+    while (scale < 0) {
+        mantissa = mantissa / 10.0f64;
+        scale += 1;
+    }
+    return mantissa;
+}
+
+fn emit_f64_const(out: inout Bytes, value: f64) {
+    let bits = value.to_bits();
+    emit_byte(inout out, 0x44);
+    var i: usize = 0;
+    while (i < 8) {
+        let sh = (i as? u64 ?? 0u64) * 8u64;
+        let byte_val = ((bits >> sh) & 255u64) as? u8 ?? 0u8;
+        out.push(byte_val);
+        i += 1;
+    }
+}
+
+fn emit_f32_const(out: inout Bytes, value: f64) {
+    let narrowed = value.to_f32();
+    let bits = narrowed.to_bits();
+    emit_byte(inout out, 0x43);
+    var i: usize = 0;
+    while (i < 4) {
+        let sh = (i as? u32 ?? 0u32) * 8u32;
+        let byte_val = ((bits >> sh) & 255u32) as? u8 ?? 0u8;
+        out.push(byte_val);
+        i += 1;
+    }
+}
+
+fn emit_const(out: inout Bytes, ty: i32, value: i64) {
+    if (ty == W_F32) {
+        emit_f32_const(inout out, 0.0f64);
+    } else if (ty == W_F64) {
+        emit_f64_const(inout out, 0.0f64);
+    } else if (ty == W_I64) {
+        emit_byte(inout out, 0x42);
+        sleb(inout out, value);
+    } else {
+        emit_byte(inout out, 0x41);
+        sleb(inout out, value);
+    }
+}
+
+fn emit_zero(out: inout Bytes, ty: i32) {
+    emit_const(inout out, ty, 0);
+}
+
+fn wasm_src_unsigned(ty: Text) -> bool {
+    let t = text.trim(ty);
+    return t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize";
+}
+
+fn wasm_local_src_in_stmts(stmts: List[ast.St], name: Text, f: WFunc, fns: List[WFunc]) -> Text {
+    for (stmt in stmts) {
+        if (stmt.kind == "let" || stmt.kind == "var") {
+            var lname = stmt.name;
+            if (stmt.kind == "let") {
+                lname = stmt.pat.text;
+            }
+            if (lname == name) {
+                if (stmt.ty != "") {
+                    return stmt.ty;
+                }
+                return wasm_expr_src(stmt.init, f, fns);
+            }
+        }
+        let nested = wasm_local_src_in_stmts(stmt.body, name, f, fns);
+        if (nested != "") {
+            return nested;
+        }
+        let other = wasm_local_src_in_stmts(stmt.other, name, f, fns);
+        if (other != "") {
+            return other;
+        }
+        for (arm in stmt.expr.arms) {
+            let arm_t = wasm_local_src_in_stmts(arm.body.stmts, name, f, fns);
+            if (arm_t != "") {
+                return arm_t;
+            }
+        }
+    }
+    return "";
+}
+
+fn wasm_expr_src(e: ast.Ex, f: WFunc, fns: List[WFunc]) -> Text {
+    if (e.kind == "paren") {
+        return wasm_expr_src(e.kids.get(0) ?? e, f, fns);
+    }
+    if (e.kind == "int") {
+        let raw = e.text;
+        if (raw.ends_with("i8")) { return "i8"; }
+        if (raw.ends_with("i16")) { return "i16"; }
+        if (raw.ends_with("i32")) { return "i32"; }
+        if (raw.ends_with("i64")) { return "i64"; }
+        if (raw.ends_with("u8")) { return "u8"; }
+        if (raw.ends_with("u16")) { return "u16"; }
+        if (raw.ends_with("u32")) { return "u32"; }
+        if (raw.ends_with("u64")) { return "u64"; }
+        if (raw.ends_with("isize")) { return "isize"; }
+        if (raw.ends_with("usize")) { return "usize"; }
+        return "i32";
+    }
+    if (e.kind == "float") {
+        if (e.text.ends_with("f32")) { return "f32"; }
+        return "f64";
+    }
+    if (e.kind == "bool") { return "bool"; }
+    if (e.kind == "char") { return "char"; }
+    if (e.kind == "text" || e.kind == "rawstr" || e.kind == "fstring") { return "Text"; }
+    if (e.kind == "cast") { return e.text; }
+    if (e.kind == "path" && e.names.len() == 1) {
+        let name = e.names.get(0) ?? "";
+        var pi: usize = 0;
+        while (pi < f.param_names.len()) {
+            if ((f.param_names.get(pi) ?? "") == name && pi < f.param_src_types.len()) {
+                return f.param_src_types.get(pi) ?? "";
+            }
+            pi += 1;
+        }
+        return wasm_local_src_in_stmts(f.body, name, f, fns);
+    }
+    if (e.kind == "binary") {
+        let lt = wasm_expr_src(e.kids.get(0) ?? e, f, fns);
+        if (lt != "") {
+            return lt;
+        }
+        return wasm_expr_src(e.kids.get(1) ?? e, f, fns);
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? e;
+        if (callee.kind == "path" && !callee.names.is_empty()) {
+            let name = callee.names.get(callee.names.len() - 1) ?? "";
+            for (fn_item in fns) {
+                if (fn_item.name == name) {
+                    return fn_item.ret_src_type;
+                }
+            }
+        }
+    }
+    return "";
+}
+
+fn emit_binary_op(out: inout Bytes, op: Text, ty: i32, unsigned_op: bool) -> Result[(), Text] {
+    if (op == "&&" || op == "and") {
+        emit_byte(inout out, 0x71);
+        return Ok(());
+    }
+    if (op == "||" || op == "or") {
+        emit_byte(inout out, 0x72);
+        return Ok(());
+    }
+    if (op == "==" || op == "!=") {
+        if (ty == W_I64) {
+            emit_byte(inout out, if (op == "==") { 0x51 } else { 0x52 });
+        } else if (ty == W_F32) {
+            emit_byte(inout out, if (op == "==") { 0x5B } else { 0x5C });
+        } else if (ty == W_F64) {
+            emit_byte(inout out, if (op == "==") { 0x61 } else { 0x62 });
+        } else {
+            emit_byte(inout out, if (op == "==") { 0x46 } else { 0x47 });
+        }
+        return Ok(());
+    }
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") {
+        if (ty == W_I64) {
+            if (op == "<") {
+                emit_byte(inout out, if (unsigned_op) { 0x54 } else { 0x53 });
+            } else if (op == ">") {
+                emit_byte(inout out, if (unsigned_op) { 0x56 } else { 0x55 });
+            } else if (op == "<=") {
+                emit_byte(inout out, if (unsigned_op) { 0x58 } else { 0x57 });
+            } else {
+                emit_byte(inout out, if (unsigned_op) { 0x5A } else { 0x59 });
+            }
+        } else if (ty == W_F32) {
+            if (op == "<") {
+                emit_byte(inout out, 0x5D);
+            } else if (op == ">") {
+                emit_byte(inout out, 0x5E);
+            } else if (op == "<=") {
+                emit_byte(inout out, 0x5F);
+            } else {
+                emit_byte(inout out, 0x60);
+            }
+        } else if (ty == W_F64) {
+            if (op == "<") {
+                emit_byte(inout out, 0x63);
+            } else if (op == ">") {
+                emit_byte(inout out, 0x64);
+            } else if (op == "<=") {
+                emit_byte(inout out, 0x65);
+            } else {
+                emit_byte(inout out, 0x66);
+            }
+        } else {
+            if (op == "<") {
+                emit_byte(inout out, if (unsigned_op) { 0x49 } else { 0x48 });
+            } else if (op == ">") {
+                emit_byte(inout out, if (unsigned_op) { 0x4B } else { 0x4A });
+            } else if (op == "<=") {
+                emit_byte(inout out, if (unsigned_op) { 0x4D } else { 0x4C });
+            } else {
+                emit_byte(inout out, if (unsigned_op) { 0x4F } else { 0x4E });
+            }
+        }
+        return Ok(());
+    }
+    if (op == "+") {
+        emit_byte(inout out, if (ty == W_F32) { 0x92 } else if (ty == W_F64) { 0xA0 } else if (ty == W_I64) { 0x7C } else { 0x6A });
+    } else if (op == "-") {
+        emit_byte(inout out, if (ty == W_F32) { 0x93 } else if (ty == W_F64) { 0xA1 } else if (ty == W_I64) { 0x7D } else { 0x6B });
+    } else if (op == "*") {
+        emit_byte(inout out, if (ty == W_F32) { 0x94 } else if (ty == W_F64) { 0xA2 } else if (ty == W_I64) { 0x7E } else { 0x6C });
+    } else if (op == "/") {
+        if (ty == W_F32) {
+            emit_byte(inout out, 0x95);
+        } else if (ty == W_F64) {
+            emit_byte(inout out, 0xA3);
+        } else if (ty == W_I64) {
+            emit_byte(inout out, if (unsigned_op) { 0x80 } else { 0x7F });
+        } else {
+            emit_byte(inout out, if (unsigned_op) { 0x6E } else { 0x6D });
+        }
+    } else if (op == "%") {
+        if (ty == W_F32 || ty == W_F64) {
+            return Err("WASM backend does not support floating-point remainder");
+        } else if (ty == W_I64) {
+            emit_byte(inout out, if (unsigned_op) { 0x82 } else { 0x81 });
+        } else {
+            emit_byte(inout out, if (unsigned_op) { 0x70 } else { 0x6F });
+        }
+    } else if (op == "&") {
+        if (ty == W_F32 || ty == W_F64) { return Err("WASM backend does not support floating-point bitwise operators"); }
+        emit_byte(inout out, if (ty == W_I64) { 0x83 } else { 0x71 });
+    } else if (op == "|") {
+        if (ty == W_F32 || ty == W_F64) { return Err("WASM backend does not support floating-point bitwise operators"); }
+        emit_byte(inout out, if (ty == W_I64) { 0x84 } else { 0x72 });
+    } else if (op == "^") {
+        if (ty == W_F32 || ty == W_F64) { return Err("WASM backend does not support floating-point bitwise operators"); }
+        emit_byte(inout out, if (ty == W_I64) { 0x85 } else { 0x73 });
+    } else if (op == "<<") {
+        if (ty == W_F32 || ty == W_F64) { return Err("WASM backend does not support floating-point shifts"); }
+        emit_byte(inout out, if (ty == W_I64) { 0x86 } else { 0x74 });
+    } else if (op == ">>") {
+        if (ty == W_F32 || ty == W_F64) { return Err("WASM backend does not support floating-point shifts"); }
+        if (ty == W_I64) {
+            emit_byte(inout out, if (unsigned_op) { 0x88 } else { 0x87 });
+        } else {
+            emit_byte(inout out, if (unsigned_op) { 0x76 } else { 0x75 });
+        }
+    } else {
+        return Err(f"WASM backend does not support operator `{op}`");
+    }
+    return Ok(());
+}
+
+fn compile_expr(out: inout Bytes, ds: inout DataStore, f: WFunc, fns: List[WFunc], e: ast.Ex, expected: i32) -> Result[(), Text] {
+    if (e.kind == "unit") {
+        return Ok(());
+    }
+    if (e.kind == "paren") {
+        return compile_expr(inout out, inout ds, f, fns, e.kids.get(0) ?? e, expected);
+    }
+    if (e.kind == "int") {
+        let ty = expr_type_infer(e, f.param_names, f.params, f.local_names, f.local_types, fns, expected);
+        var lit = e.value;
+        if (ty == W_I64) {
+            emit_byte(inout out, 0x42);
+        } else if (ty == W_F32 || ty == W_F64) {
+            emit_const(inout out, ty, 0);
+            return Ok(());
+        } else {
+            emit_byte(inout out, 0x41);
+            let low = lit & 4294967295i64;
+            if (low >= 2147483648i64) {
+                lit = low - 4294967296i64;
+            } else {
+                lit = low;
+            }
+        }
+        sleb(inout out, lit);
+        return Ok(());
+    }
+    if (e.kind == "bool") {
+        emit_byte(inout out, 0x41);
+        sleb(inout out, e.value);
+        return Ok(());
+    }
+    if (e.kind == "char") {
+        emit_byte(inout out, 0x41);
+        if (e.text.bytes().len() > 0) {
+            sleb(inout out, (e.text.bytes().get(0) ?? 0) as? i64 ?? 0i64);
+        } else {
+            sleb(inout out, 0);
+        }
+        return Ok(());
+    }
+    if (e.kind == "float") {
+        let ty = expr_type_infer(e, f.param_names, f.params, f.local_names, f.local_types, fns, expected);
+        let value = parse_wasm_float(e.text);
+        if (ty == W_F32) {
+            emit_f32_const(inout out, value);
+        } else {
+            emit_f64_const(inout out, value);
+        }
+        return Ok(());
+    }
+    if (e.kind == "path") {
+        if (e.names.len() != 1) {
+            return Err("WASM backend cannot resolve qualified path in expression");
+        }
+        let idx = local_index(f, e.names.get(0) ?? "");
+        if (idx < 0) {
+            return Err(f"WASM backend cannot resolve local `{e.names.get(0) ?? ""}`");
+        }
+        emit_byte(inout out, 0x20);
+        uleb(inout out, idx as? usize ?? 0usize);
+        return Ok(());
+    }
+    if (e.kind == "unary") {
+        if (e.op == "await") {
+            return compile_expr(inout out, inout ds, f, fns, e.kids.get(0) ?? e, expected);
+        }
+        if (e.op == "!") {
+            try compile_expr(inout out, inout ds, f, fns, e.kids.get(0) ?? e, W_I32);
+            emit_byte(inout out, 0x45);
+            return Ok(());
+        }
+        if (e.op == "-") {
+            let inner = e.kids.get(0) ?? e;
+            let ty = expr_type_infer(e, f.param_names, f.params, f.local_names, f.local_types, fns, expected);
+            if (ty == W_F32 || ty == W_F64) {
+                try compile_expr(inout out, inout ds, f, fns, inner, ty);
+                emit_byte(inout out, if (ty == W_F32) { 0x8C } else { 0x9A });
+                return Ok(());
+            }
+            let zero_ty = if (ty == W_I64) { W_I64 } else { W_I32 };
+            emit_zero(inout out, zero_ty);
+            try compile_expr(inout out, inout ds, f, fns, inner, zero_ty);
+            emit_byte(inout out, if (zero_ty == W_I64) { 0x7D } else { 0x6B });
+            return Ok(());
+        }
+        return Err(f"WASM backend does not support unary `{e.op}`");
+    }
+    if (e.kind == "binary") {
+        let left = e.kids.get(0) ?? e;
+        let right = e.kids.get(1) ?? e;
+        var opty = expr_type_infer(left, f.param_names, f.params, f.local_names, f.local_types, fns, 0);
+        if (is_untyped_int(left) || opty == 0) {
+            opty = expr_type_infer(right, f.param_names, f.params, f.local_names, f.local_types, fns, expected);
+        } else if (is_untyped_int(right)) {
+            opty = expr_type_infer(right, f.param_names, f.params, f.local_names, f.local_types, fns, opty);
+        }
+        if (opty == 0) {
+            opty = if (expected == W_I64 || expected == W_F32 || expected == W_F64) { expected } else { W_I32 };
+        }
+        if (e.op == "&&" || e.op == "||" || e.op == "and" || e.op == "or") {
+            opty = W_I32;
+        }
+        try compile_expr(inout out, inout ds, f, fns, left, opty);
+        try compile_expr(inout out, inout ds, f, fns, right, opty);
+        let unsigned_op = wasm_src_unsigned(wasm_expr_src(left, f, fns)) || wasm_src_unsigned(wasm_expr_src(right, f, fns));
+        try emit_binary_op(inout out, e.op, opty, unsigned_op);
+        return Ok(());
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? e;
+        if (callee.kind != "path" || callee.names.is_empty()) {
+            return Err("WASM backend supports direct function calls only");
+        }
+        let name = callee.names.get(callee.names.len() - 1) ?? "";
+        if (name == "print") {
+            if (e.args.len() != 1) {
+                return Err("WASM backend print expects one argument");
+            }
+            let arg = e.args.get(0) ?? e;
+            if (arg.kind == "text" || arg.kind == "rawstr") {
+                var value = arg.text.clone();
+                if (arg.kind == "text") {
+                    value = decode_text(arg.text);
+                }
+                let ref = intern_string(inout ds, value);
+                emit_byte(inout out, 0x41);
+                sleb(inout out, ref.off as? i64 ?? 0i64);
+                emit_byte(inout out, 0x41);
+                sleb(inout out, ref.len as? i64 ?? 0i64);
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 0);
+                return Ok(());
+            }
+            if (arg.kind == "fstring") {
+                if (!arg.holes.is_empty()) {
+                    return Err("WASM backend currently supports static f-strings only");
+                }
+                var joined = "";
+                for (part in arg.parts) {
+                    joined = f"{joined}{decode_text(part)}";
+                }
+                let ref = intern_string(inout ds, joined);
+                emit_byte(inout out, 0x41);
+                sleb(inout out, ref.off as? i64 ?? 0i64);
+                emit_byte(inout out, 0x41);
+                sleb(inout out, ref.len as? i64 ?? 0i64);
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 0);
+                return Ok(());
+            }
+            let arg_ty = expr_type_infer(arg, f.param_names, f.params, f.local_names, f.local_types, fns, 0);
+            try compile_expr(inout out, inout ds, f, fns, arg, arg_ty);
+            if (arg_ty == W_F32) {
+                emit_byte(inout out, 0xBB);
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 2);
+                return Ok(());
+            }
+            if (arg_ty == W_I64) {
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 1);
+            } else if (arg_ty == W_F64) {
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 2);
+            } else {
+                emit_byte(inout out, 0xAC);
+                emit_byte(inout out, 0x10);
+                uleb(inout out, 1);
+            }
+            return Ok(());
+        }
+        let target = find_func(fns, name);
+        if (target.name == "") {
+            return Err(f"WASM backend cannot resolve function `{name}`");
+        }
+        if (e.args.len() != target.params.len()) {
+            return Err(f"WASM backend arity mismatch for `{name}`");
+        }
+        var ai: usize = 0;
+        while (ai < e.args.len()) {
+            let expected_arg = target.params.get(ai) ?? W_I32;
+            try compile_expr(inout out, inout ds, f, fns, e.args.get(ai) ?? e, expected_arg);
+            ai += 1;
+        }
+        emit_byte(inout out, 0x10);
+        uleb(inout out, target.index);
+        return Ok(());
+    }
+    if (e.kind == "if") {
+        var result_ty = expected;
+        if (result_ty == 0) {
+            result_ty = expr_type_infer(e, f.param_names, f.params, f.local_names, f.local_types, fns, 0);
+        }
+        let cond = e.kids.get(0) ?? e;
+        let then_block = e.kids.get(1) ?? e;
+        try compile_expr(inout out, inout ds, f, fns, cond, W_I32);
+        emit_byte(inout out, 0x04);
+        if (result_ty == 0) {
+            emit_byte(inout out, 0x40);
+        } else {
+            emit_byte(inout out, result_ty);
+        }
+        if (then_block.kind == "block") {
+            try compile_stmts(inout out, inout ds, f, fns, then_block.stmts, result_ty);
+        } else {
+            try compile_expr(inout out, inout ds, f, fns, then_block, result_ty);
+        }
+        if (e.kids.len() >= 3) {
+            emit_byte(inout out, 0x05);
+            let other = e.kids.get(2) ?? e;
+            if (other.kind == "block") {
+                try compile_stmts(inout out, inout ds, f, fns, other.stmts, result_ty);
+            } else {
+                try compile_expr(inout out, inout ds, f, fns, other, result_ty);
+            }
+        } else if (result_ty != 0) {
+            return Err("WASM backend requires an else branch for value `if`");
+        }
+        emit_byte(inout out, 0x0B);
+        return Ok(());
+    }
+    if (e.kind == "block") {
+        try compile_stmts(inout out, inout ds, f, fns, e.stmts, expected);
+        return Ok(());
+    }
+    if (e.kind == "cast") {
+        if (e.op == "as?" || e.op == "as!") {
+            return Err("WASM backend does not support checked or unchecked `as?`/`as!` conversions");
+        }
+        let dst = map_type(e.text);
+        if (dst < 0) {
+            return Err(f"WASM backend does not support cast to `{e.text}`");
+        }
+        let inner = e.kids.get(0) ?? e;
+        let src = expr_type_infer(inner, f.param_names, f.params, f.local_names, f.local_types, fns, dst);
+        let src_src = wasm_expr_src(inner, f, fns);
+        try compile_expr(inout out, inout ds, f, fns, inner, src);
+        if (src == dst || src == 0) {
+            return Ok(());
+        }
+        if (src == W_I32 && dst == W_I64) {
+            emit_byte(inout out, if (wasm_src_unsigned(src_src)) { 0xAD } else { 0xAC });
+            return Ok(());
+        }
+        if (src == W_I64 && dst == W_I32) {
+            return Err("WASM backend does not support lossy `as` narrowing from 64-bit to 32-bit");
+        }
+        if (src == W_F32 && dst == W_F64) {
+            emit_byte(inout out, 0xBB);
+            return Ok(());
+        }
+        if (src == W_F64 && dst == W_F32) {
+            emit_byte(inout out, 0xB6);
+            return Ok(());
+        }
+        return Err(f"WASM backend does not support cast `{src}` to `{dst}`");
+    }
+    return Err(f"WASM backend does not support expression `{e.kind}`");
+}
+
+fn compile_stmt(out: inout Bytes, ds: inout DataStore, f: WFunc, fns: List[WFunc], stmt: ast.St) -> Result[(), Text] {
+    if (stmt.kind == "let" || stmt.kind == "var") {
+        var name = stmt.name;
+        if (stmt.kind == "let") {
+            name = stmt.pat.text;
+        }
+        let idx = local_index(f, name);
+        if (idx < 0) {
+            return Err(f"WASM backend cannot resolve local `{name}`");
+        }
+        let ty = local_type(f, name);
+        if (stmt.init.kind == "unit") {
+            emit_zero(inout out, ty);
+        } else {
+            try compile_expr(inout out, inout ds, f, fns, stmt.init, ty);
+        }
+        emit_byte(inout out, 0x21);
+        uleb(inout out, idx as? usize ?? 0usize);
+        return Ok(());
+    }
+    if (stmt.kind == "assign") {
+        let target = stmt.target;
+        if (target.kind != "path" || target.names.len() != 1) {
+            return Err("WASM backend supports only local assignment");
+        }
+        let name = target.names.get(0) ?? "";
+        let idx = local_index(f, name);
+        if (idx < 0) {
+            return Err(f"WASM backend cannot resolve local `{name}`");
+        }
+        let ty = local_type(f, name);
+        if (stmt.op == "=") {
+            try compile_expr(inout out, inout ds, f, fns, stmt.value, ty);
+        } else {
+            emit_byte(inout out, 0x20);
+            uleb(inout out, idx as? usize ?? 0usize);
+            try compile_expr(inout out, inout ds, f, fns, stmt.value, ty);
+            var base_op = "";
+            if (stmt.op == "+=") {
+                base_op = "+";
+            } else if (stmt.op == "-=") {
+                base_op = "-";
+            } else if (stmt.op == "*=") {
+                base_op = "*";
+            } else if (stmt.op == "/=") {
+                base_op = "/";
+            } else if (stmt.op == "%=") {
+                base_op = "%";
+            } else if (stmt.op == "&=") {
+                base_op = "&";
+            } else if (stmt.op == "|=") {
+                base_op = "|";
+            } else if (stmt.op == "^=") {
+                base_op = "^";
+            } else if (stmt.op == "<<=") {
+                base_op = "<<";
+            } else if (stmt.op == ">>=") {
+                base_op = ">>";
+            } else {
+                return Err(f"WASM backend does not support assignment operator `{stmt.op}`");
+            }
+            let local_src = wasm_local_src_in_stmts(f.body, name, f, fns);
+            try emit_binary_op(inout out, base_op, ty, wasm_src_unsigned(local_src));
+        }
+        emit_byte(inout out, 0x21);
+        uleb(inout out, idx as? usize ?? 0usize);
+        return Ok(());
+    }
+    if (stmt.kind == "return") {
+        if (stmt.value.kind != "unit" && !f.ignore_result_return) {
+            try compile_expr(inout out, inout ds, f, fns, stmt.value, f.ret);
+        }
+        emit_byte(inout out, 0x0F);
+        return Ok(());
+    }
+    if (stmt.kind == "while") {
+        emit_byte(inout out, 0x02);
+        emit_byte(inout out, 0x40);
+        emit_byte(inout out, 0x03);
+        emit_byte(inout out, 0x40);
+        try compile_expr(inout out, inout ds, f, fns, stmt.cond, W_I32);
+        emit_byte(inout out, 0x45);
+        emit_byte(inout out, 0x0D);
+        uleb(inout out, 1);
+        try compile_stmts(inout out, inout ds, f, fns, stmt.body, W_VOID);
+        emit_byte(inout out, 0x0C);
+        uleb(inout out, 0);
+        emit_byte(inout out, 0x0B);
+        emit_byte(inout out, 0x0B);
+        return Ok(());
+    }
+    if (stmt.kind == "expr") {
+        try compile_expr(inout out, inout ds, f, fns, stmt.target, W_VOID);
+        let ty = expr_type_infer(stmt.target, f.param_names, f.params, f.local_names, f.local_types, fns, 0);
+        if (ty != W_VOID) {
+            emit_byte(inout out, 0x1A);
+        }
+        return Ok(());
+    }
+    if (stmt.kind == "assume") {
+        return Ok(());
+    }
+    if (stmt.kind == "tail") {
+        try compile_expr(inout out, inout ds, f, fns, stmt.target, f.ret);
+        return Ok(());
+    }
+    if (stmt.kind == "break" || stmt.kind == "continue") {
+        return Err(f"WASM backend does not support `{stmt.kind}`");
+    }
+    return Err(f"WASM backend does not support statement `{stmt.kind}`");
+}
+
+fn compile_stmts(out: inout Bytes, ds: inout DataStore, f: WFunc, fns: List[WFunc], stmts: List[ast.St], want_type: i32) -> Result[(), Text] {
+    var saw_tail = false;
+    for (stmt in stmts) {
+        if (stmt.kind == "tail") {
+            try compile_expr(inout out, inout ds, f, fns, stmt.target, want_type);
+            if (want_type == W_VOID) {
+                let ty = expr_type_infer(stmt.target, f.param_names, f.params, f.local_names, f.local_types, fns, 0);
+                if (ty != W_VOID) {
+                    emit_byte(inout out, 0x1A);
+                }
+            }
+            saw_tail = true;
+            continue;
+        }
+        try compile_stmt(inout out, inout ds, f, fns, stmt);
+    }
+    if (want_type != W_VOID && !saw_tail) {
+        emit_byte(inout out, 0x00);
+    }
+    return Ok(());
+}
+
+fn encode_function(f: WFunc, fns: List[WFunc], ds: inout DataStore) -> Result[Bytes, Text] {
+    var body = Bytes.new();
+    uleb(inout body, f.local_types.len());
+    for (local_ty in f.local_types) {
+        uleb(inout body, 1);
+        emit_byte(inout body, local_ty);
+    }
+    var code = Bytes.new();
+    try compile_stmts(inout code, inout ds, f, fns, f.body, f.ret);
+    if (f.ret != W_VOID) {
+        emit_byte(inout code, 0x0F);
+    }
+    emit_byte(inout code, 0x0B);
+    append_bytes(inout body, code);
+    return Ok(body);
+}
+
+fn encode_wrapper(target: WFunc) -> Bytes {
+    var body = Bytes.new();
+    uleb(inout body, 0);
+    if (target.params.len() > 0) {
+        emit_byte(inout body, 0x41);
+        sleb(inout body, 0);
+    }
+    emit_byte(inout body, 0x10);
+    uleb(inout body, target.index);
+    emit_byte(inout body, 0x0B);
+    return body;
+}
+
+fn find_main(prog: ast.Program) -> ast.FnDecl {
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            if (decl.name == "main" && !decl.is_foreign) {
+                return decl;
+            }
+        }
+    }
+    return ast.new_fn("", 0, 0, 0, 0);
+}
+
+fn build_func_shell(decl: ast.FnDecl, type_index: usize, index: usize, name_override: Text) -> Result[WFunc, Text] {
+    if (!decl.type_params.is_empty()) {
+        return Err(f"WASM backend does not support generic function `{decl.name}`");
+    }
+    var params: List[i32] = List.new();
+    var pnames: List[Text] = List.new();
+    var psrc: List[Text] = List.new();
+    for (param in decl.params) {
+        let mapped = map_type(param.ty);
+        if (mapped <= 0) {
+            return Err(f"WASM backend cannot lower parameter type in `{decl.name}`");
+        }
+        params.push(mapped);
+        pnames.push(param.name);
+        psrc.push(param.ty);
+    }
+    var ret = W_VOID;
+    if (name_override == "ceru_main") {
+        let raw_ret = text.trim(decl.ret);
+        if (raw_ret != "()" && !raw_ret.starts_with("Result[")) {
+            return Err("WASM backend main must return `()` or `Result`");
+        }
+        if (params.len() > 1) {
+            return Err("WASM backend main accepts at most one Caps parameter");
+        }
+    } else {
+        ret = map_type(decl.ret);
+        if (ret < 0) {
+            return Err(f"WASM backend cannot lower return type in `{decl.name}`");
+        }
+    }
+    let export_name = if (name_override == "ceru_main") { "ceru_main" } else { decl.name };
+    let ignore_ret = name_override == "ceru_main" && decl.ret.starts_with("Result[");
+    return Ok(WFunc {
+        name: name_override,
+        export_name: export_name,
+        params: params,
+        param_names: pnames,
+        param_src_types: psrc,
+        ret: ret,
+        ret_src_type: decl.ret,
+        local_names: List.new(),
+        local_types: List.new(),
+        body: decl.body,
+        type_index: type_index,
+        index: index,
+        is_wrapper: false,
+        wrapper_target: 0,
+        ignore_result_return: ignore_ret,
+    });
+}
+
+pub fn generate(prog: ast.Program) -> Result[WasmOutput, Text] {
+    var types: List[WType] = List.new();
+    var import_p = Bytes.new();
+    uleb(inout import_p, 1);
+    var i32_pair: List[i32] = List.new();
+    i32_pair.push(W_I32);
+    i32_pair.push(W_I32);
+    var empty_results: List[i32] = List.new();
+    let t_print = intern_type(inout types, i32_pair, empty_results);
+    var i64_one: List[i32] = List.new();
+    i64_one.push(W_I64);
+    let t_i64 = intern_type(inout types, i64_one, empty_results);
+    var f64_one: List[i32] = List.new();
+    f64_one.push(W_F64);
+    let t_f64 = intern_type(inout types, f64_one, empty_results);
+    // Imports: env.ceru_print, env.ceru_print_i64, env.ceru_print_f64.
+    var imp_names: List[Text] = List.new();
+    imp_names.push("ceru_print");
+    imp_names.push("ceru_print_i64");
+    imp_names.push("ceru_print_f64");
+    var import_entries: List[Bytes] = List.new();
+    var ii: usize = 0;
+    while (ii < imp_names.len()) {
+        var entry = Bytes.new();
+        append_bytes(inout entry, name_bytes("env"));
+        append_bytes(inout entry, name_bytes(imp_names.get(ii) ?? ""));
+        emit_byte(inout entry, 0);
+        let ti = if (ii == 0) { t_print } else if (ii == 1) { t_i64 } else { t_f64 };
+        uleb(inout entry, ti);
+        import_entries.push(entry);
+        ii += 1;
+    }
+
+    let main_decl = find_main(prog);
+    if (main_decl.name == "" && main_decl.start == 0 && main_decl.params.is_empty()) {
+        // find_main returns a synthetic empty function; distinguish by name.
+        return Err("WASM backend requires a `main` function");
+    }
+    var fns: List[WFunc] = List.new();
+
+    // First pass: non-main functions sorted by module and declaration order.
+    for (mod in prog.modules) {
+        for (decl in mod.fns) {
+            if (decl.is_foreign || decl.name == "main") {
+                continue;
+            }
+            var params: List[i32] = List.new();
+            for (param in decl.params) {
+                let mapped = map_type(param.ty);
+                if (mapped <= 0) {
+                    return Err(f"WASM backend cannot lower parameter type in `{decl.name}`");
+                }
+                params.push(mapped);
+            }
+            var results: List[i32] = List.new();
+            let ret = map_type(decl.ret);
+            if (ret < 0) {
+                return Err(f"WASM backend cannot lower return type in `{decl.name}`");
+            }
+            if (ret != W_VOID) {
+                results.push(ret);
+            }
+            let type_index = intern_type(inout types, params, results);
+            let shell = try build_func_shell(decl, type_index, 3 + fns.len(), decl.name);
+            fns.push(shell);
+        }
+    }
+
+    // Main function compiled under name ceru_main; wrapper exports `main`.
+    var main_params: List[i32] = List.new();
+    for (param in main_decl.params) {
+        let mapped = map_type(param.ty);
+        if (mapped <= 0 || mapped == W_I64) {
+            // Caps is represented as i32; accept Caps-style parameters only.
+            if (text.trim(param.ty) != "Caps") {
+                return Err("WASM backend main accepts only a Caps parameter");
+            }
+        }
+        main_params.push(if (text.trim(param.ty) == "Caps") { W_I32 } else { mapped });
+    }
+    if (main_params.len() > 1) {
+        return Err("WASM backend main accepts at most one Caps parameter");
+    }
+    var main_results: List[i32] = List.new();
+    let main_type_index = intern_type(inout types, main_params, main_results);
+    let main_shell = try build_func_shell(main_decl, main_type_index, 3 + fns.len(), "ceru_main");
+    let main_position = fns.len();
+    fns.push(main_shell);
+
+    let wrapper_type = intern_type(inout types, List.new(), List.new());
+    let wrapper = WFunc {
+        name: "main",
+        export_name: "main",
+        params: List.new(),
+        param_names: List.new(),
+        param_src_types: List.new(),
+        ret: W_VOID,
+        ret_src_type: "",
+        local_names: List.new(),
+        local_types: List.new(),
+        body: List.new(),
+        type_index: wrapper_type,
+        index: 3 + fns.len(),
+        is_wrapper: true,
+        wrapper_target: main_position,
+        ignore_result_return: false,
+    };
+    fns.push(wrapper);
+
+    // Gather locals for each non-wrapper function.
+    var fi: usize = 0;
+    while (fi < fns.len()) {
+        var f = fns.get(fi) ?? empty_wfunc();
+        if (!f.is_wrapper) {
+            var lnames: List[Text] = List.new();
+            var ltypes: List[i32] = List.new();
+            try collect_locals_stmts(f.body, f.param_names, f.params, fns, inout lnames, inout ltypes);
+            f.local_names = lnames;
+            f.local_types = ltypes;
+            fns.set(fi, f);
+        }
+        fi += 1;
+    }
+
+    var ds = new_data_store();
+    var bodies: List[Bytes] = List.new();
+    fi = 0;
+    while (fi < fns.len()) {
+        let f = fns.get(fi) ?? empty_wfunc();
+        if (f.is_wrapper) {
+            let target = fns.get(f.wrapper_target) ?? empty_wfunc();
+            bodies.push(encode_wrapper(target));
+        } else {
+            let body = try encode_function(f, fns, inout ds);
+            bodies.push(body);
+        }
+        fi += 1;
+    }
+
+    // Build sections.
+    var type_entries: List[Bytes] = List.new();
+    for (item in types) {
+        var te = Bytes.new();
+        emit_byte(inout te, 0x60);
+        uleb(inout te, item.params.len());
+        for (p in item.params) {
+            emit_byte(inout te, p);
+        }
+        uleb(inout te, item.results.len());
+        for (r in item.results) {
+            emit_byte(inout te, r);
+        }
+        type_entries.push(te);
+    }
+    let type_sec = section(1, vec_bytes(type_entries));
+    let import_sec = section(2, vec_bytes(import_entries));
+    var func_entries: List[Bytes] = List.new();
+    for (f in fns) {
+        var fe = Bytes.new();
+        uleb(inout fe, f.type_index);
+        func_entries.push(fe);
+    }
+    let func_sec = section(3, vec_bytes(func_entries));
+    var mem_entries: List[Bytes] = List.new();
+    var mem_type = Bytes.new();
+    emit_byte(inout mem_type, 0);
+    uleb(inout mem_type, 1);
+    mem_entries.push(mem_type);
+    let mem_sec = section(5, vec_bytes(mem_entries));
+
+    // Exports: sorted function export names plus main and memory.
+    var export_names: List[Text] = List.new();
+    for (f in fns) {
+        if (!f.is_wrapper && f.export_name != "ceru_main" && f.export_name != "main" && !f.is_wrapper) {
+            if (!list_has_text(export_names, f.export_name)) {
+                export_names.push(f.export_name);
+            }
+        }
+    }
+    export_names.push("main");
+    // sort
+    var sorted_exports: List[Text] = List.new();
+    for (name in export_names) {
+        var at = sorted_exports.len();
+        var j: usize = 0;
+        while (j < sorted_exports.len()) {
+            if (name < (sorted_exports.get(j) ?? name)) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        sorted_exports.insert(at, name);
+    }
+    var export_entries: List[Bytes] = List.new();
+    for (name in sorted_exports) {
+        var ee = Bytes.new();
+        append_bytes(inout ee, name_bytes(name));
+        emit_byte(inout ee, 0);
+        var target_index: usize = 0;
+        if (name == "main") {
+            target_index = (fns.get(fns.len() - 1) ?? empty_wfunc()).index;
+        } else {
+            let at = find_func_index(fns, name);
+            if (at >= 0) {
+                target_index = (fns.get(at as? usize ?? 0) ?? empty_wfunc()).index;
+            }
+        }
+        uleb(inout ee, target_index);
+        export_entries.push(ee);
+    }
+    var mem_keyword = Bytes.new();
+    append_bytes(inout mem_keyword, name_bytes("memory"));
+    emit_byte(inout mem_keyword, 2);
+    uleb(inout mem_keyword, 0);
+    export_entries.push(mem_keyword);
+    let export_sec = section(7, vec_bytes(export_entries));
+
+    var wrapped_bodies: List[Bytes] = List.new();
+    for (body in bodies) {
+        wrapped_bodies.push(wrap_body(body));
+    }
+    let code_sec = section(10, vec_bytes(wrapped_bodies));
+
+    var image = Bytes.new();
+    emit_byte(inout image, 0);
+    emit_byte(inout image, 0x61);
+    emit_byte(inout image, 0x73);
+    emit_byte(inout image, 0x6D);
+    emit_byte(inout image, 1);
+    emit_byte(inout image, 0);
+    emit_byte(inout image, 0);
+    emit_byte(inout image, 0);
+    append_bytes(inout image, type_sec);
+    append_bytes(inout image, import_sec);
+    append_bytes(inout image, func_sec);
+    append_bytes(inout image, mem_sec);
+    append_bytes(inout image, export_sec);
+    append_bytes(inout image, code_sec);
+    if (ds.data.len() > 0) {
+        var seg = Bytes.new();
+        emit_byte(inout seg, 0);
+        emit_byte(inout seg, 0x41);
+        sleb(inout seg, 1024);
+        emit_byte(inout seg, 0x0B);
+        uleb(inout seg, ds.data.len());
+        append_bytes(inout seg, ds.data);
+        var segs: List[Bytes] = List.new();
+        segs.push(seg);
+        append_bytes(inout image, section(11, vec_bytes(segs)));
+    }
+    let digest = f"sha256:{sha256.sha256_bytes(image)}";
+    var imports: List[Text] = List.new();
+    imports.push("env.ceru_print");
+    imports.push("env.ceru_print_i64");
+    imports.push("env.ceru_print_f64");
+    return Ok(WasmOutput {
+        binary: image,
+        artifact_hash: digest,
+        exports: sorted_exports,
+        imports: imports,
+        wasm_bytes: image.len(),
+    });
+}
+
+fn list_has_text(items: List[Text], needle: Text) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
+}

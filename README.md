@@ -4,7 +4,7 @@ Cerulean is an agent-first systems programming language: C-like on the surface, 
 
 This repository contains the **v0.1 specification**, the implementation blueprint, the **self-hosted compiler** under [`bootstrap/`](bootstrap/), and the retained first-generation Python compiler under [`legacy/compiler/`](legacy/compiler/). The self-hosted compiler is the product compiler: `./ceru` is a thin launcher for `build/selfhost/ceru-self`, built by `bootstrap/bootstrap.sh`. It declares bootstrap profile **B0** and does not claim full conformance for Levels 0–7.
 
-The implementations include a lexer, parser, full-layout canonical formatter, name/type/ownership/capability/contract checkers, property tests, contract proving, a source standard library, native x86-64 Linux machine-code, textual LLVM IR, and portable C backends, C/C++ foreign modules, and the `ceru` agent protocol. The Python implementation additionally retains the typed-AST interpreter, WASM backend, manifest/lockfile/package commands, and the extra JSON-RPC methods.
+The implementations include a lexer, parser, full-layout canonical formatter, name/type/ownership/capability/contract checkers, property tests, contract proving, a source standard library, native x86-64 Linux machine-code, textual LLVM IR, portable C, and WASM backends, C/C++ foreign modules, manifest/lockfile/package workflows, and the `ceru` agent protocol. The self-hosted compiler implements the `ceru intrinsics` registry, `E0217` numeric conversion checks, `E0613` intrinsic checks, `E0810` runtime/ABI profile checks, and the full CLI/JSON-RPC query surface; the Python implementation additionally retains the typed-AST interpreter as the differential reference.
 
 ## The claim, precisely
 
@@ -86,13 +86,13 @@ about edits that bypass `ceru patch`.
 
 Cerulean is not yet a drop-in production replacement. Both reference
 implementations declare their supported subset and do not claim full
-conformance; the ecosystem is young; some spec features (including parts of the
-2026-12 intrinsic/ABI/numeric-conversion tightening and Level 7 media decoding)
-remain unimplemented or legacy-only. Those limits are documented rather than
-hidden. Newer normative rules in [`spec/10-foreign-and-asm.md`](spec/10-foreign-and-asm.md)
-and [`spec/appendix-d-abi-and-runtime.md`](spec/appendix-d-abi-and-runtime.md)
-(reported as `E0217`, `E0613`, and `E0810`) are not yet enforced end-to-end by
-the current B0 checker.
+conformance; the ecosystem is young; some spec features (including Level 7
+media decoding of full codec payloads, full alias/lifetime inference, and
+complete least-authority capability-type flow) remain partial. Those limits
+are documented rather than hidden. The 2026-12 intrinsic/ABI/numeric rules in
+[`spec/10-foreign-and-asm.md`](spec/10-foreign-and-asm.md) and
+[`spec/appendix-d-abi-and-runtime.md`](spec/appendix-d-abi-and-runtime.md)
+(`E0217`, `E0613`, and `E0810`) are enforced by the self-hosted compiler.
 
 Good fits today:
 
@@ -215,9 +215,10 @@ contains an optional runtime CUDA-driver foreign block and machine `Raw`
 intrinsics, so it is an application prototype rather than safe-profile
 conformance evidence.
 
-Legacy-only capabilities (WASM, manifest/lockfile/vendor/package commands, and
-the extra agent JSON-RPC methods listed in [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md))
-are reachable through `python3 legacy/ceru`:
+The formerly legacy-only capabilities (WASM, manifest/lockfile/vendor/package
+commands, and the extra agent JSON-RPC methods) are implemented by the
+self-hosted compiler as well; the retained compiler remains available as the
+differential reference and interpreter:
 
 ```bash
 python3 legacy/ceru check examples/hello.ceru
@@ -249,16 +250,18 @@ python3 -m unittest discover -s legacy/compiler/tests -v
   dashboard), `vlc_cerulean/` (software media cockpit with WAV/OGG/MP4 header
   checks and PNG screenshots), and `qwen4_infer/` (GGUF/Qwen4 inference engine
   with optional CUDA-driver acceleration and CPU fallback).
-- Fixed self-hosted deviations: WASM emission, manifest/lockfile/vendor/package
-  commands, and agent methods beyond `check`, `verify`, `context`,
-  `capabilities`, and `valid_next` remain legacy-only. Rust/assembly foreign
-  execution, inline asm execution, `static mut`, and `async` remain
-  unimplemented in both; B0 also lacks full alias analysis and capability-type
-  flow. The prover handles straight-line linear arithmetic and returns
-  `unknown` outside it.
-- The newest normative runtime/ABI/intrinsic/numeric rules in spec chapter 10
-  and Appendix D are specification targets not yet fully enforced by the
-  current compiler and examples.
+- Replacement deviations are fixed (count 0 in
+  [`bootstrap/DEVIATIONS.md`](bootstrap/DEVIATIONS.md)): WASM emission,
+  manifest/lockfile/vendor/package commands, and the full agent JSON-RPC query
+  surface are self-hosted. Rust/assembly foreign execution, inline asm
+  execution under C/Rust/Asm backends, `static mut`, and synchronous
+  `async`/`await` lowering are supported; B0 still has partial alias/lifetime
+  inference and partial least-authority capability-type flow. The prover
+  handles straight-line linear arithmetic and returns `unknown` outside it.
+- The normative runtime/ABI/intrinsic/numeric rules in spec chapter 10 and
+  Appendix D (`E0217`, `E0613`, `E0810`, intrinsic registry, ambient `Raw.*`
+  removal, `f32`/NaN semantics, opt-in fast-math) are enforced by the
+  self-hosted compiler.
 - Benchmark reports and their exact compiler/backend provenance are indexed in
   [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Reports are informative evidence,
   not dominance claims; never substitute the bootstrap profiles for the

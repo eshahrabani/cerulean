@@ -1,0 +1,164 @@
+module std.simd;
+
+// Portable scalar reference implementations of the SIMD library contract.
+// Target backends may replace these with vector intrinsics when they preserve
+// the same scalar IEEE-754 semantics and reduction order.
+pub fn sum_f32(xs: [f32]) -> f32 {
+    var total: f32 = 0.0f32;
+    var i: usize = 0;
+    while (i < xs.len()) {
+        total = total + xs[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn sum_f64(xs: [f64]) -> f64 {
+    var total: f64 = 0.0;
+    var i: usize = 0;
+    while (i < xs.len()) {
+        total = total + xs[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn dot_f32(left: [f32], right: [f32]) -> f32 {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var total: f32 = 0.0f32;
+    var i: usize = 0;
+    while (i < n) {
+        total = total + left[i] * right[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn dot_f64(left: [f64], right: [f64]) -> f64 {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var total: f64 = 0.0;
+    var i: usize = 0;
+    while (i < n) {
+        total = total + left[i] * right[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn add_f32(left: [f32], right: [f32]) -> List[f32] {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var out: List[f32] = List.new();
+    var i: usize = 0;
+    while (i < n) {
+        out.push(left[i] + right[i]);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn add_f64(left: [f64], right: [f64]) -> List[f64] {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var out: List[f64] = List.new();
+    var i: usize = 0;
+    while (i < n) {
+        out.push(left[i] + right[i]);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn mul_f32(left: [f32], right: [f32]) -> List[f32] {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var out: List[f32] = List.new();
+    var i: usize = 0;
+    while (i < n) {
+        out.push(left[i] * right[i]);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn mul_f64(left: [f64], right: [f64]) -> List[f64] {
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var out: List[f64] = List.new();
+    var i: usize = 0;
+    while (i < n) {
+        out.push(left[i] * right[i]);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn scale_f32(xs: [f32], factor: f32) -> List[f32] {
+    var out: List[f32] = List.new();
+    var i: usize = 0;
+    while (i < xs.len()) {
+        out.push(xs[i] * factor);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn scale_f64(xs: [f64], factor: f64) -> List[f64] {
+    var out: List[f64] = List.new();
+    var i: usize = 0;
+    while (i < xs.len()) {
+        out.push(xs[i] * factor);
+        i += 1;
+    }
+    return out;
+}
+
+pub fn max_f64(xs: [f64]) -> Option[f64] {
+    if (xs.is_empty()) {
+        return None;
+    }
+    var best = xs[0];
+    var i: usize = 1;
+    while (i < xs.len()) {
+        if (xs[i] > best) {
+            best = xs[i];
+        }
+        i += 1;
+    }
+    return Some(best);
+}
+
+pub fn min_f64(xs: [f64]) -> Option[f64] {
+    if (xs.is_empty()) {
+        return None;
+    }
+    var best = xs[0];
+    var i: usize = 1;
+    while (i < xs.len()) {
+        if (xs[i] < best) {
+            best = xs[i];
+        }
+        i += 1;
+    }
+    return Some(best);
+}

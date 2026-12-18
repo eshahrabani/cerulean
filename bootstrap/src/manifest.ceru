@@ -1,0 +1,1072 @@
+module manifest;
+
+// Declarative cerulean.toml and deterministic cerulean.lock handling.  The
+// parser accepts the manifest subset frozen by spec chapter 9.  Resolution is
+// local-only and content-addressed; no build scripts or network access exist.
+
+import sha256;
+import std.path;
+import std.text;
+
+pub struct LoadError {
+    pub code: Text,
+    pub message: Text,
+}
+
+pub struct DepSpec {
+    pub name: Text,
+    pub path: Text,
+    pub version: Text,
+    pub hash: Text,
+    pub optional: bool,
+}
+
+pub struct ForeignSpec {
+    pub name: Text,
+    pub lang: Text,
+    pub sources: List[Text],
+    pub headers: List[Text],
+    pub include: List[Text],
+    pub link: List[Text],
+    pub target: Text,
+    pub abi: Text,
+    pub runtime: Text,
+    pub dynamic: bool,
+    pub optional: bool,
+    pub soname: Text,
+    pub trust: Text,
+    pub symbols: List[Text],
+}
+
+pub struct Manifest {
+    pub path: Text,
+    pub root: Text,
+    pub name: Text,
+    pub version: Text,
+    pub edition: Text,
+    pub license: Text,
+    pub deps: List[DepSpec],
+    pub deny: List[Text],
+    pub require_least_authority: bool,
+    pub features: List[Text],
+    pub foreigns: List[ForeignSpec],
+    pub manifest_hash: Text,
+    pub profile_debug: bool,
+    pub profile_contracts: Text,
+}
+
+pub struct LockPkg {
+    pub name: Text,
+    pub version: Text,
+    pub source: Text,
+    pub hash: Text,
+    pub deps: List[Text],
+}
+
+pub struct Resolution {
+    pub manifest: Manifest,
+    pub packages: List[LockPkg],
+    pub roots: List[Text],
+    pub lock_text: Text,
+    pub lock_hash: Text,
+    pub manifest_hash: Text,
+    pub lockfile_hash: Text,
+}
+
+fn err(code: Text, message: Text) -> LoadError {
+    return LoadError { code: code, message: message };
+}
+
+fn list_has(items: List[Text], needle: Text) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn find_byte(text_value: Text, needle: u8) -> usize {
+    let data = text_value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        if ((data.get(i) ?? 0) == needle) {
+            return i;
+        }
+        i += 1;
+    }
+    return data.len();
+}
+
+fn slice_text_bytes(text_value: Text, start: usize, end: usize) -> Text {
+    let data = text_value.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+}
+
+fn trim_comment(line: Text) -> Text {
+    let data = line.bytes();
+    var quoted = false;
+    var escaped = false;
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == 92) {
+                escaped = true;
+            } else if (c == 34) {
+                quoted = false;
+            }
+        } else if (c == 34) {
+            quoted = true;
+        } else if (c == 35) {
+            return text.trim(slice_text_bytes(line, 0, i));
+        }
+        i += 1;
+    }
+    return text.trim(line);
+}
+
+fn unescape_value(raw: Text) -> Text {
+    let data = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 92 && i + 1 < data.len()) {
+            let next = data.get(i + 1) ?? 0;
+            if (next == 110) {
+                out.push(10);
+            } else if (next == 116) {
+                out.push(9);
+            } else if (next == 114) {
+                out.push(13);
+            } else if (next == 34) {
+                out.push(34);
+            } else if (next == 92) {
+                out.push(92);
+            } else {
+                out.push(next);
+            }
+            i += 2;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(value) => value,
+        Err(_) => raw,
+    };
+}
+
+fn parse_quoted(value: Text) -> Text {
+    let trimmed = text.trim(value);
+    if (!trimmed.starts_with("\"")) {
+        return trimmed;
+    }
+    let data = trimmed.bytes();
+    var out = Bytes.new();
+    var i: usize = 1;
+    var escaped = false;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (escaped) {
+            out.push(92);
+            out.push(c);
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if (c == 92) {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if (c == 34) {
+            break;
+        }
+        out.push(c);
+        i += 1;
+    }
+    return unescape_value(match (Text.from_utf8(out)) {
+        Ok(parsed) => parsed,
+        Err(_) => "",
+    });
+}
+
+fn parse_bool(value: Text) -> bool {
+    return text.trim(value) == "true";
+}
+
+fn manifest_logical_lines(source: Text) -> List[Text] {
+    let raw_lines = source.split("\n");
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < raw_lines.len()) {
+        var line = raw_lines.get(i) ?? "";
+        let eq = find_byte(line, 61);
+        if (eq < line.len()) {
+            let val = text.trim(slice_text_bytes(line, eq + 1, line.len()));
+            if (val.starts_with("[") && text.trim(trim_comment(val)) != "]" && !contains_byte_range(val, 93)) {
+                var acc = line.clone();
+                i += 1;
+                while (i < raw_lines.len()) {
+                    let next = raw_lines.get(i) ?? "";
+                    acc = f"{acc} {next}";
+                    if (contains_byte_range(next, 93)) {
+                        break;
+                    }
+                    i += 1;
+                }
+                line = acc;
+            }
+        }
+        out.push(line);
+        i += 1;
+    }
+    return out;
+}
+
+fn contains_byte_range(value: Text, needle: u8) -> bool {
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        if ((data.get(i) ?? 0) == needle) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn parse_array_item(item: Text) -> Text {
+    let trimmed = text.trim(item);
+    if (trimmed.starts_with("{")) {
+        let close = find_byte(trimmed, 125);
+        var inner = trimmed.clone();
+        if (close < trimmed.len()) {
+            inner = slice_text_bytes(trimmed, 1, close);
+        } else {
+            inner = slice_text_bytes(trimmed, 1, trimmed.len());
+        }
+        let name = inline_field(inner, "name");
+        if (name != "") {
+            return parse_quoted(name);
+        }
+    }
+    return parse_quoted(trimmed);
+}
+
+fn parse_string_array(value: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let trimmed = text.trim(value);
+    if (!trimmed.starts_with("[")) {
+        return out;
+    }
+    let body = slice_text_bytes(trimmed, 1, trimmed.len() - 1);
+    var current = "";
+    var quoted = false;
+    var escaped = false;
+    let data = body.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (quoted) {
+            current = f"{current}{slice_text_bytes(body, i, i + 1)}";
+            if (escaped) {
+                escaped = false;
+            } else if (c == 92) {
+                escaped = true;
+            } else if (c == 34) {
+                quoted = false;
+            }
+        } else if (c == 34) {
+            quoted = true;
+            current = f"{current}\"";
+        } else if (c == 44) {
+            if (text.trim(current) != "") {
+                out.push(parse_array_item(current));
+            }
+            current = "";
+        } else if (c != 32 && c != 9) {
+            current = f"{current}{slice_text_bytes(body, i, i + 1)}";
+        }
+        i += 1;
+    }
+    if (text.trim(current) != "") {
+        out.push(parse_array_item(current));
+    }
+    return out;
+}
+
+fn key_part(line: Text) -> Text {
+    let eq = find_byte(line, 61);
+    if (eq >= line.len()) {
+        return "";
+    }
+    return text.trim(slice_text_bytes(line, 0, eq));
+}
+
+fn value_part(line: Text) -> Text {
+    let eq = find_byte(line, 61);
+    if (eq >= line.len()) {
+        return "";
+    }
+    return text.trim(slice_text_bytes(line, eq + 1, line.len()));
+}
+
+fn inline_field(line: Text, key_name: Text) -> Text {
+    let needle = f"{key_name}";
+    let data = line.bytes();
+    var i: usize = 0;
+    while (i + needle.len() <= data.len()) {
+        var hit = true;
+        var j: usize = 0;
+        while (j < needle.len()) {
+            if ((data.get(i + j) ?? 0) != (needle.bytes().get(j) ?? 0)) {
+                hit = false;
+                break;
+            }
+            j += 1;
+        }
+        if (hit) {
+            let before_ok = i == 0 || (data.get(i - 1) ?? 0) == 32 || (data.get(i - 1) ?? 0) == 9 || (data.get(i - 1) ?? 0) == 123 || (data.get(i - 1) ?? 0) == 44;
+            var k = i + needle.len();
+            while (k < data.len() && ((data.get(k) ?? 0) == 32 || (data.get(k) ?? 0) == 9)) {
+                k += 1;
+            }
+            if (before_ok && k < data.len() && (data.get(k) ?? 0) == 61) {
+                k += 1;
+                let rest = text.trim(slice_text_bytes(line, k, line.len()));
+                if (rest.starts_with("\"")) {
+                    return parse_quoted(rest);
+                }
+                var end: usize = 0;
+                while (end < rest.len()) {
+                    let c = rest.bytes().get(end) ?? 0;
+                    if (c == 44 || c == 125) {
+                        break;
+                    }
+                    end += 1;
+                }
+                return text.trim(slice_text_bytes(rest, 0, end));
+            }
+        }
+        i += 1;
+    }
+    return "";
+}
+
+fn dep_line(name: Text, line: Text) -> DepSpec {
+    let value = value_part(line);
+    if (!value.starts_with("{")) {
+        return DepSpec { name: name, path: "", version: parse_quoted(value), hash: "", optional: false };
+    }
+    return DepSpec { name: name, path: inline_field(value, "path"), version: inline_field(value, "version"), hash: inline_field(value, "hash"), optional: inline_field(value, "optional") == "true" };
+}
+
+fn foreign_empty(name: Text) -> ForeignSpec {
+    return ForeignSpec { name: name, lang: "", sources: List.new(), headers: List.new(), include: List.new(), link: List.new(), target: "", abi: "", runtime: "", dynamic: false, optional: false, soname: "", trust: "", symbols: List.new() };
+}
+
+pub fn parse(source: Text, file: Text) -> Result[Manifest, LoadError] {
+    var m = Manifest { path: file, root: path.dirname(file), name: path.stem(path.dirname(file)), version: "0.1.0", edition: "2026", license: "", deps: List.new(), deny: List.new(), require_least_authority: false, features: List.new(), foreigns: List.new(), manifest_hash: "", profile_debug: false, profile_contracts: "public" };
+    var section = "";
+    for (raw_line in manifest_logical_lines(source)) {
+        let line = trim_comment(raw_line);
+        if (line == "" || line.starts_with("#")) {
+            continue;
+        }
+        if (line.starts_with("[[")) {
+            section = "";
+            continue;
+        }
+        if (line.starts_with("[")) {
+            let inner = text.trim(slice_text_bytes(line, 1, line.len() - 1));
+            let dot = find_byte(inner, 46);
+            if (dot >= inner.len()) {
+                section = inner;
+            } else {
+                let head = slice_text_bytes(inner, 0, dot);
+                let tail = slice_text_bytes(inner, dot + 1, inner.len());
+                section = head.clone();
+                if (head == "foreign") {
+                    let spec = foreign_empty(tail);
+                    m.foreigns.push(spec);
+                }
+            }
+            continue;
+        }
+        let key_name = key_part(line);
+        let value = value_part(line);
+        if (key_name == "" || value == "" || find_byte(line, 61) >= line.len()) {
+            return Err(err("E0806", f"invalid manifest: malformed line `{line}`"));
+        }
+        if (section == "package") {
+            if (key_name == "name") {
+                m.name = parse_quoted(value);
+            } else if (key_name == "version") {
+                m.version = parse_quoted(value);
+            } else if (key_name == "edition") {
+                m.edition = parse_quoted(value);
+            } else if (key_name == "license") {
+                m.license = parse_quoted(value);
+            }
+        } else if (section == "dependencies") {
+            m.deps.push(dep_line(key_name, line));
+        } else if (section == "policy") {
+            if (key_name == "deny") {
+                m.deny = parse_string_array(value);
+            } else if (key_name == "require_least_authority") {
+                m.require_least_authority = parse_bool(value);
+            }
+        } else if (section == "features") {
+            if (!list_has(m.features, key_name)) {
+                m.features.push(key_name);
+            }
+            for (item in parse_string_array(value)) {
+                if (!list_has(m.features, item)) {
+                    m.features.push(item);
+                }
+            }
+        } else if (section == "foreign" && !m.foreigns.is_empty()) {
+            var fi = m.foreigns.len() - 1;
+            var spec = m.foreigns.get(fi) ?? foreign_empty("");
+            if (key_name == "lang") {
+                spec.lang = parse_quoted(value);
+            } else if (key_name == "sources") {
+                spec.sources = parse_string_array(value);
+            } else if (key_name == "headers") {
+                spec.headers = parse_string_array(value);
+            } else if (key_name == "include") {
+                spec.include = parse_string_array(value);
+            } else if (key_name == "link") {
+                spec.link = parse_string_array(value);
+            } else if (key_name == "target") {
+                spec.target = parse_quoted(value);
+            } else if (key_name == "abi") {
+                spec.abi = parse_quoted(value);
+            } else if (key_name == "runtime") {
+                spec.runtime = parse_quoted(value);
+            } else if (key_name == "dynamic") {
+                spec.dynamic = parse_bool(value);
+            } else if (key_name == "optional") {
+                spec.optional = parse_bool(value);
+            } else if (key_name == "soname") {
+                spec.soname = parse_quoted(value);
+            } else if (key_name == "trust") {
+                spec.trust = parse_quoted(value);
+            } else if (key_name == "symbols") {
+                spec.symbols = parse_string_array(value);
+            }
+            m.foreigns.set(fi, spec);
+        } else if (section.starts_with("profile")) {
+            if (key_name == "debug") {
+                m.profile_debug = parse_bool(value);
+            } else if (key_name == "contracts") {
+                m.profile_contracts = parse_quoted(value);
+            }
+        }
+    }
+    for (dep in m.deps) {
+        if (dep.path.starts_with("/")) {
+            return Err(err("E0806", f"invalid manifest: absolute dependency path `{dep.path}`"));
+        }
+    }
+    for (spec in m.foreigns) {
+        for (link in spec.link) {
+            if (link.starts_with("/") || link.starts_with("~") || link.contains("/") || link.contains("\\")) {
+                return Err(err("E0806", f"invalid manifest: absolute or path-like link entry `{link}`"));
+            }
+        }
+        if (spec.soname.starts_with("/") || spec.soname.starts_with("~") || spec.soname.contains("/") || spec.soname.contains("\\")) {
+            return Err(err("E0806", f"invalid manifest: absolute or path-like soname `{spec.soname}`"));
+        }
+        for (item in spec.sources) {
+            if (item.starts_with("/") || item.starts_with("~")) {
+                return Err(err("E0806", f"invalid manifest: absolute source path `{item}`"));
+            }
+        }
+        for (item in spec.headers) {
+            if (item.starts_with("/") || item.starts_with("~")) {
+                return Err(err("E0806", f"invalid manifest: absolute header path `{item}`"));
+            }
+        }
+        for (item in spec.include) {
+            if (item.starts_with("/") || item.starts_with("~")) {
+                return Err(err("E0806", f"invalid manifest: absolute include path `{item}`"));
+            }
+        }
+        if (spec.trust != "" && spec.trust != "native" && spec.trust != "sandbox") {
+            return Err(err("E0806", f"invalid manifest: unknown foreign trust mode `{spec.trust}`"));
+        }
+        if (spec.dynamic && spec.trust != "native") {
+            return Err(err("E0806", "invalid manifest: dynamic foreign libraries require trust = \"native\""));
+        }
+        if (spec.dynamic && spec.soname == "" && spec.lang == "abi") {
+            return Err(err("E0806", "invalid manifest: dynamic foreign library requires a soname"));
+        }
+    }
+    return Ok(m);
+}
+
+pub fn load(caps: Caps, file: Text) -> Result[Manifest, LoadError] {
+    let source = match (caps.fs.read_text(file)) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0806", f"manifest not found: {file}: {error.message}"));
+        },
+    };
+    match (parse(source, file)) {
+        Ok(m) => {
+            var manifest = m;
+            manifest.manifest_hash = f"sha256:{sha256.sha256_text(source)}";
+            return Ok(manifest);
+        },
+        Err(error) => {
+            return Err(error);
+        },
+    }
+}
+
+pub fn find_for_entry(caps: Caps, entry: Text) -> Text {
+    var current = entry;
+    if (current.ends_with(".ceru") || current.ends_with(".toml") || current.ends_with(".lock")) {
+        current = path.dirname(current);
+    }
+    if (current.ends_with("/src")) {
+        current = path.dirname(current);
+    }
+    var depth: usize = 0;
+    while (current != "" && depth < 32) {
+        let candidate = path.join(current, "cerulean.toml");
+        match (caps.fs.read_text(candidate)) {
+            Ok(_) => {
+                return candidate;
+            },
+            Err(_) => {
+            },
+        }
+        if (current == "." || current == "/") {
+            break;
+        }
+        let parent = path.dirname(current);
+        if (parent == current) {
+            break;
+        }
+        current = parent;
+        depth += 1;
+    }
+    return "";
+}
+
+pub fn package_hash(caps: Caps, root: Text) -> Result[Text, LoadError] {
+    let scan = match (caps.proc.run("find", [root, "-type", "f"])) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0802", f"cannot hash package `{root}`: {error.message}"));
+        },
+    };
+    if (scan.status != 0) {
+        return Err(err("E0802", f"cannot hash package `{root}`: {scan.stderr}"));
+    }
+    let prefix = f"{root}/";
+    var paths: List[Text] = List.new();
+    var rels: List[Text] = List.new();
+    for (line in scan.stdout.split("\n")) {
+        if (line == "") {
+            continue;
+        }
+        var rel = line.clone();
+        if (line.starts_with(prefix)) {
+            rel = slice_text_bytes(line, prefix.len(), line.len());
+        }
+        if (rel == "cerulean.toml" || rel.starts_with("src/") || rel.starts_with("foreign/")) {
+            var at = paths.len();
+            var i: usize = 0;
+            while (i < rels.len()) {
+                if (rel < (rels.get(i) ?? rel)) {
+                    at = i;
+                    break;
+                }
+                i += 1;
+            }
+            paths.insert(at, line);
+            rels.insert(at, rel);
+        }
+    }
+    var blob = Bytes.new();
+    var pi: usize = 0;
+    while (pi < paths.len()) {
+        let file = paths.get(pi) ?? "";
+        let rel = rels.get(pi) ?? "";
+        let data = match (caps.fs.read_text(file)) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(err("E0802", f"cannot read package file `{file}`: {error.message}"));
+            },
+        };
+        let rel_bytes = rel.bytes();
+        let data_bytes = data.bytes();
+        var len_bytes: u64 = rel_bytes.len() as u64;
+        var shift: usize = 7;
+        while (shift > 0) {
+            blob.push((((len_bytes >> (shift * 8)) & 0xFF)) as? u8 ?? 0u8);
+            shift -= 1;
+        }
+        blob.push(((len_bytes & 0xFF)) as? u8 ?? 0u8);
+        var ri: usize = 0;
+        while (ri < rel_bytes.len()) {
+            blob.push(rel_bytes.get(ri) ?? 0);
+            ri += 1;
+        }
+        var data_len: u64 = data_bytes.len() as u64;
+        shift = 7;
+        while (shift > 0) {
+            blob.push((((data_len >> (shift * 8)) & 0xFF)) as? u8 ?? 0u8);
+            shift -= 1;
+        }
+        blob.push(((data_len & 0xFF)) as? u8 ?? 0u8);
+        var di: usize = 0;
+        while (di < data_bytes.len()) {
+            blob.push(data_bytes.get(di) ?? 0);
+            di += 1;
+        }
+        pi += 1;
+    }
+    return Ok(f"sha256:{sha256.sha256_bytes(blob)}");
+}
+
+fn escape_toml(value: Text) -> Text {
+    var out = "";
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 92) {
+            out = f"{out}\\\\";
+        } else if (c == 34) {
+            out = f"{out}\\\"";
+        } else if (c == 10) {
+            out = f"{out}\\n";
+        } else {
+            out = f"{out}{slice_text_bytes(value, i, i + 1)}";
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn sort_packages(items: List[LockPkg]) -> List[LockPkg] {
+    var out: List[LockPkg] = List.new();
+    for (item in items) {
+        var at = out.len();
+        var i: usize = 0;
+        while (i < out.len()) {
+            if (item.name < (out.get(i) ?? item).name) {
+                at = i;
+                break;
+            }
+            i += 1;
+        }
+        out.insert(at, item);
+    }
+    return out;
+}
+
+fn sorted_strings(items: List[Text]) -> List[Text] {
+    var out: List[Text] = List.new();
+    for (item in items) {
+        var at = out.len();
+        var i: usize = 0;
+        while (i < out.len()) {
+            if (item < (out.get(i) ?? item)) {
+                at = i;
+                break;
+            }
+            i += 1;
+        }
+        out.insert(at, item);
+    }
+    return out;
+}
+
+pub fn lock_text(packages: List[LockPkg]) -> Text {
+    var lines: List[Text] = List.new();
+    lines.push("version = 1");
+    lines.push("");
+    for (pkg in sort_packages(packages)) {
+        lines.push("[[package]]");
+        lines.push(f"name = \"{escape_toml(pkg.name)}\"");
+        lines.push(f"version = \"{escape_toml(pkg.version)}\"");
+        lines.push(f"source = \"{escape_toml(pkg.source)}\"");
+        lines.push(f"hash = \"{escape_toml(pkg.hash)}\"");
+        if (!pkg.deps.is_empty()) {
+            var dep_items = "";
+            for (dep in sorted_strings(pkg.deps)) {
+                if (dep_items != "") {
+                    dep_items = f"{dep_items}, ";
+                }
+                dep_items = f"{dep_items}\"{escape_toml(dep)}\"";
+            }
+            lines.push(f"dependencies = [{dep_items}]");
+        }
+        lines.push("");
+    }
+    return text.join_list(lines, "\n");
+}
+
+pub fn parse_lock(source: Text) -> List[LockPkg] {
+    var packages: List[LockPkg] = List.new();
+    var current_index: i64 = -1;
+    for (raw_line in source.split("\n")) {
+        let line = trim_comment(raw_line);
+        if (line == "[[package]]") {
+            packages.push(LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() });
+            current_index = (packages.len() - 1) as? i64 ?? -1;
+            continue;
+        }
+        if (current_index < 0) {
+            continue;
+        }
+        let key_name = key_part(line);
+        let value = value_part(line);
+        if (key_name == "name") {
+            var pkg = packages.get(current_index as? usize ?? 0) ?? LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() };
+            pkg.name = parse_quoted(value);
+            packages.set(current_index as? usize ?? 0, pkg);
+        } else if (key_name == "version") {
+            var pkg = packages.get(current_index as? usize ?? 0) ?? LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() };
+            pkg.version = parse_quoted(value);
+            packages.set(current_index as? usize ?? 0, pkg);
+        } else if (key_name == "source") {
+            var pkg = packages.get(current_index as? usize ?? 0) ?? LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() };
+            pkg.source = parse_quoted(value);
+            packages.set(current_index as? usize ?? 0, pkg);
+        } else if (key_name == "hash") {
+            var pkg = packages.get(current_index as? usize ?? 0) ?? LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() };
+            pkg.hash = parse_quoted(value);
+            packages.set(current_index as? usize ?? 0, pkg);
+        } else if (key_name == "dependencies") {
+            var pkg = packages.get(current_index as? usize ?? 0) ?? LockPkg { name: "", version: "", source: "", hash: "", deps: List.new() };
+            pkg.deps = parse_string_array(value);
+            packages.set(current_index as? usize ?? 0, pkg);
+        }
+    }
+    return packages;
+}
+
+struct ResolveState {
+    pub packages: List[LockPkg],
+    pub roots: List[Text],
+    pub seen: List[Text],
+    pub stack: List[Text],
+    pub failed: bool,
+    pub code: Text,
+    pub message: Text,
+}
+
+fn dep_root(m: Manifest, dep: DepSpec) -> Text {
+    if (dep.path != "") {
+        return path.join(m.root, dep.path);
+    }
+    let vendored = path.join(path.join(m.root, "vendor"), dep.name);
+    return vendored;
+}
+
+fn resolve_dep(caps: Caps, parent: Manifest, dep: DepSpec, inout state: ResolveState) {
+    if (state.failed) {
+        return;
+    }
+    let declared_root = dep_root(parent, dep);
+    let vendor_root = path.join(path.join(parent.root, "vendor"), dep.name);
+    var root = declared_root.clone();
+    var using_vendor = false;
+    if (vendor_root != declared_root) {
+        match (load(caps, path.join(vendor_root, "cerulean.toml"))) {
+            Ok(_) => {
+                root = vendor_root;
+                using_vendor = true;
+            },
+            Err(_) => {
+            },
+        }
+    } else if (dep.path == "") {
+        using_vendor = true;
+    }
+    let child_manifest_path = path.join(root, "cerulean.toml");
+    var child = match (load(caps, child_manifest_path)) {
+        Ok(value) => value,
+        Err(error) => {
+            state.failed = true;
+            state.code = "E0806";
+            state.message = f"dependency `{dep.name}` has no local manifest: {error.message}";
+            return;
+        },
+    };
+    let name = if (child.name != "") { child.name } else { dep.name };
+    if (list_has(state.stack, name)) {
+        state.failed = true;
+        state.code = "E0804";
+        state.message = f"cyclic package dependency involving `{name}`";
+        return;
+    }
+    if (list_has(state.seen, name)) {
+        return;
+    }
+    let actual = match (package_hash(caps, root)) {
+        Ok(value) => value,
+        Err(error) => {
+            state.failed = true;
+            state.code = error.code;
+            state.message = error.message;
+            return;
+        },
+    };
+    if (dep.hash != "" && dep.hash != actual) {
+        state.failed = true;
+        state.code = "E0802";
+        state.message = f"dependency `{name}` hash mismatch: expected {dep.hash}, got {actual}";
+        return;
+    }
+    let source = if (using_vendor) { path.join("vendor", dep.name) } else { dep.path };
+    var dep_names: List[Text] = List.new();
+    for (child_dep in child.deps) {
+        dep_names.push(child_dep.name);
+    }
+    state.seen.push(name);
+    state.packages.push(LockPkg { name: name, version: child.version, source: source, hash: actual, deps: dep_names });
+    state.roots.push(root);
+    state.stack.push(name);
+    for (child_dep in child.deps) {
+        resolve_dep(caps, child, child_dep, inout state);
+        if (state.failed) {
+            return;
+        }
+    }
+    state.stack.pop();
+}
+
+pub fn resolve(caps: Caps, m: Manifest, validate_lock: bool) -> Result[Resolution, LoadError] {
+    let root_hash = match (package_hash(caps, m.root)) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(error);
+        },
+    };
+    var dep_names: List[Text] = List.new();
+    for (dep in m.deps) {
+        dep_names.push(dep.name);
+    }
+    var initial: List[LockPkg] = List.new();
+    initial.push(LockPkg { name: m.name, version: m.version, source: ".", hash: root_hash, deps: dep_names });
+    var state = ResolveState { packages: initial, roots: List.new(), seen: List.new(), stack: List.new(), failed: false, code: "", message: "" };
+    state.roots.push(m.root);
+    state.seen.push(m.name);
+    state.stack.push(m.name);
+    for (dep in m.deps) {
+        resolve_dep(caps, m, dep, inout state);
+        if (state.failed) {
+            return Err(err(state.code, state.message));
+        }
+    }
+    let canonical_lock = lock_text(state.packages);
+    let lock_hash = f"sha256:{sha256.sha256_text(canonical_lock)}";
+    let lock_path = path.join(m.root, "cerulean.lock");
+    if (validate_lock) {
+        match (caps.fs.read_text(lock_path)) {
+            Ok(existing) => {
+                let parsed = parse_lock(existing);
+                for (pkg in parsed) {
+                    if (pkg.source.starts_with("/") || pkg.source.starts_with("~")) {
+                        return Err(err("E0806", f"invalid manifest: absolute lockfile source `{pkg.source}`"));
+                    }
+                }
+                let existing_canonical = lock_text(parsed);
+                if (existing_canonical != lock_text(state.packages)) {
+                    return Err(err("E0806", "lockfile is stale; run `ceru lock`"));
+                }
+            },
+            Err(_) => {
+            },
+        }
+    }
+    return Ok(Resolution { manifest: m, packages: state.packages, roots: state.roots, lock_text: canonical_lock, lock_hash: lock_hash, manifest_hash: m.manifest_hash, lockfile_hash: lock_hash });
+}
+
+pub fn write_lock(caps: Caps, res: Resolution, out: Text) -> Result[(), LoadError] {
+    match (caps.fs.write_text(out, res.lock_text)) {
+        Ok(_) => {
+            return Ok(());
+        },
+        Err(error) => {
+            return Err(err("E0806", f"cannot write lockfile `{out}`: {error.message}"));
+        },
+    }
+}
+
+pub fn vendor(caps: Caps, m: Manifest) -> Result[Text, LoadError] {
+    var roots: List[Text] = List.new();
+    let vendor_root = path.join(m.root, "vendor");
+    let mk = match (caps.proc.run("mkdir", ["-p", vendor_root])) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0806", f"cannot create vendor directory: {error.message}"));
+        },
+    };
+    if (mk.status != 0) {
+        return Err(err("E0806", "cannot create vendor directory"));
+    }
+    for (dep in m.deps) {
+        let target = path.join(vendor_root, dep.name);
+        let src = if (dep.path != "") { path.join(m.root, dep.path) } else { target };
+        if (src != target) {
+            var src_available = false;
+            match (caps.fs.read_text(path.join(src, "cerulean.toml"))) {
+                Ok(_value) => {
+                    src_available = true;
+                },
+                Err(_missing) => {
+                },
+            }
+            if (src_available) {
+                let _clean = caps.proc.run("rm", ["-rf", target]);
+                let cp = match (caps.proc.run("cp", ["-R", src, target])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Err(err("E0806", f"vendor failed: {error.message}"));
+                    },
+                };
+                if (cp.status != 0) {
+                    return Err(err("E0806", f"vendor failed for `{dep.name}`: {cp.stderr}"));
+                }
+                let _ro = caps.proc.run("chmod", ["-R", "a-w", target]);
+            } else {
+                var target_available = false;
+                match (caps.fs.read_text(path.join(target, "cerulean.toml"))) {
+                    Ok(_value) => {
+                        target_available = true;
+                    },
+                    Err(_missing) => {
+                    },
+                }
+                if (!target_available) {
+                    return Err(err("E0806", f"vendor failed for `{dep.name}`: source manifest not found"));
+                }
+            }
+        }
+        roots.push(target);
+    }
+    return Ok(text.join_list(roots, "\n"));
+}
+
+fn replace_dep_lines(source: Text, name: Text, replacement: Text) -> Text {
+    let lines = source.split("\n");
+    var out: List[Text] = List.new();
+    var section = "";
+    var inserted = false;
+    var has_dep_section = false;
+    for (line in lines) {
+        let trimmed = text.trim(line);
+        if (trimmed.starts_with("[")) {
+            if (section == "[dependencies]" && !inserted && replacement != "") {
+                out.push(replacement);
+                inserted = true;
+            }
+            section = trimmed.clone();
+            if (trimmed == "[dependencies]") {
+                has_dep_section = true;
+            }
+            out.push(line);
+            continue;
+        }
+        if (section == "[dependencies]" && trimmed.starts_with(f"{name} =")) {
+            if (replacement != "") {
+                out.push(replacement);
+                inserted = true;
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    if (!has_dep_section && replacement != "") {
+        out.push("");
+        out.push("[dependencies]");
+        out.push(replacement);
+    } else if (section == "[dependencies]" && !inserted && replacement != "") {
+        out.push(replacement);
+    }
+    return text.join_list(out, "\n");
+}
+
+pub fn add_dependency(caps: Caps, manifest_path: Text, name: Text, dep_path: Text, version_in: Text, hash_in: Text) -> Result[Manifest, LoadError] {
+    if (dep_path.starts_with("/")) {
+        return Err(err("E0806", "dependency path must be relative"));
+    }
+    let root = path.join(path.dirname(manifest_path), dep_path);
+    var version = version_in;
+    var digest = hash_in;
+    if (digest == "") {
+        digest = match (package_hash(caps, root)) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(error);
+            },
+        };
+    }
+    if (version == "") {
+        match (load(caps, path.join(root, "cerulean.toml"))) {
+            Ok(child) => {
+                version = child.version;
+            },
+            Err(_) => {
+                version = "0.1.0";
+            },
+        }
+    }
+    let source = match (caps.fs.read_text(manifest_path)) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0806", f"cannot read manifest: {error.message}"));
+        },
+    };
+    let line = f"{name} = {{ path = \"{escape_toml(dep_path)}\", version = \"{escape_toml(version)}\", hash = \"{escape_toml(digest)}\" }}";
+    let updated = replace_dep_lines(source, name, line);
+    match (caps.fs.write_text(manifest_path, updated)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(err("E0806", f"cannot write manifest: {error.message}"));
+        },
+    }
+    return load(caps, manifest_path);
+}
+
+pub fn remove_dependency(caps: Caps, manifest_path: Text, name: Text) -> Result[Manifest, LoadError] {
+    let source = match (caps.fs.read_text(manifest_path)) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0806", f"cannot read manifest: {error.message}"));
+        },
+    };
+    let updated = replace_dep_lines(source, name, "");
+    match (caps.fs.write_text(manifest_path, updated)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(err("E0806", f"cannot write manifest: {error.message}"));
+        },
+    }
+    return load(caps, manifest_path);
+}

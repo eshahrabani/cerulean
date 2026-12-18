@@ -3329,6 +3329,21 @@ class Checker:
 
     def lookup_method(self, ty: Type, name: str) -> tuple[object, str, Type] | None:
         ty = self._unwrap_view(ty)
+        if ty.kind == "typeparam" and self.fn is not None:
+            for bound in self.fn.bounds.get(ty.name, []):
+                td = self.program.types.get(bound)
+                if td is None:
+                    td = self.program.types.get(short_name(bound))
+                if td is not None and name in td.methods:
+                    fn = td.methods[name]
+                    mode = fn.params[0].mode if fn.params and fn.params[0].name == "self" else "shared"
+                    if mode == "take":
+                        return None
+                    return (fn, mode or "shared", interface_type(td.name))
+                methods = INTERFACE_METHODS.get(short_name(bound))
+                if methods and name in methods:
+                    m = methods[name]
+                    return (m, m.receiver_mode, interface_type(bound))
         if ty.kind == "dyn":
             td = self.program.types.get(ty.name)
             if td is not None and name in td.methods:
@@ -3556,7 +3571,7 @@ class Checker:
             if sig is None:
                 return ERROR_TYPE
             params, ret, _ = sig
-            self._check_args(call.args, [ParamInfo(f"arg{i}", None, p, call.args[i].span if i < len(call.args) else call.span) for i, p in enumerate(params)], call.span, generic=isinstance(method, FnInfo))
+            self._check_args(call.args, [ParamInfo(f"arg{i}", None, p, call.args[i].span if i < len(call.args) else call.span) for i, p in enumerate(params)], call.span, generic=isinstance(method, FnInfo), allow_bytes=(callee.name == "write_text" and recv_ty.name in ("Fs", "FakeFs")))
             if receiver_borrow is not None and receiver_borrow in self.borrows:
                 self.borrows.remove(receiver_borrow)
             call.resolved_kind = "method"
@@ -3638,6 +3653,7 @@ class Checker:
             [ParamInfo(f"arg{i}", None, p, call.args[i].span if i < len(call.args) else call.span) for i, p in enumerate(params)],
             call.span,
             generic=isinstance(method, FnInfo),
+            allow_bytes=(name == "write_text" and recv_ty.name in ("Fs", "FakeFs")),
         )
         if receiver_borrow is not None and receiver_borrow in self.borrows:
             self.borrows.remove(receiver_borrow)
@@ -3735,6 +3751,7 @@ class Checker:
             [ParamInfo(f"arg{i}", None, p, call.args[i].span if i < len(call.args) else call.span) for i, p in enumerate(params)],
             call.span,
             generic=False,
+            allow_bytes=(method.name == "write_text" and receiver.name in ("Fs", "FakeFs")),
         )
         call.resolved_kind = "static" if static else "builtin_method"
         call.method = method
@@ -3971,6 +3988,7 @@ class Checker:
         *,
         generic: bool,
         mode_required: bool = True,
+        allow_bytes: bool = False,
     ) -> None:
         if len(args) != len(params):
             self.error(
@@ -3999,8 +4017,10 @@ class Checker:
                     f"parameter {i + 1} is a shared borrow; remove `{arg.mode}`",
                     arg.span,
                 )
-            ty = self.check_expr(arg.expr, p.ty)
-            self.check_assignable(ty, p.ty, arg.expr.span, arg.expr)
+            allow_b = allow_bytes and i == len(params) - 1
+            ty = self.check_expr(arg.expr) if allow_b else self.check_expr(arg.expr, p.ty)
+            if not (allow_b and ty == BYTES):
+                self.check_assignable(ty, p.ty, arg.expr.span, arg.expr)
             if ty.kind == "view" and expected_mode in ("inout", "take"):
                 self.error("E0309", "a view cannot be passed by inout or take", arg.span)
             if expected_mode == "take":

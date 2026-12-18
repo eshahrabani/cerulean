@@ -10,6 +10,10 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+#ifdef CERU_TESTING
+#include <setjmp.h>
+#endif
 
 typedef enum {
     CR_UNIT = 0,
@@ -111,6 +115,7 @@ struct CrObj {
     size_t len;
     const char **names; /* NULL means positional fields */
     CrValue *fields;
+    int dropped;
 };
 
 struct CrRange {
@@ -149,11 +154,17 @@ typedef CrValue (*CrClosureFn)(CrValue *args, size_t argc, CrValue env);
 struct CrClosure {
     CrClosureFn fn;
     CrValue env;
+    void *cptr;
 };
 
 #define CR_IS_TAG(v, t) ((v).tag == (t))
 
 void cr_fail(const char *code, const char *fmt, ...);
+#ifdef CERU_TESTING
+extern jmp_buf cr_test_jmp;
+extern int cr_test_active;
+extern char cr_test_error[512];
+#endif
 
 CrValue cr_unit(void);
 CrValue cr_bool(int value);
@@ -174,6 +185,8 @@ CrValue cr_bytes_view(const unsigned char *data, size_t len);
 CrValue *cr_text_bytes_cached(CrValue value);
 CrValue *cr_text_handle_cached(CrStr *str);
 CrValue cr_seq_new(void);
+CrValue cr_set_new(void);
+void cr_set_insert_value(CrValue set, CrValue key);
 CrValue cr_i64seq_new(void);
 CrValue cr_i64seq_with_capacity(size_t count);
 CrValue cr_i64seq_filled(size_t count, long long value);
@@ -213,6 +226,7 @@ CrValue cr_null(void);
 CrValue cr_range(CrValue start, CrValue end, int inclusive);
 CrValue cr_caps(void);
 CrValue cr_closure_new(CrClosureFn fn, CrValue env);
+CrValue cr_closure_new_c(CrClosureFn fn, CrValue env, void *cptr);
 typedef CrValue (*CrMethodFn)(CrValue recv, CrValue *args, size_t argc);
 void cr_register_method(const char *type, const char *name, CrMethodFn fn);
 CrValue cr_call_value(CrValue fn, CrValue *args, size_t argc);
@@ -222,6 +236,7 @@ CrStr *cr_render(CrValue value);
 CrValue cr_concat(CrValue left, CrValue right);
 CrValue cr_concat_parts(size_t count, CrValue *parts);
 void cr_print(CrValue value, int to_stderr);
+CrValue cr_text_u64(CrValue value);
 void cr_assert(CrValue cond, CrValue message);
 void cr_assume(CrValue cond);
 void cr_panic(CrValue message);
@@ -249,6 +264,7 @@ int cr_compare(CrValue left, CrValue right); /* -1, 0, 1 */
 
 CrValue cr_cast(CrValue value, const char *target);
 CrValue cr_cast_checked(CrValue value, const char *target);
+CrValue cr_cast_checked_typed(CrValue value, const char *target, const char *source);
 CrValue cr_cast_force(CrValue value, const char *target);
 CrValue cr_is(CrValue value, const char *target);
 int cr_is_variant(CrValue value, const char *variant);
@@ -259,8 +275,11 @@ CrValue cr_coalesce(CrValue value, CrValue fallback);
 
 CrValue cr_call_builtin(const char *name, CrValue *args, size_t argc);
 CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t argc);
+CrValue cr_int_arith_typed(CrValue receiver, const char *name, CrValue rhs, const char *type);
 CrValue cr_optional_method(CrValue receiver, const char *name, CrValue *args, size_t argc);
 CrValue cr_call_static(const char *type, const char *name, CrValue *args, size_t argc);
+void cr_drop_value(CrValue value);
+static inline void cr_cleanup_value(CrValue *value) { cr_drop_value(*value); }
 
 /* FFI marshaling (C ABI subset). */
 long long cr_to_i64(CrValue value);
@@ -269,10 +288,16 @@ double cr_to_f64(CrValue value);
 float cr_to_f32(CrValue value);
 int cr_to_bool(CrValue value);
 const char *cr_to_cstr(CrValue value);
+void *cr_to_ptr(CrValue value);
+CrValue cr_from_ptr(void *value);
 CrValue cr_from_i64(long long value);
 CrValue cr_from_u64(uint64_t value);
 CrValue cr_from_f64(double value);
 CrValue cr_from_f32(float value);
+CrValue cr_f32_from_bits(CrValue bits);
+CrValue cr_f64_from_bits(CrValue bits);
+CrValue cr_f32_to_bits(CrValue value);
+CrValue cr_f64_to_bits(CrValue value);
 CrValue cr_from_bool(int value);
 CrValue cr_from_cstr(const char *value);
 
@@ -315,6 +340,141 @@ static inline CrValue cr_div(CrValue a, CrValue b) {
     if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) return cr_float(a.u.f / b.u.f);
     return cr_binary("/", a, b);
 }
+static inline int cr_int_type_info(const char *ty, int *bits, int *is_signed) {
+    if (!ty) return 0;
+    if (strcmp(ty, "i8") == 0) { *bits = 8; *is_signed = 1; return 1; }
+    if (strcmp(ty, "i16") == 0) { *bits = 16; *is_signed = 1; return 1; }
+    if (strcmp(ty, "i32") == 0) { *bits = 32; *is_signed = 1; return 1; }
+    if (strcmp(ty, "i64") == 0 || strcmp(ty, "isize") == 0) { *bits = 64; *is_signed = 1; return 1; }
+    if (strcmp(ty, "u8") == 0) { *bits = 8; *is_signed = 0; return 1; }
+    if (strcmp(ty, "u16") == 0) { *bits = 16; *is_signed = 0; return 1; }
+    if (strcmp(ty, "u32") == 0) { *bits = 32; *is_signed = 0; return 1; }
+    if (strcmp(ty, "u64") == 0 || strcmp(ty, "usize") == 0) { *bits = 64; *is_signed = 0; return 1; }
+    if (strcmp(ty, "char") == 0) { *bits = 32; *is_signed = 0; return 1; }
+    return 0;
+}
+
+static inline unsigned long long cr_width_mask(int bits) {
+    return bits >= 64 ? ~0ULL : ((1ULL << bits) - 1ULL);
+}
+
+static inline long long cr_width_normalize(unsigned long long raw, int bits, int is_signed) {
+    unsigned long long masked = raw & cr_width_mask(bits);
+    if (is_signed && bits < 64 && (masked & (1ULL << (bits - 1)))) masked |= ~cr_width_mask(bits);
+    return (long long)masked;
+}
+
+static inline CrValue cr_typed_int_finish(__int128 value, int bits, int is_signed, int wrap, const char *ty, const char *op) {
+    __int128 minv = is_signed ? -((__int128)1 << (bits - 1)) : 0;
+    __int128 maxv = is_signed ? (((__int128)1 << (bits - 1)) - 1) : (((__int128)1 << bits) - 1);
+    if (!wrap && (value < minv || value > maxv)) cr_fail("R0003", "integer overflow in `%s` for %s", op, ty);
+    unsigned long long raw = (unsigned long long)((__uint128_t)value & (__uint128_t)cr_width_mask(bits));
+    long long normalized = cr_width_normalize(raw, bits, is_signed);
+    return cr_int(normalized);
+}
+
+static inline CrValue cr_binary_t(const char *op, CrValue a, CrValue b, const char *ty, int wrap) {
+    if (ty && (strcmp(ty, "f32") == 0 || strcmp(ty, "f64") == 0)) {
+        if (a.tag == CR_FLOAT && b.tag == CR_FLOAT) {
+            double x = a.u.f, y = b.u.f;
+            if (strcmp(op, "==") == 0) return cr_bool(x == y);
+            if (strcmp(op, "!=") == 0) return cr_bool(x != y);
+            if (strcmp(op, "<") == 0) return cr_bool(x < y);
+            if (strcmp(op, "<=") == 0) return cr_bool(x <= y);
+            if (strcmp(op, ">") == 0) return cr_bool(x > y);
+            if (strcmp(op, ">=") == 0) return cr_bool(x >= y);
+            double r = 0.0;
+            if (strcmp(op, "+") == 0) r = x + y;
+            else if (strcmp(op, "-") == 0) r = x - y;
+            else if (strcmp(op, "*") == 0) r = x * y;
+            else if (strcmp(op, "/") == 0) r = x / y;
+            else return cr_binary(op, a, b);
+            if (strcmp(ty, "f32") == 0) return cr_from_f32((float)r);
+            return cr_float(r);
+        }
+        return cr_binary(op, a, b);
+    }
+    int bits = 0;
+    int is_signed = 0;
+    if (!cr_int_type_info(ty, &bits, &is_signed)) return cr_binary(op, a, b);
+    if (a.tag != CR_INT || b.tag != CR_INT) return cr_binary(op, a, b);
+    unsigned long long mask = cr_width_mask(bits);
+    unsigned long long ua = ((unsigned long long)a.u.i) & mask;
+    unsigned long long ub = ((unsigned long long)b.u.i) & mask;
+    long long sa = cr_width_normalize(ua, bits, 1);
+    long long sb = cr_width_normalize(ub, bits, 1);
+    if (strcmp(op, "==") == 0) return cr_bool(is_signed ? sa == sb : ua == ub);
+    if (strcmp(op, "!=") == 0) return cr_bool(is_signed ? sa != sb : ua != ub);
+    if (strcmp(op, "<") == 0) return cr_bool(is_signed ? sa < sb : ua < ub);
+    if (strcmp(op, "<=") == 0) return cr_bool(is_signed ? sa <= sb : ua <= ub);
+    if (strcmp(op, ">") == 0) return cr_bool(is_signed ? sa > sb : ua > ub);
+    if (strcmp(op, ">=") == 0) return cr_bool(is_signed ? sa >= sb : ua >= ub);
+    if (strcmp(op, "&") == 0) return cr_int((long long)(cr_width_normalize(ua & ub, bits, is_signed)));
+    if (strcmp(op, "|") == 0) return cr_int((long long)(cr_width_normalize(ua | ub, bits, is_signed)));
+    if (strcmp(op, "^") == 0) return cr_int((long long)(cr_width_normalize(ua ^ ub, bits, is_signed)));
+    if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0) {
+        unsigned long long count = (unsigned long long)b.u.i;
+        if (b.u.i < 0 || count >= (unsigned long long)bits) cr_fail("R0003", "invalid shift count");
+        if (strcmp(op, "<<") == 0) {
+            __uint128_t shifted = ((__uint128_t)ua) << count;
+            __int128 signed_result = is_signed ? (__int128)sa * (((__int128)1) << count) : (__int128)shifted;
+            return cr_typed_int_finish(signed_result, bits, is_signed, 0, ty, op);
+        }
+        if (is_signed) return cr_int((long long)(sa >> count));
+        return cr_int(cr_width_normalize(ua >> count, bits, 0));
+    }
+    if (is_signed) {
+        __int128 x = sa;
+        __int128 y = sb;
+        if (strcmp(op, "/") == 0 || strcmp(op, "%") == 0) {
+            long long sx = sa;
+            long long sy = sb;
+            if (sy == 0) cr_fail("R0003", "division by zero");
+            if (sx == (-9223372036854775807LL - 1) && sy == -1 && bits == 64) cr_fail("R0003", "integer overflow");
+            long long z = strcmp(op, "/") == 0 ? sx / sy : sx % sy;
+            return cr_typed_int_finish((__int128)z, bits, 1, 0, ty, op);
+        }
+        __int128 z = 0;
+        if (strcmp(op, "+") == 0) z = x + y;
+        else if (strcmp(op, "-") == 0) z = x - y;
+        else if (strcmp(op, "*") == 0) z = x * y;
+        else return cr_binary(op, a, b);
+        return cr_typed_int_finish(z, bits, 1, wrap, ty, op);
+    } else {
+        __uint128_t x = ua;
+        __uint128_t y = ub;
+        if (strcmp(op, "/") == 0 || strcmp(op, "%") == 0) {
+            unsigned long long ux = ua;
+            unsigned long long uy = ub;
+            if (uy == 0) cr_fail("R0003", "division by zero");
+            unsigned long long z = strcmp(op, "/") == 0 ? ux / uy : ux % uy;
+            return cr_typed_int_finish((__int128)(__uint128_t)z, bits, 0, 0, ty, op);
+        }
+        __int128 z = 0;
+        if (strcmp(op, "-") == 0 && x < y && !wrap) cr_fail("R0003", "integer overflow in `%s` for %s", op, ty);
+        if (strcmp(op, "+") == 0) z = (__int128)(x + y);
+        else if (strcmp(op, "-") == 0) z = (__int128)((__uint128_t)(x - y) & (__uint128_t)mask);
+        else if (strcmp(op, "*") == 0) z = (__int128)(x * y);
+        else return cr_binary(op, a, b);
+        return cr_typed_int_finish(z, bits, 0, wrap, ty, op);
+    }
+}
+
+static inline CrValue cr_neg_t(CrValue value, const char *ty, int wrap) {
+    if (value.tag != CR_INT) return cr_neg(value);
+    int bits = 0;
+    int is_signed = 0;
+    if (!cr_int_type_info(ty, &bits, &is_signed)) return cr_neg(value);
+    unsigned long long mask = cr_width_mask(bits);
+    unsigned long long ua = ((unsigned long long)value.u.i) & mask;
+    if (is_signed) {
+        long long x = cr_width_normalize(ua, bits, 1);
+        return cr_typed_int_finish(-(__int128)x, bits, 1, wrap, ty, "-");
+    }
+    if (ua != 0 && !wrap) cr_fail("R0003", "integer overflow in `-` for %s", ty);
+    return cr_int(cr_width_normalize((0ULL - ua) & mask, bits, 0));
+}
+
 static inline CrValue cr_mod(CrValue a, CrValue b) {
     if (a.tag == CR_INT && b.tag == CR_INT) {
         if (b.u.i == 0) cr_fail("R0003", "division by zero");

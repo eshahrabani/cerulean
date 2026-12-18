@@ -52,6 +52,7 @@ fn rules() -> List[Text] {
     out.push("E0214|types.arity|types.arity");
     out.push("E0215|types.never|types.never");
     out.push("E0216|types.optional_suffix|types.optional_suffix");
+    out.push("E0217|types.numeric_conversion|types.numeric_conversion");
     out.push("E0301|ownership.move|ownership.move");
     out.push("E0302|ownership.initialization|ownership.initialization");
     out.push("E0303|ownership.move_borrowed|ownership.move_borrowed");
@@ -98,6 +99,7 @@ fn rules() -> List[Text] {
     out.push("E0610|ffi.pointer|ffi.pointer");
     out.push("E0611|ffi.call|ffi.call");
     out.push("E0612|ffi.asm|ffi.asm");
+    out.push("E0613|ffi.intrinsic|ffi.intrinsic");
     out.push("E0701|concurrency.send|concurrency.send");
     out.push("E0702|concurrency.sync|concurrency.sync");
     out.push("E0703|concurrency.await|concurrency.await");
@@ -114,12 +116,19 @@ fn rules() -> List[Text] {
     out.push("E0807|build.cache|build.cache");
     out.push("E0808|build.policy|build.policy");
     out.push("E0809|build.unsupported|build.unsupported");
+    out.push("E0810|build.runtime_profile|build.runtime_profile");
     out.push("E0901|trust.stale_base|trust.stale_base");
     out.push("E0902|trust.authority|trust.authority");
     out.push("E0903|trust.obligation|trust.obligation");
     out.push("E0904|trust.malformed|trust.malformed");
     out.push("E0905|trust.slice|trust.slice");
     out.push("E0906|trust.attestation|trust.attestation");
+    out.push("F0001|foreign.c|foreign.c");
+    out.push("F0002|foreign.cpp|foreign.cpp");
+    out.push("F0003|foreign.rust|foreign.rust");
+    out.push("F0004|foreign.asm|foreign.asm");
+    out.push("F0005|foreign.abi_layout|foreign.abi_layout");
+    out.push("F0006|foreign.unsupported_header|foreign.unsupported_header");
     out.push("W0101|warnings.deprecated|warnings.deprecated");
     out.push("W0102|warnings.must_use|warnings.must_use");
     out.push("W0103|warnings.panic|warnings.panic");

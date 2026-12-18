@@ -26,8 +26,8 @@ library source compilation as well as the compiler's own sources.
 Bootstrap profile **B0** is partial and does not claim Levels 0–7 conformance.
 The normative rules added in the 2026-12 intrinsic/ABI/numeric tightening
 (`E0217`, `E0613`, `E0810`, retiring ambient `Raw.*`, absolute `link` path
-rejection, declared intrinsic registry) are not yet enforced end-to-end by B0;
-see [Declared deviations and gaps](#declared-deviations-and-gaps).
+rejection, and the declared intrinsic registry) are enforced by B0; remaining
+gaps are listed under [Declared deviations and gaps](#declared-deviations-and-gaps).
 
 ## C-free direct machine-code backend
 
@@ -162,8 +162,13 @@ Bootstrap profile (`B0`) supports:
   llvm`/`--backend c`. Programs without a `main` are rejected with `E0806`;
   inline assembly, Rust/assembly foreign modules, and other non-C/C++ foreign
   ABIs are rejected with `E0809`;
-- a JSON-RPC `agent` subset with `check`, `verify`, `valid_next`,
-  `capabilities`, and `context` methods and JSONL responses;
+- a JSON-RPC `agent` server with `check`, `verify`, `context`, `capabilities`,
+  `valid_next`, `type_at`, `borrow_state`, `explain`, `fix`, and `impact`
+  methods and JSONL responses;
+- self-hosted WASM emission (`--backend wasm`), declarative manifest/lockfile
+  (`lock`, `update`, `add`, `remove`, `vendor`) workflows, `doc`, `intrinsics`,
+  structured `run --json`/`test --json` verification reports, and
+  `verify --certificate` report emission alongside a build manifest certificate;
 - a full-layout canonical `fmt` over files and directories (`--check`,
   `--json`), and a `verify` report over files and directories that gates
   formatting, checks, and per-source native tests with a schema-valid
@@ -175,7 +180,8 @@ Bootstrap profile (`B0`) supports:
   `requires`/`ensures` (including `old`/`result`) are runtime-checked by the
   current native backends;
 - `@pure`, `@no_alloc`, and `@no_panic` call-graph fixpoint checks (including
-  transitive propagation), plus `@must_use` warnings promoted by `verify`;
+  transitive propagation), `@must_use` warnings promoted by `verify`, and
+  scoped `@allow` warning suppression;
 - capability-policy checks for `--deny <cap>`: direct `caps.<cap>` use is
   propagated to callers; capability-type flow and least-authority analysis
   remain unavailable;
@@ -198,32 +204,40 @@ Bootstrap profile (`B0`) supports:
   discovery work through the retained C backend, and C++ foreign declarations
   work through the retained C backend, both with a host toolchain.
 
-B0 does not support `async`, inline assembly execution, foreign Rust/assembly
-execution, or `static mut`. Ownership checking does not include full alias
-analysis or lifetime inference; interface method bodies compile and dispatch
-dynamically; capability-type flow and least-authority analysis are
-unavailable. The checker is conservative: it rejects unknown names/modules,
-duplicate definitions, wrong arity, assignment to a `let`, non-boolean
-conditions, missing fields, non-exhaustive matches over known
-enums/`Option`/`Result`, and obviously incompatible primitive types, and
-deliberately does not reject programs whose ownership, capability, or interface
-properties it cannot prove.
+The self-hosted compiler supports synchronous `async`/`await` lowering,
+inline assembly execution, foreign C/C++/Rust/assembly modules, and
+`static mut` behind `unsafe` through the retained native backends, along with
+capability-type flow through aliases and aggregates and reachable-graph
+least-authority policy checking. Ownership checking includes flow-sensitive
+last-use borrow extents but still has partial alias and lifetime inference;
+interface method bodies compile and dispatch dynamically. The checker is
+conservative: it rejects unknown names/modules, duplicate definitions, wrong
+arity, assignment to a `let`, non-boolean conditions, missing fields,
+non-exhaustive matches over known enums/`Option`/`Result`, and obviously
+incompatible primitive types, and deliberately does not reject programs whose
+ownership, capability, or interface properties it cannot prove.
 
 ## Declared deviations and gaps
 
-Fixed self-hosted deviations (see [`DEVIATIONS.md`](DEVIATIONS.md)): WASM
-emission, manifest/lockfile/vendor/package commands, and agent JSON-RPC methods
-beyond `check`, `verify`, `context`, `capabilities`, and `valid_next` remain
-legacy-only through `python3 legacy/ceru`.
+Replacement deviations are fixed; see [`DEVIATIONS.md`](DEVIATIONS.md) (count
+0). WASM emission, manifest/lockfile/vendor/package commands, and the extra
+agent JSON-RPC methods are implemented by the self-hosted compiler.
 
-Additional B0 gaps against the current specification that are not yet enforced:
-the declared-intrinsic registry and `E0613`, numeric conversion `E0217`,
-ABI/runtime-profile enforcement and `E0810`, rejection of absolute host `link`
-paths, and removal of ambient machine-backend `Raw.*` intrinsics. The
-`examples/qwen4_infer/` prototype currently exercises those raw intrinsics and
-an absolute CUDA driver path; it is illustrative, not conformance evidence.
-Treat these as pending implementation work rather than conforming profile
-claims.
+The 2026-12 intrinsic/ABI/numeric rules are enforced end-to-end: the published
+intrinsic registry (`ceru intrinsics --json`, target-filterable), `E0613` for
+undeclared/misplaced/target-unsupported intrinsics and ambient `Raw.*`,
+`E0217` for lossy `as` conversions and implicit numeric conversion rejection,
+`E0810` for manifest/foreign runtime-profile or ABI mismatch, rejection of
+absolute/path-like `link` entries, `as?`/`as!` checked/unchecked conversions,
+default IEEE-754 width/NaN semantics for `f32`/`f64`, opt-in `@fastmath` /
+`--fast-math` recording, and default machine-code dynamic library SONAME
+search.
+
+Remaining B0 gaps against the current specification are partial alias/lifetime
+inference and partial least-authority capability analysis for indirect and
+dynamic dispatch; capability flow covers aliases, aggregates, and impl
+methods. The examples are illustrative, not conformance evidence. Treat these
+as pending implementation work rather than conforming profile claims.
 
 ## Memory and output bounds
 

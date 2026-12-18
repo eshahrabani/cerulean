@@ -1,0 +1,45 @@
+module std.platform;
+
+// Declared compiler/runtime intrinsics for the target profiles.  Callers must
+// enter an `unsafe "reason"` block and validate pointers, bounds, alignment,
+// and lifetimes in a safe wrapper.
+foreign "intrinsic" raw {
+    pub fn load_u8(addr: usize) -> u8;
+    pub fn store_u8(addr: usize, value: u8);
+    pub fn load_u16_le(addr: usize) -> u16;
+    pub fn load_u16_be(addr: usize) -> u16;
+    pub fn store_u16_le(addr: usize, value: u16);
+    pub fn store_u16_be(addr: usize, value: u16);
+    pub fn load_u32_le(addr: usize) -> u32;
+    pub fn load_u32_be(addr: usize) -> u32;
+    pub fn store_u32_le(addr: usize, value: u32);
+    pub fn store_u32_be(addr: usize, value: u32);
+    pub fn load_u64_le(addr: usize) -> u64;
+    pub fn load_u64_be(addr: usize) -> u64;
+    pub fn store_u64_le(addr: usize, value: u64);
+    pub fn store_u64_be(addr: usize, value: u64);
+    pub fn load_i8(addr: usize) -> i8;
+    pub fn load_i16_le(addr: usize) -> i16;
+    pub fn load_i32_le(addr: usize) -> i32;
+    pub fn load_i64_le(addr: usize) -> i64;
+    pub fn store_i16_le(addr: usize, value: i16);
+    pub fn store_i32_le(addr: usize, value: i32);
+    pub fn store_i64_le(addr: usize, value: i64);
+    pub fn load_f32_le(addr: usize) -> f32;
+    pub fn load_f64_le(addr: usize) -> f64;
+    pub fn store_f32_le(addr: usize, value: f32);
+    pub fn store_f64_le(addr: usize, value: f64);
+    pub fn f32_from_bits(bits: u32) -> f32;
+    pub fn f32_to_bits(value: f32) -> u32;
+    pub fn f64_from_bits(bits: u64) -> f64;
+    pub fn f64_to_bits(value: f64) -> u64;
+    pub fn ptr_to_addr(ptr: *const u8) -> usize;
+    pub fn addr_to_ptr(addr: usize) -> *const u8;
+    pub fn byte_offset(ptr: *const u8, offset: i64) -> *const u8;
+    pub fn alloc(size: usize) -> *mut u8;
+    pub fn dealloc(ptr: *mut u8, size: usize);
+    pub fn atomic_load_u64(ptr: *const u64) -> u64;
+    pub fn atomic_store_u64(ptr: *mut u64, value: u64);
+    pub fn atomic_fetch_add_u64(ptr: *mut u64, value: u64) -> u64;
+    pub fn atomic_compare_exchange_u64(ptr: *mut u64, expected: u64, desired: u64) -> bool;
+}

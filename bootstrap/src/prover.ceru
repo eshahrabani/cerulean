@@ -91,10 +91,6 @@ fn empty_atom() -> Atom {
     return Atom { op: "<=", left: empty_lin(), right: empty_lin() };
 }
 
-fn empty_formula() -> Formula {
-    return Formula { kind: "const", value: true, atom: empty_atom(), kids: List.new() };
-}
-
 fn formula_true() -> Formula {
     return Formula { kind: "const", value: true, atom: empty_atom(), kids: List.new() };
 }
@@ -352,26 +348,30 @@ fn rat_from_decimal(value: Text) -> rat.Rat {
     return rat.make(num, den);
 }
 
-fn linear(e: ast.Ex, env: List[Binding]) -> LinResult {
+fn linear(e: ast.Ex, env: List[Binding], old_env: List[Binding]) -> LinResult {
     if (e.kind == "int") {
         return LinResult { ok: true, value: Lin { constant: rat.from_int(e.value), terms: List.new() }, reason: "" };
     }
     if (e.kind == "float") {
-        return LinResult { ok: true, value: Lin { constant: rat_from_decimal(e.text), terms: List.new() }, reason: "" };
+        let t = e.text;
+        if (t.len() > 18 || t.contains("e") || t.contains("E") || t.contains("f")) {
+            return LinResult { ok: false, value: empty_lin(), reason: "unsupported floating literal" };
+        }
+        return LinResult { ok: true, value: Lin { constant: rat_from_decimal(t), terms: List.new() }, reason: "" };
     }
     if (e.kind == "path" && e.names.len() == 1) {
         return env_get(env, e.names.get(0) ?? "");
     }
     if (e.kind == "unary" && e.op == "-") {
-        let inner = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        let inner = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env, old_env);
         if (!inner.ok) {
             return inner;
         }
         return LinResult { ok: true, value: lin_neg(inner.value), reason: "" };
     }
     if (e.kind == "binary") {
-        let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
-        let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+        let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env, old_env);
+        let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env, old_env);
         if (!left.ok) {
             return left;
         }
@@ -403,18 +403,18 @@ fn linear(e: ast.Ex, env: List[Binding]) -> LinResult {
     if (e.kind == "call") {
         let callee = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
         if (callee.kind == "path" && (callee.names.get(callee.names.len() - 1) ?? "") == "old" && e.args.len() >= 1) {
-            return linear(e.args.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+            return linear(e.args.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), old_env, old_env);
         }
     }
     return LinResult { ok: false, value: empty_lin(), reason: e.kind };
 }
 
-fn formula(e: ast.Ex, env: List[Binding]) -> FormulaResult {
+fn formula(e: ast.Ex, env: List[Binding], old_env: List[Binding]) -> FormulaResult {
     if (e.kind == "bool") {
         return FormulaResult { ok: true, value: if (e.value != 0) { formula_true() } else { formula_false() }, reason: "" };
     }
     if (e.kind == "unary" && e.op == "!") {
-        let inner = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
+        let inner = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env, old_env);
         if (!inner.ok) {
             return inner;
         }
@@ -422,8 +422,8 @@ fn formula(e: ast.Ex, env: List[Binding]) -> FormulaResult {
     }
     if (e.kind == "binary") {
         if (e.op == "&&" || e.op == "||" || e.op == "implies") {
-            let left = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
-            let right = formula(e.kids.get(1) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env);
+            let left = formula(e.kids.get(0) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env, old_env);
+            let right = formula(e.kids.get(1) ?? ast.new_ex("bool", e.start, e.end, e.line, e.col), env, old_env);
             if (!left.ok) {
                 return left;
             }
@@ -445,8 +445,8 @@ fn formula(e: ast.Ex, env: List[Binding]) -> FormulaResult {
             return FormulaResult { ok: true, value: formula_or(negated), reason: "" };
         }
         if (e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=") {
-            let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
-            let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env);
+            let left = linear(e.kids.get(0) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env, old_env);
+            let right = linear(e.kids.get(1) ?? ast.new_ex("int", e.start, e.end, e.line, e.col), env, old_env);
             if (!left.ok) {
                 return FormulaResult { ok: false, value: formula_false(), reason: left.reason };
             }
@@ -595,15 +595,16 @@ fn feasible(branch: Branch) -> bool {
             for (neg in negative) {
                 let pos_coeff = coeff_of(pos.coeffs, variable);
                 let neg_coeff = coeff_of(neg.coeffs, variable);
-                let scale = rat.div(rat.neg(neg_coeff), pos_coeff);
+                let pos_scale = rat.neg(neg_coeff);
+                let neg_scale = pos_coeff;
                 var coeffs: List[Term] = List.new();
                 for (term in pos.coeffs) {
-                    add_coeff(inout coeffs, term.name, term.coeff);
+                    add_coeff(inout coeffs, term.name, rat.mul(term.coeff, pos_scale));
                 }
                 for (term in neg.coeffs) {
-                    add_coeff(inout coeffs, term.name, rat.mul(term.coeff, scale));
+                    add_coeff(inout coeffs, term.name, rat.mul(term.coeff, neg_scale));
                 }
-                let bound = rat.add(pos.bound, rat.mul(neg.bound, scale));
+                let bound = rat.add(rat.mul(pos.bound, pos_scale), rat.mul(neg.bound, neg_scale));
                 let strict = pos.strict || neg.strict;
                 let at = term_index(coeffs, variable);
                 if (at < coeffs.len()) {
@@ -708,18 +709,17 @@ fn find_witness(branch: Branch) -> Witness {
     return search_grid(branch, sorted, empty, 0);
 }
 
-fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
+fn exec_block(decl: ast.FnDecl, env: inout List[Binding], old_env: List[Binding]) -> Exec {
     for (stmt in decl.body) {
         if (stmt.kind == "let") {
             let name = stmt.pat.text;
             if (stmt.pat.kind != "bind" || name == "") {
                 return Exec { ok: false, reason: "destructuring", has_return: false, returned: empty_lin() };
             }
-            let init = if (stmt.init.kind == "unit") {
-                LinResult { ok: true, value: empty_lin(), reason: "" }
-            } else {
-                linear(stmt.init, env)
-            };
+            if (stmt.init.kind == "unit") {
+                return Exec { ok: false, reason: "uninitialized binding", has_return: false, returned: empty_lin() };
+            }
+            let init = linear(stmt.init, env, old_env);
             if (!init.ok) {
                 return Exec { ok: false, reason: init.reason, has_return: false, returned: empty_lin() };
             }
@@ -727,11 +727,10 @@ fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
             continue;
         }
         if (stmt.kind == "var") {
-            let init = if (stmt.init.kind == "unit") {
-                LinResult { ok: true, value: empty_lin(), reason: "" }
-            } else {
-                linear(stmt.init, env)
-            };
+            if (stmt.init.kind == "unit") {
+                return Exec { ok: false, reason: "uninitialized binding", has_return: false, returned: empty_lin() };
+            }
+            let init = linear(stmt.init, env, old_env);
             if (!init.ok) {
                 return Exec { ok: false, reason: init.reason, has_return: false, returned: empty_lin() };
             }
@@ -743,7 +742,7 @@ fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
                 return Exec { ok: false, reason: "field assignment", has_return: false, returned: empty_lin() };
             }
             let name = stmt.target.names.get(0) ?? "";
-            let value = linear(stmt.value, env);
+            let value = linear(stmt.value, env, old_env);
             if (!value.ok) {
                 return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
             }
@@ -778,7 +777,7 @@ fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
             if (stmt.value.kind == "unit") {
                 return Exec { ok: true, reason: "", has_return: true, returned: empty_lin() };
             }
-            let value = linear(stmt.value, env);
+            let value = linear(stmt.value, env, old_env);
             if (!value.ok) {
                 return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
             }
@@ -788,7 +787,7 @@ fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
             if (stmt.target.aux == "unsafe") {
                 return Exec { ok: false, reason: "UnsafeExpr", has_return: false, returned: empty_lin() };
             }
-            let value = linear(stmt.target, env);
+            let value = linear(stmt.target, env, old_env);
             if (!value.ok) {
                 return Exec { ok: false, reason: value.reason, has_return: false, returned: empty_lin() };
             }
@@ -801,10 +800,13 @@ fn exec_block(decl: ast.FnDecl, env: inout List[Binding]) -> Exec {
             if (stmt.target.aux == "unsafe") {
                 return Exec { ok: false, reason: "UnsafeExpr", has_return: false, returned: empty_lin() };
             }
-            continue;
+            if (stmt.target.kind == "unit") {
+                continue;
+            }
+            return Exec { ok: false, reason: "expression statement", has_return: false, returned: empty_lin() };
         }
         if (stmt.kind == "assume") {
-            continue;
+            return Exec { ok: false, reason: "assume statement", has_return: false, returned: empty_lin() };
         }
         if (stmt.kind == "while" || stmt.kind == "for" || stmt.kind == "loop") {
             return Exec { ok: false, reason: "loops", has_return: false, returned: empty_lin() };
@@ -825,13 +827,13 @@ fn symbolic_function(decl: ast.FnDecl) -> Symbolic {
     }
     var req_list: List[Formula] = List.new();
     for (expr in decl.requires_exprs) {
-        let result = formula(expr, env);
+        let result = formula(expr, env, old_env);
         if (!result.ok) {
             return Symbolic { supported: false, reason: result.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
         }
         req_list.push(result.value);
     }
-    let executed = exec_block(decl, inout env);
+    let executed = exec_block(decl, inout env, old_env);
     if (!executed.ok) {
         return Symbolic { supported: false, reason: executed.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
     }
@@ -839,15 +841,12 @@ fn symbolic_function(decl: ast.FnDecl) -> Symbolic {
     for (binding in env) {
         final_env.push(binding);
     }
-    for (binding in old_env) {
-        env_set(inout final_env, binding.name, binding.value);
-    }
     if (executed.has_return) {
         env_set(inout final_env, "result", executed.returned);
     }
     var ens_list: List[Formula] = List.new();
     for (expr in decl.ensures_exprs) {
-        let result = formula(expr, final_env);
+        let result = formula(expr, final_env, old_env);
         if (!result.ok) {
             return Symbolic { supported: false, reason: result.reason, requires_list: List.new(), ensures_list: List.new(), has_return: false, returned: empty_lin() };
         }

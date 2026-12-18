@@ -13,6 +13,8 @@ pub struct LlvmGenerated {
     pub libs: List[Text],
     pub c_sources: List[Text],
     pub cxx_sources: List[Text],
+    pub rust_sources: List[Text],
+    pub asm_sources: List[Text],
 }
 
 struct Binding {
@@ -39,6 +41,8 @@ struct IrGen {
     libs: List[Text],
     c_sources: List[Text],
     cxx_sources: List[Text],
+    rust_sources: List[Text],
+    asm_sources: List[Text],
     tmp: usize,
     label_no: usize,
     str_no: usize,
@@ -76,7 +80,7 @@ struct IrGen {
 
 fn new_gen(release: bool) -> IrGen { // MARKERI64
 
-    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), packed_i64_params: List.new(), packed_native_params: List.new(), native_lists: List.new(), f64_list_slices: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
+    return IrGen { body: List.new(), entry: List.new(), defs: List.new(), closures: List.new(), globals: List.new(), decls: List.new(), declared: List.new(), bindings: List.new(), libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), rust_sources: List.new(), asm_sources: List.new(), tmp: 0, label_no: 0, str_no: 0, names_no: 0, closure_no: 0, ret_slot: "", end_label: "", terminated: false, const_stack: List.new(), old_keys: List.new(), old_cells: List.new(), stack_values: List.new(), text_keys: List.new(), text_syms: List.new(), loops: List.new(), method_regs: List.new(), method_no: 0, release: release, ret_ty: "", ret_kind: "", addr_taken: List.new(), inout_iters: List.new(), lit_keys: List.new(), lit_syms: List.new(), lit_strs: List.new(), lit_no: 0, i64_lists: List.new(), packed_i64_params: List.new(), packed_native_params: List.new(), native_lists: List.new(), f64_list_slices: List.new(), unsafe_inout_iters: List.new(), stack_bytes: List.new() };
 }
 
 fn slice_text(text: Text, start: usize, end: usize) -> Text {
@@ -334,6 +338,27 @@ fn llvm_escape(data: Bytes) -> Text {
     };
 }
 
+fn decode_byte_literal(raw: Text) -> Bytes {
+    let bytes = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let value = bytes.get(i) ?? 0;
+        if (value == 92u8 && i + 3 < bytes.len() && (bytes.get(i + 1) ?? 0) == 120u8) {
+            let hi = hex_digit(bytes.get(i + 2) ?? 0);
+            let lo = hex_digit(bytes.get(i + 3) ?? 0);
+            if (hi >= 0 && lo >= 0) {
+                out.push((hi * 16 + lo) as? u8 ?? 0u8);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(value);
+        i += 1;
+    }
+    return out;
+}
+
 fn global_bytes(g: inout IrGen, data: Bytes) -> Text {
     g.str_no += 1;
     let name = f"@.str.{g.str_no}";
@@ -478,7 +503,7 @@ fn is_stack_value(g: inout IrGen, value: Text) -> bool {
 }
 
 fn store_handle(g: inout IrGen, slot: Text, value: Text) {
-    var stored = value;
+    var stored = value.clone();
     if (is_stack_value(inout g, value)) {
         stored = box_handle(inout g, value);
     }
@@ -486,8 +511,8 @@ fn store_handle(g: inout IrGen, slot: Text, value: Text) {
 }
 
 fn store_return(g: inout IrGen, value: Text) {
-    let rk = g.ret_kind;
-    let rs = g.ret_slot;
+    let rk = g.ret_kind.clone();
+    let rs = g.ret_slot.clone();
     if (rk != "") {
         let raw = unbox_raw(inout g, rk, value);
         native_slot_write(inout g, rk, rs, raw);
@@ -497,8 +522,8 @@ fn store_return(g: inout IrGen, value: Text) {
 }
 
 fn store_return_raw(g: inout IrGen, value: Text) {
-    let rk = g.ret_kind;
-    let rs = g.ret_slot;
+    let rk = g.ret_kind.clone();
+    let rs = g.ret_slot.clone();
     if (rk != "") {
         native_slot_write(inout g, rk, rs, value);
         return;
@@ -1210,6 +1235,17 @@ fn box_native_struct(g: inout IrGen, prog: ast.Program, ty: Text, block: Text) -
     return call(inout g, "ptr", "crh_obj_new_values", f"ptr {type_sym}, ptr null, i64 {n}, ptr {names_ptr}, ptr {cells}");
 }
 
+fn llvm_int_arith_method(name: Text) -> bool {
+    return name == "checked_add" || name == "checked_sub" || name == "checked_mul" || name == "checked_div" ||
+        name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_div" ||
+        name == "saturating_add" || name == "saturating_sub" || name == "saturating_mul" || name == "saturating_div";
+}
+
+fn llvm_integer_type(ty: Text) -> bool {
+    return ty == "i8" || ty == "i16" || ty == "i32" || ty == "i64" || ty == "isize" ||
+        ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize" || ty == "char";
+}
+
 fn method_return_type(recv_ty: Text, name: Text, _argc: usize) -> Text {
     if (name == "len") {
         return "usize";
@@ -1523,16 +1559,6 @@ fn is_packed_constructor_call(prog: ast.Program, ty: Text, family: Text, e: ast.
         return true;
     }
     return family == "i64" && m == "filled";
-}
-
-fn text_list_remove(items: List[Text], drop: Text) -> List[Text] {
-    var out: List[Text] = List.new();
-    for (item in items) {
-        if (item != drop) {
-            out.push(item);
-        }
-    }
-    return out;
 }
 
 fn packed_collect_local_stmt(prog: ast.Program, family: Text, stmt: ast.St, inout packed: List[Text], inout bad: List[Text]) {
@@ -1869,8 +1895,11 @@ fn static_type(g: IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, e
     if (e.kind == "char") {
         return "char";
     }
-    if (e.kind == "text" || e.kind == "fstring") {
+    if (e.kind == "text" || e.kind == "fstring" || e.kind == "rawstr") {
         return "Text";
+    }
+    if (e.kind == "bstr") {
+        return "Bytes";
     }
     if (e.kind == "paren") {
         return static_type(g, mod, prog, idx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
@@ -1933,6 +1962,9 @@ fn static_type(g: IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, e
         return static_type(g, mod, prog, idx, e.kids.get(1) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
     }
     if (e.kind == "unary") {
+        if (e.op == "await") {
+            return static_type(g, mod, prog, idx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        }
         if (e.op == "!") {
             return "bool";
         }
@@ -2239,6 +2271,9 @@ fn raw_type_of(g: IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, e
         return "";
     }
     if (e.kind == "unary") {
+        if (e.op == "await") {
+            return raw_type_of(g, mod, prog, idx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        }
         if (e.op == "!") {
             if (raw_type_of(g, mod, prog, idx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col)) == "bool") {
                 return "bool";
@@ -3489,6 +3524,9 @@ fn emit_raw(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index
     }
     if (e.kind == "unary") {
         let inner = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        if (e.op == "await") {
+            return emit_raw(inout g, mod, prog, idx, inout ctx, inner);
+        }
         if (e.op == "!") {
             let value = emit_raw(inout g, mod, prog, idx, inout ctx, inner);
             let out = fresh(inout g, "rnot");
@@ -3790,8 +3828,8 @@ fn load_handle(g: inout IrGen, slot: Text) -> Text {
 }
 
 fn load_ret(g: inout IrGen) -> Text {
-    let slot = g.ret_slot;
-    let rk = g.ret_kind;
+    let slot = g.ret_slot.clone();
+    let rk = g.ret_kind.clone();
     if (rk != "") {
         let raw = native_slot_read(inout g, rk, slot);
         return box_raw(inout g, rk, raw);
@@ -3800,12 +3838,12 @@ fn load_ret(g: inout IrGen) -> Text {
 }
 
 fn br_end(g: inout IrGen) {
-    let end = g.end_label;
+    let end = g.end_label.clone();
     br(inout g, end);
 }
 
 fn label_end(g: inout IrGen) {
-    let end = g.end_label;
+    let end = g.end_label.clone();
     label_at(inout g, end);
 }
 
@@ -4315,6 +4353,26 @@ fn pattern_cond(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
         g.body.push(f"  {out} = icmp ne i32 {raw}, 0");
         return out;
     }
+    if (pat.kind == "range") {
+        let rng = pat.value;
+        if (rng.kind == "range" && rng.kids.len() >= 2) {
+            let low_ex = rng.kids.get(0) ?? ast.new_ex("unit", pat.start, pat.end, pat.line, pat.col);
+            let high_ex = rng.kids.get(1) ?? ast.new_ex("unit", pat.start, pat.end, pat.line, pat.col);
+            let low = emit_expr(inout g, mod, prog, idx, inout ctx, low_ex);
+            let high = emit_expr(inout g, mod, prog, idx, inout ctx, high_ex);
+            let raw_low = call(inout g, "i32", "crh_compare", f"ptr {value}, ptr {low}");
+            let ge = fresh(inout g, "rge");
+            g.body.push(f"  {ge} = icmp sge i32 {raw_low}, 0");
+            let raw_high = call(inout g, "i32", "crh_compare", f"ptr {value}, ptr {high}");
+            let le = fresh(inout g, "rle");
+            let pred = if (rng.op == "..=") { "sle" } else { "slt" };
+            g.body.push(f"  {le} = icmp {pred} i32 {raw_high}, 0");
+            let out = fresh(inout g, "rng");
+            g.body.push(f"  {out} = and i1 {ge}, {le}");
+            return out;
+        }
+        return "false";
+    }
     if (pat.kind == "tuple") {
         let raw = call(inout g, "i64", "crh_len", f"ptr {value}");
         let out = fresh(inout g, "plen");
@@ -4820,13 +4878,13 @@ fn emit_closure(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.I
     let name = f"ceru_closure_{g.closure_no}";
     let saved_body = copy_texts(g.body);
     let saved_entry = copy_texts(g.entry);
-    let saved_ret = g.ret_slot;
-    let saved_end = g.end_label;
+    let saved_ret = g.ret_slot.clone();
+    let saved_end = g.end_label.clone();
     let saved_term = g.terminated;
     let saved_loops = copy_loops(g.loops);
     let saved_old_keys = copy_texts(g.old_keys);
     let saved_old_cells = copy_texts(g.old_cells);
-    let saved_ret_kind = g.ret_kind;
+    let saved_ret_kind = g.ret_kind.clone();
     let mark = g.bindings.len();
     g.body = List.new();
     g.entry = List.new();
@@ -5994,6 +6052,10 @@ fn emit_method_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     }
     let arr = ptr_array(inout g, values);
     let method = global_text(inout g, callee.names.get(callee.names.len() - 1) ?? "");
+    if (llvm_int_arith_method(mname) && values.len() == 1 && llvm_integer_type(recv_ty)) {
+        let type_text = global_text(inout g, recv_ty);
+        return call(inout g, "ptr", "crh_int_arith_typed", f"ptr {receiver}, ptr {method}, ptr {arr}, i64 {values.len()}, ptr {type_text}");
+    }
     return call(inout g, "ptr", "crh_call_method", f"ptr {receiver}, ptr {method}, ptr {arr}, i64 {values.len()}");
 }
 
@@ -6010,6 +6072,11 @@ fn emit_call(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
         }
         let arr = ptr_array(inout g, values);
         let method = global_text(inout g, callee.op);
+        let call_recv_ty = static_type(g, mod, prog, idx, callee.kids.get(0) ?? ast.new_ex("unit", call_ex.start, call_ex.end, call_ex.line, call_ex.col));
+        if (llvm_int_arith_method(callee.op) && values.len() == 1 && llvm_integer_type(call_recv_ty)) {
+            let type_text = global_text(inout g, call_recv_ty);
+            return call(inout g, "ptr", "crh_int_arith_typed", f"ptr {base}, ptr {method}, ptr {arr}, i64 {values.len()}, ptr {type_text}");
+        }
         if (callee.aux == "optional") {
             return call(inout g, "ptr", "crh_optional_method", f"ptr {base}, ptr {method}, ptr {arr}, i64 {values.len()}");
         }
@@ -6409,7 +6476,7 @@ fn emit_text_eq_flag(g: inout IrGen, op: Text, left: Text, right: Text) -> Text 
     let rb = load_typed(inout g, "i8", rdata, 0);
     let beq = fresh(inout g, "tqfbe");
     g.body.push(f"  {beq} = icmp eq i8 {lb}, {rb}");
-    var byte_flag = beq;
+    var byte_flag = beq.clone();
     if (op == "!=") {
         let binv = fresh(inout g, "tqfbi");
         g.body.push(f"  {binv} = xor i1 {beq}, true");
@@ -6484,6 +6551,15 @@ fn emit_handle_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     if (e.kind == "text") {
         let data = decode_escapes(e.text);
         return text_value(inout g, e.text, data);
+    }
+    if (e.kind == "rawstr") {
+        let data = e.text.bytes();
+        return text_value(inout g, e.text, data);
+    }
+    if (e.kind == "bstr") {
+        let data = decode_byte_literal(e.text);
+        let sym = global_bytes(inout g, data);
+        return call(inout g, "ptr", "crh_bytes", f"ptr {sym}, i64 {data.len()}");
     }
     if (e.kind == "char") {
         return call(inout g, "ptr", "crh_char", f"i32 {char_value(e.text)}");
@@ -6601,6 +6677,9 @@ fn emit_handle_expr(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     }
     if (e.kind == "unary") {
         let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        if (e.op == "await") {
+            return value;
+        }
         if (e.op == "!") {
             let op_sym = global_text(inout g, "!");
             return into_slot(inout g, "crh_unary_into", f"ptr {op_sym}, ptr {value}");
@@ -6979,15 +7058,6 @@ fn is_unsafe_inout_iterated(g: IrGen, name: Text) -> bool {
     return false;
 }
 
-fn is_inout_iterated(g: IrGen, name: Text) -> bool {
-    for (item in g.inout_iters) {
-        if (item == name) {
-            return true;
-        }
-    }
-    return false;
-}
-
 fn is_i64_list_capacity_call(e: ast.Ex) -> bool {
     if (e.kind != "call" || e.args.len() != 1) {
         return false;
@@ -7235,9 +7305,9 @@ fn emit_stmt(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Inde
                 let at = lookup_binding(g, stmt.target.names.get(0) ?? "");
                 if (at >= 0) {
                     let item = g.bindings.get(at as? usize ?? 0) ?? Binding { name: "", cell: "", ty: "", native: false };
-                    native_cell = item.cell;
+                    native_cell = item.cell.clone();
                     is_native = item.native;
-                    value_cell = item.cell;
+                    value_cell = item.cell.clone();
                 }
             } else if (stmt.target.kind == "path" && stmt.target.names.len() == 2) {
                 let at = lookup_binding(g, stmt.target.names.get(0) ?? "");
@@ -8044,14 +8114,14 @@ fn method_name(g: inout IrGen, mod: ast.Module, target: Text, method: Text) -> T
 fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, target: Text, decl: ast.FnDecl) {
     let saved_body = copy_texts(g.body);
     let saved_entry = copy_texts(g.entry);
-    let saved_ret = g.ret_slot;
-    let saved_end = g.end_label;
+    let saved_ret = g.ret_slot.clone();
+    let saved_end = g.end_label.clone();
     let saved_term = g.terminated;
     let saved_loops = copy_loops(g.loops);
     let saved_old_keys = copy_texts(g.old_keys);
     let saved_old_cells = copy_texts(g.old_cells);
-    let saved_ret_ty = g.ret_ty;
-    let saved_ret_kind = g.ret_kind;
+    let saved_ret_ty = g.ret_ty.clone();
+    let saved_ret_kind = g.ret_kind.clone();
     var saved_addr: List[Text] = List.new();
     for (addr_item in g.addr_taken) {
         saved_addr.push(addr_item);
@@ -8068,7 +8138,7 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
     g.inout_iters = iters;
     g.unsafe_inout_iters = unsafe_iters;
     g.stack_bytes = stack_bytes_for(decl.body);
-    g.ret_ty = decl.ret;
+    g.ret_ty = decl.ret.clone();
     g.ret_kind = "";
     let mark = g.bindings.len();
     g.body = List.new();
@@ -8200,14 +8270,14 @@ fn emit_impl_method(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: ind
 fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, key: Text, decl: ast.FnDecl) {
     let saved_body = copy_texts(g.body);
     let saved_entry = copy_texts(g.entry);
-    let saved_ret = g.ret_slot;
-    let saved_end = g.end_label;
+    let saved_ret = g.ret_slot.clone();
+    let saved_end = g.end_label.clone();
     let saved_term = g.terminated;
     let saved_loops = copy_loops(g.loops);
     let saved_old_keys = copy_texts(g.old_keys);
     let saved_old_cells = copy_texts(g.old_cells);
-    let saved_ret_ty = g.ret_ty;
-    let saved_ret_kind = g.ret_kind;
+    let saved_ret_ty = g.ret_ty.clone();
+    let saved_ret_kind = g.ret_kind.clone();
     var saved_addr: List[Text] = List.new();
     for (addr_item in g.addr_taken) {
         saved_addr.push(addr_item);
@@ -8230,7 +8300,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
     g.inout_iters = iters;
     g.unsafe_inout_iters = unsafe_iters;
     g.stack_bytes = stack_bytes_for(decl.body);
-    g.ret_ty = decl.ret;
+    g.ret_ty = decl.ret.clone();
     g.ret_kind = ty_native_kind(decl.ret);
     let mark = g.bindings.len();
     g.body = List.new();
@@ -8239,7 +8309,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
     g.loops = List.new();
     g.old_keys = List.new();
     g.old_cells = List.new();
-    let ret_kind = g.ret_kind;
+    let ret_kind = g.ret_kind.clone();
     let ret_llvm = if (ret_kind != "") { llvm_native_type(ret_kind) } else { "ptr" };
     g.ret_slot = entry_alloca(inout g, ret_llvm);
     g.end_label = new_label(inout g, "fn_end_");
@@ -8251,7 +8321,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         if (ret_kind == "bool") {
             zero = "false";
         }
-        let ret_slot = g.ret_slot;
+        let ret_slot = g.ret_slot.clone();
         native_slot_write(inout g, ret_kind, ret_slot, zero);
     } else {
         let init = unit(inout g);
@@ -8278,7 +8348,7 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
                 params = f"ptr {alias_attr}{pname}";
             }
         }
-        var bind_ty = param.ty;
+        var bind_ty = param.ty.clone();
         let packed_i64_param = is_packed_list_param_ty(prog, param.ty, "i64") && list_has_text(g.packed_i64_params, f"{key}#{i}") && !fparam_assigned(decl, param.name);
         let packed_native_param = is_packed_list_param_ty(prog, param.ty, "native") && list_has_text(g.packed_native_params, f"{key}#{i}") && !fparam_assigned(decl, param.name);
         if (param.ty == "[f64]" && param.mode == "" && is_f64_list_slice(g, key, i)) {
@@ -8402,8 +8472,8 @@ fn emit_function(g: inout IrGen, mod: ast.Module, prog: ast.Program, idx: index.
         }
     }
     var text = "";
-    let final_kind = g.ret_kind;
-    let final_slot = g.ret_slot;
+    let final_kind = g.ret_kind.clone();
+    let final_slot = g.ret_slot.clone();
     if (final_kind != "") {
         let result = native_slot_read(inout g, final_kind, final_slot);
         g.body.push(f"  ret {llvm_native_type(final_kind)} {result}");
@@ -8549,7 +8619,7 @@ fn ffi_result(g: inout IrGen, ty: Text, value: Text) -> Text {
         return call(inout g, "ptr", "crh_from_ptr", f"ptr {value}");
     }
     if (is_unsigned_type(ty)) {
-        var wide = value;
+        var wide = value.clone();
         if (ty == "u8") {
             let ext = fresh(inout g, "u8ext");
             g.body.push(f"  {ext} = zext i8 {value} to i64");
@@ -8565,7 +8635,7 @@ fn ffi_result(g: inout IrGen, ty: Text, value: Text) -> Text {
         }
         return call(inout g, "ptr", "crh_from_u64", f"i64 {wide}");
     }
-    var wide = value;
+    var wide = value.clone();
     if (ty == "i8") {
         let ext = fresh(inout g, "i8ext");
         g.body.push(f"  {ext} = sext i8 {value} to i64");
@@ -8610,7 +8680,7 @@ fn emit_foreign_wrapper(g: inout IrGen, _mod: ast.Module, key: Text, decl: ast.F
         } else {
             params = f"ptr {pname}";
         }
-        var handle = pname;
+        var handle = pname.clone();
         if (param.mode == "inout") {
             handle = cell_read(inout g, pname);
         }
@@ -8669,37 +8739,65 @@ fn collect_foreign(g: inout IrGen, prog: ast.Program, ctx: inout diag.Ctx) {
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         for (fdecl in mod.foreigns) {
-            let abi = fdecl.abi;
-            if (abi != "c" && abi != "C" && abi != "c++" && abi != "C++") {
-                diag.error(inout ctx, "E0809", f"LLVM backend supports C foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+            let abi = fdecl.abi.clone();
+            if (abi != "c" && abi != "C" && abi != "c++" && abi != "C++" && abi != "rust" && abi != "Rust" && abi != "asm" && abi != "Asm") {
+                diag.error(inout ctx, "E0809", f"LLVM backend supports C, C++, Rust, and assembly foreign modules; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                 continue;
             }
             for (lib in fdecl.links) {
                 g.libs.push(lib);
             }
-            var source = "#include <stdint.h>\n#include <stddef.h>\n";
-            for (include in fdecl.includes) {
-                source = f"{source}#include <{include}>\n";
-            }
-            for (raw in fdecl.code) {
-                let lang = raw_code_lang(raw);
-                if (abi == "c++" || abi == "C++") {
-                    if (lang != "C++" && lang != "C") {
+            if (abi == "rust" || abi == "Rust") {
+                var rust_source = "";
+                for (raw in fdecl.code) {
+                    let lang = raw_code_lang(raw);
+                    if (lang != "Rust") {
                         diag.error(inout ctx, "E0809", f"LLVM backend cannot compile `{lang}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                         continue;
                     }
-                } else {
-                    if (lang != "C") {
-                        diag.error(inout ctx, "E0809", f"LLVM backend cannot compile `{lang}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
-                        continue;
-                    }
+                    rust_source = f"{rust_source}{raw_code_body(raw)}\n";
                 }
-                source = f"{source}{raw_code_body(raw)}\n";
-            }
-            if (abi == "c++" || abi == "C++") {
-                g.cxx_sources.push(source);
+                if (rust_source != "") {
+                    g.rust_sources.push(rust_source);
+                }
+            } else if (abi == "asm" || abi == "Asm") {
+                var asm_source = "";
+                for (raw in fdecl.code) {
+                    let lang = raw_code_lang(raw);
+                    if (lang != "Asm") {
+                        diag.error(inout ctx, "E0809", f"LLVM backend cannot compile `{lang}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                        continue;
+                    }
+                    asm_source = f"{asm_source}{raw_code_body(raw)}\n";
+                }
+                if (asm_source != "") {
+                    g.asm_sources.push(asm_source);
+                }
             } else {
-                g.c_sources.push(source);
+                var source = "#include <stdint.h>\n#include <stddef.h>\n";
+                for (include in fdecl.includes) {
+                    source = f"{source}#include <{include}>\n";
+                }
+                for (raw in fdecl.code) {
+                    let lang = raw_code_lang(raw);
+                    if (abi == "c++" || abi == "C++") {
+                        if (lang != "C++" && lang != "C") {
+                            diag.error(inout ctx, "E0809", f"LLVM backend cannot compile `{lang}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                            continue;
+                        }
+                    } else {
+                        if (lang != "C") {
+                            diag.error(inout ctx, "E0809", f"LLVM backend cannot compile `{lang}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                            continue;
+                        }
+                    }
+                    source = f"{source}{raw_code_body(raw)}\n";
+                }
+                if (abi == "c++" || abi == "C++") {
+                    g.cxx_sources.push(source);
+                } else {
+                    g.c_sources.push(source);
+                }
             }
         }
         mi += 1;
@@ -8808,6 +8906,7 @@ fn declare_runtime(g: inout IrGen) {
     declare(inout g, "ptr", "crh_result_value", "ptr");
     declare(inout g, "ptr", "crh_call_builtin", "ptr, ptr, i64");
     declare(inout g, "ptr", "crh_call_method", "ptr, ptr, ptr, i64");
+    declare(inout g, "ptr", "crh_int_arith_typed", "ptr, ptr, ptr, i64, ptr");
     declare(inout g, "void", "crh_register_method", "ptr, ptr, ptr");
     declare(inout g, "ptr", "crh_optional_method", "ptr, ptr, ptr, i64");
     declare(inout g, "ptr", "crh_call_static", "ptr, ptr, ptr, i64");
@@ -8939,7 +9038,7 @@ pub fn generate(_caps: Caps, prog: ast.Program, _runtime_dir: Text, release: boo
     let main_mod = find_main(prog);
     if (main_mod == "") {
         diag.error(inout ctx, "E0806", "a native executable requires a `main` function", prog.entry, 0, 0, 0, 0);
-        return LlvmGenerated { ir: "", libs: List.new(), c_sources: List.new(), cxx_sources: List.new() };
+        return LlvmGenerated { ir: "", libs: List.new(), c_sources: List.new(), cxx_sources: List.new(), rust_sources: List.new(), asm_sources: List.new() };
     }
     collect_foreign(inout g, prog, inout ctx);
     declare_runtime(inout g);
@@ -8973,5 +9072,5 @@ pub fn generate(_caps: Caps, prog: ast.Program, _runtime_dir: Text, release: boo
     out = f"{out}{join_lines(g.defs)}\n";
     out = f"{out}{join_lines(g.closures)}\n";
     out = f"{out}{main_text}\n";
-    return LlvmGenerated { ir: out, libs: g.libs, c_sources: g.c_sources, cxx_sources: g.cxx_sources };
+    return LlvmGenerated { ir: out, libs: g.libs, c_sources: g.c_sources, cxx_sources: g.cxx_sources, rust_sources: g.rust_sources, asm_sources: g.asm_sources };
 }

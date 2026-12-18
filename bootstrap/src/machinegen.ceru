@@ -14,7 +14,7 @@ module machinegen;
 import ast;
 
 fn emit8(out: inout Bytes, value: usize) -> Result[(), Text] {
-    out.push((value % 256) as u8);
+    out.push((((value % 256)) as? u8 ?? 0u8));
     return Ok(());
 }
 

@@ -3,6 +3,7 @@ module qwen4_model;
 import gguf;
 import gpu;
 import ops;
+import std.raw;
 
 struct QState {
     weights: i64,
@@ -95,24 +96,24 @@ fn w_index(layer: i64, role: i64) -> i64 {
 }
 
 fn wp(st: QState, layer: i64, role: i64) -> i64 {
-    return Raw.load_i64((st.weights + w_index(layer, role) * 16) as usize);
+    return raw.load_i64((((st.weights + w_index(layer, role) * 16)) as? usize ?? 0usize));
 }
 
 fn wt(st: QState, layer: i64, role: i64) -> i64 {
-    return Raw.load_i64((st.weights + w_index(layer, role) * 16 + 8) as usize);
+    return raw.load_i64((((st.weights + w_index(layer, role) * 16 + 8)) as? usize ?? 0usize));
 }
 
 pub fn init(mm: gguf.GgufModel, max_seq: i64, spawn: Spawn, gpu_h: i64) -> QState {
-    let full_idx = Raw.alloc(mm.n_layer * 8);
+    let full_idx = raw.alloc(mm.n_layer * 8);
     var nf: i64 = 0;
     var li: i64 = 0;
     while (li < mm.n_layer) {
-        let rec = Raw.load_i64((mm.recurrent_ptr + li * 8) as usize);
+        let rec = raw.load_i64((((mm.recurrent_ptr + li * 8)) as? usize ?? 0usize));
         if (rec == 0) {
-            Raw.store_i64((full_idx + li * 8) as usize, nf);
+            raw.store_i64((((full_idx + li * 8)) as? usize ?? 0usize), nf);
             nf += 1;
         } else {
-            Raw.store_i64((full_idx + li * 8) as usize, -1);
+            raw.store_i64((((full_idx + li * 8)) as? usize ?? 0usize), -1);
         }
         li += 1;
     }
@@ -124,42 +125,42 @@ pub fn init(mm: gguf.GgufModel, max_seq: i64, spawn: Spawn, gpu_h: i64) -> QStat
     if (kv_bytes < 4096) {
         kv_bytes = 4096;
     }
-    let kv_k = Raw.alloc(kv_bytes);
-    let kv_v = Raw.alloc(kv_bytes);
+    let kv_k = raw.alloc(kv_bytes);
+    let kv_v = raw.alloc(kv_bytes);
     let conv_dim = mm.ssm_inner + 2 * mm.ssm_groups * mm.ssm_state_dim;
-    let conv_state = Raw.alloc(mm.n_layer * conv_dim * 4 * 4);
+    let conv_state = raw.alloc(mm.n_layer * conv_dim * 4 * 4);
     let vheads = mm.ssm_inner / mm.ssm_state_dim;
-    let gdn_state = Raw.alloc(mm.n_layer * vheads * mm.ssm_state_dim * mm.ssm_state_dim * 4);
+    let gdn_state = raw.alloc(mm.n_layer * vheads * mm.ssm_state_dim * mm.ssm_state_dim * 4);
     let rope_half = mm.rope_dim / 2;
-    let rope_inv = Raw.alloc(rope_half * 4);
+    let rope_inv = raw.alloc(rope_half * 4);
     let theta = mm.rope_theta;
     var root: f64 = theta;
     var rq: i64 = 0;
     while (rq < 5) {
-        root = Raw.sqrt(root) as f64;
+        root = raw.sqrt(root) as f64;
         rq += 1;
     }
     let inv_step = 1.0 / root;
     var pwr: f64 = 1.0;
     var rj: i64 = 0;
     while (rj < rope_half) {
-        Raw.store_f32(rope_inv, rj, pwr);
+        raw.store_f32(rope_inv, rj, pwr);
         pwr = pwr * inv_step;
         rj += 1;
     }
-    let ple_hist = Raw.alloc(hdim * 9 * 4);
+    let ple_hist = raw.alloc(hdim * 9 * 4);
     let n_blocks = max_seq / 4 + 2;
-    return QState { weights: mm.weights_ptr, n_layer: mm.n_layer, n_embd: ne, n_head: mm.n_head, n_head_kv: mm.n_head_kv, head_dim: mm.head_dim, rope_dim: mm.rope_dim, n_experts: mm.n_experts, n_expert_used: mm.n_expert_used, n_ff: mm.n_ff, n_ff_shexp: mm.n_ff_shexp, hc: hc, hc_lr: mm.hc_lr, rms_eps: mm.rms_eps, vocab_size: mm.vocab_size, eos_id: mm.eos_id, ple_layer: mm.ple_layer, ngram_size: mm.ngram_size, heads_per_ngram: mm.heads_per_ngram, ple_eos: mm.ple_eos, ple_head_dim: mm.ple_head_dim, n_ple_heads: mm.n_ple_heads, ple_conv_kernel: mm.ple_conv_kernel, ssm_state_dim: mm.ssm_state_dim, ssm_groups: mm.ssm_groups, ssm_inner: mm.ssm_inner, ssm_rank: mm.ssm_rank, ssm_conv_kernel: mm.ssm_conv_kernel, recurrent_ptr: mm.recurrent_ptr, head_sizes_ptr: mm.head_sizes_ptr, head_offsets_ptr: mm.head_offsets_ptr, multipliers_ptr: mm.multipliers_ptr, res: Raw.alloc(hdim * 4), xnorm: Raw.alloc(hdim * 4), cur: Raw.alloc(ne * 4), buf1: Raw.alloc(16384 * 4), buf2: Raw.alloc(16384 * 4), buf3: Raw.alloc(8192 * 4), buf4: Raw.alloc(8192 * 4), buf5: Raw.alloc(8192 * 4), inject: Raw.alloc(64 * 4), beta: Raw.alloc(64 * 4), logits: Raw.alloc(mm.vocab_size * 4), scratch: Raw.alloc(8 * 65536), rope_inv: rope_inv, cos_buf: Raw.alloc(mm.rope_dim * 4), sin_buf: Raw.alloc(mm.rope_dim * 4), conv_state: conv_state, gdn_state: gdn_state, kv_k: kv_k, kv_v: kv_v, full_idx: full_idx, max_seq: max_seq, ple_hist: ple_hist, ple_prev1: -1, ple_prev2: -1, route_ids: Raw.alloc(64 * 8), route_w: Raw.alloc(64 * 4), pos: 0, n_full: nf, spawn: spawn, gpu: gpu_h, expert_jobs: Raw.alloc(8 * 128), expert_work: Raw.alloc(8 * 81920), compress_ptr: mm.compress_ptr, idx_head: mm.idx_head, idx_dim: mm.idx_dim, idx_topk: mm.idx_topk, n_blocks: n_blocks, idx_raw_tail: Raw.alloc(nf * 4 * mm.idx_dim * 4), idx_pooled: Raw.alloc(nf * n_blocks * mm.idx_dim * 4), idx_q: Raw.alloc(mm.idx_head * mm.idx_dim * 4), idx_k: Raw.alloc(mm.idx_dim * 4), idx_pool_tmp: Raw.alloc(mm.idx_dim * 4), idx_cos: Raw.alloc(rope_half * 4), idx_sin: Raw.alloc(rope_half * 4), idx_scores: Raw.alloc(n_blocks * 4), idx_block_sel: Raw.alloc(n_blocks), idx_sel: Raw.alloc((max_seq + 4) * 4), attn_scores: Raw.alloc((max_seq + 4) * 4) };
+    return QState { weights: mm.weights_ptr, n_layer: mm.n_layer, n_embd: ne, n_head: mm.n_head, n_head_kv: mm.n_head_kv, head_dim: mm.head_dim, rope_dim: mm.rope_dim, n_experts: mm.n_experts, n_expert_used: mm.n_expert_used, n_ff: mm.n_ff, n_ff_shexp: mm.n_ff_shexp, hc: hc, hc_lr: mm.hc_lr, rms_eps: mm.rms_eps, vocab_size: mm.vocab_size, eos_id: mm.eos_id, ple_layer: mm.ple_layer, ngram_size: mm.ngram_size, heads_per_ngram: mm.heads_per_ngram, ple_eos: mm.ple_eos, ple_head_dim: mm.ple_head_dim, n_ple_heads: mm.n_ple_heads, ple_conv_kernel: mm.ple_conv_kernel, ssm_state_dim: mm.ssm_state_dim, ssm_groups: mm.ssm_groups, ssm_inner: mm.ssm_inner, ssm_rank: mm.ssm_rank, ssm_conv_kernel: mm.ssm_conv_kernel, recurrent_ptr: mm.recurrent_ptr, head_sizes_ptr: mm.head_sizes_ptr, head_offsets_ptr: mm.head_offsets_ptr, multipliers_ptr: mm.multipliers_ptr, res: raw.alloc(hdim * 4), xnorm: raw.alloc(hdim * 4), cur: raw.alloc(ne * 4), buf1: raw.alloc(16384 * 4), buf2: raw.alloc(16384 * 4), buf3: raw.alloc(8192 * 4), buf4: raw.alloc(8192 * 4), buf5: raw.alloc(8192 * 4), inject: raw.alloc(64 * 4), beta: raw.alloc(64 * 4), logits: raw.alloc(mm.vocab_size * 4), scratch: raw.alloc(8 * 65536), rope_inv: rope_inv, cos_buf: raw.alloc(mm.rope_dim * 4), sin_buf: raw.alloc(mm.rope_dim * 4), conv_state: conv_state, gdn_state: gdn_state, kv_k: kv_k, kv_v: kv_v, full_idx: full_idx, max_seq: max_seq, ple_hist: ple_hist, ple_prev1: -1, ple_prev2: -1, route_ids: raw.alloc(64 * 8), route_w: raw.alloc(64 * 4), pos: 0, n_full: nf, spawn: spawn, gpu: gpu_h, expert_jobs: raw.alloc(8 * 128), expert_work: raw.alloc(8 * 81920), compress_ptr: mm.compress_ptr, idx_head: mm.idx_head, idx_dim: mm.idx_dim, idx_topk: mm.idx_topk, n_blocks: n_blocks, idx_raw_tail: raw.alloc(nf * 4 * mm.idx_dim * 4), idx_pooled: raw.alloc(nf * n_blocks * mm.idx_dim * 4), idx_q: raw.alloc(mm.idx_head * mm.idx_dim * 4), idx_k: raw.alloc(mm.idx_dim * 4), idx_pool_tmp: raw.alloc(mm.idx_dim * 4), idx_cos: raw.alloc(rope_half * 4), idx_sin: raw.alloc(rope_half * 4), idx_scores: raw.alloc(n_blocks * 4), idx_block_sel: raw.alloc(n_blocks), idx_sel: raw.alloc((max_seq + 4) * 4), attn_scores: raw.alloc((max_seq + 4) * 4) };
 }
 
 fn build_rope_into(st: QState, pos: i64, cosp: i64, sinp: i64) {
     let half = st.rope_dim / 2;
     var j: i64 = 0;
     while (j < half) {
-        let inv = Raw.load_f32(st.rope_inv, j) as f64;
-        let ang = (pos as f64) * inv;
-        Raw.store_f32(cosp, j, ops.cosf(ang));
-        Raw.store_f32(sinp, j, ops.sinf(ang));
+        let inv = raw.load_f32(st.rope_inv, j) as f64;
+        let ang = (((pos) as? f64 ?? 0.0f64)) * inv;
+        raw.store_f32(cosp, j, ops.cosf(ang));
+        raw.store_f32(sinp, j, ops.sinf(ang));
         j += 1;
     }
 }
@@ -183,11 +184,11 @@ fn hc_mix(st: inout QState, layer: i64, nrole: i64, drole: i64, urole: i64, has_
         rows = rows + hc;
     }
     ops.matvec(st.gpu, st.spawn, dptr, dtyp, hdim, rows, st.buf2, st.xnorm, st.scratch);
-    let inv_hc = 1.0 / (hc as f64);
+    let inv_hc = 1.0 / (((hc) as? f64 ?? 0.0f64));
     var i: i64 = 0;
     while (i < rows) {
-        let v = Raw.load_f32(st.buf2, i) as f64;
-        Raw.store_f32(st.buf2, i, v * inv_hc);
+        let v = raw.load_f32(st.buf2, i) as f64;
+        raw.store_f32(st.buf2, i, v * inv_hc);
         i += 1;
     }
     ops.silu_inplace(st.buf2, st.hc_lr);
@@ -198,19 +199,19 @@ fn hc_mix(st: inout QState, layer: i64, nrole: i64, drole: i64, urole: i64, has_
         var sum: f64 = 0.0;
         var s: i64 = 0;
         while (s < hc) {
-            let xn = Raw.load_f32(st.xnorm, s * ne + i) as f64;
-            let gv = Raw.load_f32(st.buf1, s * ne + i) as f64;
+            let xn = raw.load_f32(st.xnorm, s * ne + i) as f64;
+            let gv = raw.load_f32(st.buf1, s * ne + i) as f64;
             sum += xn * gv;
             s += 1;
         }
-        Raw.store_f32(st.cur, i, sum * inv_hc);
+        raw.store_f32(st.cur, i, sum * inv_hc);
         i += 1;
     }
     if (has_inject) {
         var s2: i64 = 0;
         while (s2 < hc) {
-            let v = Raw.load_f32(st.buf2, st.hc_lr + s2) as f64;
-            Raw.store_f32(st.inject, s2, 2.0 * ops.sigmoid(v));
+            let v = raw.load_f32(st.buf2, st.hc_lr + s2) as f64;
+            raw.store_f32(st.inject, s2, 2.0 * ops.sigmoid(v));
             s2 += 1;
         }
     }
@@ -220,9 +221,9 @@ fn hc_combine(st: inout QState, src: i64) {
     let ne = st.n_embd;
     var s: i64 = 0;
     while (s < st.hc) {
-        let w = Raw.load_f32(st.inject, s) as f64;
+        let w = raw.load_f32(st.inject, s) as f64;
         let off = st.res + s * ne * 4;
-        Raw.lin2(off, off, src, 1.0, w, ne);
+        raw.lin2(off, off, src, 1.0, w, ne);
         s += 1;
     }
 }
@@ -244,9 +245,9 @@ fn ple_forward(st: inout QState, layer: i64, token: i64) {
     }
     let tbl = wp(st, -1, 5);
     let ttyp = wt(st, -1, 5);
-    let m0 = Raw.load_i64((st.multipliers_ptr + 0) as usize);
-    let m1 = Raw.load_i64((st.multipliers_ptr + 8) as usize);
-    let m2 = Raw.load_i64((st.multipliers_ptr + 16) as usize);
+    let m0 = raw.load_i64((((st.multipliers_ptr + 0)) as? usize ?? 0usize));
+    let m1 = raw.load_i64((((st.multipliers_ptr + 8)) as? usize ?? 0usize));
+    let m2 = raw.load_i64((((st.multipliers_ptr + 16)) as? usize ?? 0usize));
     let rb = gguf.row_bytes(ttyp, st.ple_head_dim);
     var h: i64 = 0;
     while (h < st.n_ple_heads) {
@@ -255,26 +256,26 @@ fn ple_forward(st: inout QState, layer: i64, token: i64) {
         if (h >= st.heads_per_ngram) {
             mixed = mixed ^ (c2 * m2);
         }
-        let vsize = Raw.load_i64((st.head_sizes_ptr + h * 8) as usize);
-        let hoff = Raw.load_i64((st.head_offsets_ptr + h * 8) as usize);
+        let vsize = raw.load_i64((((st.head_sizes_ptr + h * 8)) as? usize ?? 0usize));
+        let hoff = raw.load_i64((((st.head_offsets_ptr + h * 8)) as? usize ?? 0usize));
         var rem = mixed % vsize;
         if (rem < 0) {
             rem += vsize;
         }
         let row = hoff + rem;
-        Raw.dequant(ttyp, tbl + row * rb, st.buf1 + h * st.ple_head_dim * 4, st.ple_head_dim);
+        raw.dequant(ttyp, tbl + row * rb, st.buf1 + h * st.ple_head_dim * 4, st.ple_head_dim);
         h += 1;
     }
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 26), wt(st, layer, 26), pdim, hdim, st.buf2, st.buf1, st.scratch);
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 27), wt(st, layer, 27), pdim, ne, st.buf3, st.buf1, st.scratch);
     ops.rmsnorm_groups(st.xnorm, st.res, wp(st, layer, 29), hc, ne, st.rms_eps);
     ops.rmsnorm_groups(st.buf2, st.buf2, wp(st, layer, 28), hc, ne, st.rms_eps);
-    let inv_sqrt_ne = 1.0 / (Raw.sqrt(ne as f64) as f64);
+    let inv_sqrt_ne = 1.0 / (raw.sqrt(((ne) as? f64 ?? 0.0f64)) as f64);
     var s: i64 = 0;
     while (s < hc) {
         let kp = st.buf2 + s * ne * 4;
         let qp = st.xnorm + s * ne * 4;
-        let dot = Raw.dot_f32(kp, qp, ne) as f64;
+        let dot = raw.dot_f32(kp, qp, ne) as f64;
         let raw_gate = dot * inv_sqrt_ne;
         var sign: f64 = 0.0;
         var av = raw_gate;
@@ -287,12 +288,12 @@ fn ple_forward(st: inout QState, layer: i64, token: i64) {
         if (av < 0.000001) {
             av = 0.000001;
         }
-        let mag = Raw.sqrt(av) as f64;
+        let mag = raw.sqrt(av) as f64;
         let gate = ops.sigmoid(sign * mag);
         var i: i64 = 0;
         while (i < ne) {
-            let vv = Raw.load_f32(st.buf3, i) as f64;
-            Raw.store_f32(st.buf4, s * ne + i, gate * vv);
+            let vv = raw.load_f32(st.buf3, i) as f64;
+            raw.store_f32(st.buf4, s * ne + i, gate * vv);
             i += 1;
         }
         s += 1;
@@ -306,30 +307,30 @@ fn ple_forward(st: inout QState, layer: i64, token: i64) {
     var c: i64 = 0;
     while (c < hdim) {
         let hb = st.ple_hist + c * 9 * 4;
-        let h0 = Raw.load_f32(hb, slot0) as f64;
-        let h1 = Raw.load_f32(hb, slot1) as f64;
-        let h2 = Raw.load_f32(hb, slot2) as f64;
-        let curval = Raw.load_f32(st.buf5, c) as f64;
+        let h0 = raw.load_f32(hb, slot0) as f64;
+        let h1 = raw.load_f32(hb, slot1) as f64;
+        let h2 = raw.load_f32(hb, slot2) as f64;
+        let curval = raw.load_f32(st.buf5, c) as f64;
         var w0: f64 = 0.0;
         var w1: f64 = 0.0;
         var w2: f64 = 0.0;
         var w3: f64 = 0.0;
         if (wtyp == 30) {
-            w0 = Raw.load_bf16(wbase, c * 4 + 0) as f64;
-            w1 = Raw.load_bf16(wbase, c * 4 + 1) as f64;
-            w2 = Raw.load_bf16(wbase, c * 4 + 2) as f64;
-            w3 = Raw.load_bf16(wbase, c * 4 + 3) as f64;
+            w0 = raw.load_bf16(wbase, c * 4 + 0) as f64;
+            w1 = raw.load_bf16(wbase, c * 4 + 1) as f64;
+            w2 = raw.load_bf16(wbase, c * 4 + 2) as f64;
+            w3 = raw.load_bf16(wbase, c * 4 + 3) as f64;
         } else {
-            w0 = Raw.load_f32(wbase, c * 4 + 0) as f64;
-            w1 = Raw.load_f32(wbase, c * 4 + 1) as f64;
-            w2 = Raw.load_f32(wbase, c * 4 + 2) as f64;
-            w3 = Raw.load_f32(wbase, c * 4 + 3) as f64;
+            w0 = raw.load_f32(wbase, c * 4 + 0) as f64;
+            w1 = raw.load_f32(wbase, c * 4 + 1) as f64;
+            w2 = raw.load_f32(wbase, c * 4 + 2) as f64;
+            w3 = raw.load_f32(wbase, c * 4 + 3) as f64;
         }
         let conv = w0 * h0 + w1 * h1 + w2 * h2 + w3 * curval;
-        Raw.store_f32(hb, slot0, curval);
-        let gval = Raw.load_f32(st.buf4, c) as f64;
-        let rv = Raw.load_f32(st.res, c) as f64;
-        Raw.store_f32(st.res, c, rv + gval + ops.silu(conv));
+        raw.store_f32(hb, slot0, curval);
+        let gval = raw.load_f32(st.buf4, c) as f64;
+        let rv = raw.load_f32(st.res, c) as f64;
+        raw.store_f32(st.res, c, rv + gval + ops.silu(conv));
         c += 1;
     }
 }
@@ -346,15 +347,15 @@ fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
     let dptr = wp(st, layer, 9);
     var h: i64 = 0;
     while (h < vheads) {
-        let bv = Raw.load_f32(st.buf2, h) as f64;
-        let av = Raw.load_f32(st.buf2, vheads + h) as f64;
-        let dtv = Raw.load_f32(dptr, h) as f64;
-        let sv = Raw.load_f32(aptr, h) as f64;
+        let bv = raw.load_f32(st.buf2, h) as f64;
+        let av = raw.load_f32(st.buf2, vheads + h) as f64;
+        let dtv = raw.load_f32(dptr, h) as f64;
+        let sv = raw.load_f32(aptr, h) as f64;
         let beta = ops.sigmoid(bv);
         let gate = sv * ops.softplus(av + dtv);
         let decay = ops.expf(gate);
-        Raw.store_f32(st.beta, h, decay);
-        Raw.store_f32(st.beta, vheads + h, beta);
+        raw.store_f32(st.beta, h, decay);
+        raw.store_f32(st.beta, vheads + h, beta);
         h += 1;
     }
     let wbase = wp(st, layer, 6);
@@ -367,34 +368,34 @@ fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
     var c: i64 = 0;
     while (c < conv_dim) {
         let hb = hist_layer + c * 4 * 4;
-        let x0 = Raw.load_f32(hb, slot0) as f64;
-        let x1 = Raw.load_f32(hb, slot1) as f64;
-        let x2 = Raw.load_f32(hb, slot2) as f64;
-        let x3 = Raw.load_f32(st.buf1, c) as f64;
+        let x0 = raw.load_f32(hb, slot0) as f64;
+        let x1 = raw.load_f32(hb, slot1) as f64;
+        let x2 = raw.load_f32(hb, slot2) as f64;
+        let x3 = raw.load_f32(st.buf1, c) as f64;
         var w0: f64 = 0.0;
         var w1: f64 = 0.0;
         var w2: f64 = 0.0;
         var w3: f64 = 0.0;
         if (wtyp == 30) {
-            w0 = Raw.load_bf16(wbase, c * 4 + 0) as f64;
-            w1 = Raw.load_bf16(wbase, c * 4 + 1) as f64;
-            w2 = Raw.load_bf16(wbase, c * 4 + 2) as f64;
-            w3 = Raw.load_bf16(wbase, c * 4 + 3) as f64;
+            w0 = raw.load_bf16(wbase, c * 4 + 0) as f64;
+            w1 = raw.load_bf16(wbase, c * 4 + 1) as f64;
+            w2 = raw.load_bf16(wbase, c * 4 + 2) as f64;
+            w3 = raw.load_bf16(wbase, c * 4 + 3) as f64;
         } else {
-            w0 = Raw.load_f32(wbase, c * 4 + 0) as f64;
-            w1 = Raw.load_f32(wbase, c * 4 + 1) as f64;
-            w2 = Raw.load_f32(wbase, c * 4 + 2) as f64;
-            w3 = Raw.load_f32(wbase, c * 4 + 3) as f64;
+            w0 = raw.load_f32(wbase, c * 4 + 0) as f64;
+            w1 = raw.load_f32(wbase, c * 4 + 1) as f64;
+            w2 = raw.load_f32(wbase, c * 4 + 2) as f64;
+            w3 = raw.load_f32(wbase, c * 4 + 3) as f64;
         }
         let cv = w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3;
-        Raw.store_f32(hb, slot_cur, x3);
-        Raw.store_f32(st.buf2, c, ops.silu(cv));
+        raw.store_f32(hb, slot_cur, x3);
+        raw.store_f32(st.buf2, c, ops.silu(cv));
         c += 1;
     }
     let qptr = st.buf2;
     let kptr = st.buf2 + key_dim * 4;
     let vptr = st.buf2 + key_dim * 8;
-    let qscale = 1.0 / (Raw.sqrt(state_dim as f64) as f64);
+    let qscale = 1.0 / (raw.sqrt(((state_dim) as? f64 ?? 0.0f64)) as f64);
     ops.l2norm_heads(qptr, st.ssm_groups, state_dim, qscale, 0.000001);
     ops.l2norm_heads(kptr, st.ssm_groups, state_dim, 1.0, 0.000001);
     let sb = st.gdn_state + layer * vheads * state_dim * state_dim * 4;
@@ -406,18 +407,18 @@ fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
         let qp = qptr + kh * state_dim * 4;
         let kp = kptr + kh * state_dim * 4;
         let vp = vptr + vh * state_dim * 4;
-        let decay = Raw.load_f32(st.beta, vh) as f64;
-        let beta = Raw.load_f32(st.beta, vheads + vh) as f64;
+        let decay = raw.load_f32(st.beta, vh) as f64;
+        let beta = raw.load_f32(st.beta, vheads + vh) as f64;
         var vd: i64 = 0;
         while (vd < state_dim) {
             let row = sb + (vh * state_dim + vd) * state_dim * 4;
-            let raw_dot = Raw.dot_f32(row, kp, state_dim) as f64;
+            let raw_dot = raw.dot_f32(row, kp, state_dim) as f64;
             let kv_mem = raw_dot * decay;
-            let vval = Raw.load_f32(vp, vd) as f64;
+            let vval = raw.load_f32(vp, vd) as f64;
             let delta = (vval - kv_mem) * beta;
-            Raw.lin2(row, row, kp, decay, delta, state_dim);
-            let ov = Raw.dot_f32(row, qp, state_dim) as f64;
-            Raw.store_f32(core, vh * state_dim + vd, ov);
+            raw.lin2(row, row, kp, decay, delta, state_dim);
+            let ov = raw.dot_f32(row, qp, state_dim) as f64;
+            raw.store_f32(core, vh * state_dim + vd, ov);
             vd += 1;
         }
         vh += 1;
@@ -425,9 +426,9 @@ fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
     ops.rmsnorm_heads(core, wp(st, layer, 10), vheads, state_dim, st.rms_eps);
     var i: i64 = 0;
     while (i < st.ssm_inner) {
-        let cv = Raw.load_f32(core, i) as f64;
-        let zv = Raw.load_f32(zbuf, i) as f64;
-        Raw.store_f32(core, i, cv * ops.sigmoid(zv));
+        let cv = raw.load_f32(core, i) as f64;
+        let zv = raw.load_f32(zbuf, i) as f64;
+        raw.store_f32(core, i, cv * ops.sigmoid(zv));
         i += 1;
     }
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 11), wt(st, layer, 11), st.ssm_inner, ne, outptr, core, st.scratch);
@@ -436,11 +437,11 @@ fn gdn_forward(st: inout QState, layer: i64, outptr: i64) {
 fn indexer_select(st: inout QState, layer: i64) -> i64 {
     let pos = st.pos;
     let n_kv = pos + 1;
-    let ratio = Raw.load_i64((st.compress_ptr + layer * 8) as usize);
+    let ratio = raw.load_i64((((st.compress_ptr + layer * 8)) as? usize ?? 0usize));
     if (ratio <= 0) {
         var d: i64 = 0;
         while (d < n_kv) {
-            Raw.store_u32((st.idx_sel + d * 4) as usize, d);
+            raw.store_u32((((st.idx_sel + d * 4)) as? usize ?? 0usize), d);
             d += 1;
         }
         return n_kv;
@@ -449,14 +450,14 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
     let idim = st.idx_dim;
     let iheads = st.idx_head;
     let ne = st.n_embd;
-    let fi = Raw.load_i64((st.full_idx + layer * 8) as usize);
+    let fi = raw.load_i64((((st.full_idx + layer * 8)) as? usize ?? 0usize));
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 6), wt(st, layer, 6), ne, iheads * idim, st.idx_q, st.cur, st.scratch);
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 7), wt(st, layer, 7), ne, idim, st.idx_k, st.cur, st.scratch);
     ops.rmsnorm_heads(st.idx_q, wp(st, layer, 8), iheads, idim, st.rms_eps);
     ops.rope_apply(st.idx_q, iheads, idim, st.rope_dim, st.cos_buf, st.sin_buf);
     let tail_layer = st.idx_raw_tail + fi * r * idim * 4;
     let tail_slot = pos % r;
-    Raw.dequant(0, st.idx_k, tail_layer + tail_slot * idim * 4, idim);
+    raw.dequant(0, st.idx_k, tail_layer + tail_slot * idim * 4, idim);
     if (n_kv % r == 0) {
         let b = n_kv / r - 1;
         var d: i64 = 0;
@@ -464,24 +465,24 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
             var sum: f64 = 0.0;
             var s: i64 = 0;
             while (s < r) {
-                sum += Raw.load_f32(tail_layer + s * idim * 4, d) as f64;
+                sum += raw.load_f32(tail_layer + s * idim * 4, d) as f64;
                 s += 1;
             }
-            Raw.store_f32(st.idx_pool_tmp, d, sum / (r as f64));
+            raw.store_f32(st.idx_pool_tmp, d, sum / (((r) as? f64 ?? 0.0f64)));
             d += 1;
         }
         ops.rmsnorm(st.idx_pool_tmp, st.idx_pool_tmp, wp(st, layer, 9), idim, st.rms_eps);
         build_rope_into(st, b * r, st.idx_cos, st.idx_sin);
         ops.rope_apply(st.idx_pool_tmp, 1, idim, st.rope_dim, st.idx_cos, st.idx_sin);
         let pool_ptr = st.idx_pooled + (fi * st.n_blocks + b) * idim * 4;
-        Raw.dequant(0, st.idx_pool_tmp, pool_ptr, idim);
+        raw.dequant(0, st.idx_pool_tmp, pool_ptr, idim);
     }
     // Flat top-k over block-scored cells: width = top_k + r - 1, ties ascending.
     let width = st.idx_topk + r - 1;
     if (n_kv <= width) {
         var d: i64 = 0;
         while (d < n_kv) {
-            Raw.store_u32((st.idx_sel + d * 4) as usize, d);
+            raw.store_u32((((st.idx_sel + d * 4)) as? usize ?? 0usize), d);
             d += 1;
         }
         return n_kv;
@@ -496,14 +497,14 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
         var h: i64 = 0;
         while (h < iheads) {
             let qp = st.idx_q + h * idim * 4;
-            let v = Raw.dot_f32(qp, pp, idim) as f64;
+            let v = raw.dot_f32(qp, pp, idim) as f64;
             if (v > 0.0) {
                 score += v;
             }
             h += 1;
         }
-        Raw.store_f32(st.idx_scores, b, score);
-        Raw.store_u8((st.idx_block_sel + b) as usize, 0);
+        raw.store_f32(st.idx_scores, b, score);
+        raw.store_u8((((st.idx_block_sel + b)) as? usize ?? 0usize), 0);
         b += 1;
     }
     let budget = width - tail_count;
@@ -515,15 +516,15 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
         var best_s: f64 = -1000000000000.0;
         b = 0;
         while (b < full_blocks) {
-            let s = Raw.load_f32(st.idx_scores, b) as f64;
+            let s = raw.load_f32(st.idx_scores, b) as f64;
             if (s > best_s) {
                 best_s = s;
                 best_b = b;
             }
             b += 1;
         }
-        Raw.store_u8((st.idx_block_sel + best_b) as usize, 1);
-        Raw.store_f32(st.idx_scores, best_b, -1000000000000.0);
+        raw.store_u8((((st.idx_block_sel + best_b)) as? usize ?? 0usize), 1);
+        raw.store_f32(st.idx_scores, best_b, -1000000000000.0);
         bi += 1;
     }
     var partial_b: i64 = -1;
@@ -532,7 +533,7 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
         var best_s2: f64 = -1000000000000.0;
         b = 0;
         while (b < full_blocks) {
-            let s = Raw.load_f32(st.idx_scores, b) as f64;
+            let s = raw.load_f32(st.idx_scores, b) as f64;
             if (s > best_s2) {
                 best_s2 = s;
                 best_b2 = b;
@@ -546,18 +547,18 @@ fn indexer_select(st: inout QState, layer: i64) -> i64 {
     var j: i64 = 0;
     while (j < n_kv) {
         if (j >= tail_start) {
-            Raw.store_u32((st.idx_sel + count * 4) as usize, j);
+            raw.store_u32((((st.idx_sel + count * 4)) as? usize ?? 0usize), j);
             count += 1;
         } else {
             let jb = j / r;
             var take_cell = false;
-            if (Raw.load_u8((st.idx_block_sel + jb) as usize) != 0) {
+            if (raw.load_u8((((st.idx_block_sel + jb)) as? usize ?? 0usize)) != 0) {
                 take_cell = true;
             } else if (jb == partial_b && (j % r) < rem) {
                 take_cell = true;
             }
             if (take_cell) {
-                Raw.store_u32((st.idx_sel + count * 4) as usize, j);
+                raw.store_u32((((st.idx_sel + count * 4)) as? usize ?? 0usize), j);
                 count += 1;
             }
         }
@@ -582,25 +583,25 @@ fn attention_forward(st: inout QState, layer: i64, outptr: i64) {
         let srcg = srcq + hd * 4;
         let dstq = st.buf3 + h * hd * 4;
         let dstg = st.buf4 + h * hd * 4;
-        Raw.dequant(0, srcq, dstq, hd);
-        Raw.dequant(0, srcg, dstg, hd);
+        raw.dequant(0, srcq, dstq, hd);
+        raw.dequant(0, srcg, dstg, hd);
         h += 1;
     }
     ops.rmsnorm_heads(st.buf3, wp(st, layer, 4), nh, hd, st.rms_eps);
     ops.rmsnorm_heads(st.buf2, wp(st, layer, 5), nkv, hd, st.rms_eps);
     ops.rope_apply(st.buf3, nh, hd, st.rope_dim, st.cos_buf, st.sin_buf);
     ops.rope_apply(st.buf2, nkv, hd, st.rope_dim, st.cos_buf, st.sin_buf);
-    let fi = Raw.load_i64((st.full_idx + layer * 8) as usize);
+    let fi = raw.load_i64((((st.full_idx + layer * 8)) as? usize ?? 0usize));
     let pos = st.pos;
     let slot = fi * st.max_seq + pos;
     let kcur = st.kv_k + slot * kv_dim * 4;
     let vcur = st.kv_v + slot * kv_dim * 4;
-    Raw.dequant(0, st.buf2, kcur, kv_dim);
-    Raw.dequant(0, st.buf2 + kv_dim * 4, vcur, kv_dim);
+    raw.dequant(0, st.buf2, kcur, kv_dim);
+    raw.dequant(0, st.buf2 + kv_dim * 4, vcur, kv_dim);
     let kbase = st.kv_k + fi * st.max_seq * kv_dim * 4;
     let vbase = st.kv_v + fi * st.max_seq * kv_dim * 4;
     let group = nh / nkv;
-    let scale = 1.0 / (Raw.sqrt(hd as f64) as f64);
+    let scale = 1.0 / (raw.sqrt(((hd) as? f64 ?? 0.0f64)) as f64);
     let rawout = st.buf1;
     h = 0;
     while (h < nh) {
@@ -608,22 +609,22 @@ fn attention_forward(st: inout QState, layer: i64, outptr: i64) {
         let kvh = h / group;
         var si: i64 = 0;
         while (si < sel_count) {
-            let j = Raw.load_u32((st.idx_sel + si * 4) as usize);
+            let j = raw.load_u32((((st.idx_sel + si * 4)) as? usize ?? 0usize));
             let kp = kbase + (j * kv_dim + kvh * hd) * 4;
-            let dot = Raw.dot_f32(qp, kp, hd) as f64;
-            Raw.store_f32(st.attn_scores, si, dot * scale);
+            let dot = raw.dot_f32(qp, kp, hd) as f64;
+            raw.store_f32(st.attn_scores, si, dot * scale);
             si += 1;
         }
         ops.softmax_inplace(st.attn_scores, sel_count);
         let oh = rawout + h * hd * 4;
-        Raw.fill_f32(oh, 0.0, hd);
+        raw.fill_f32(oh, 0.0, hd);
         si = 0;
         while (si < sel_count) {
-            let j = Raw.load_u32((st.idx_sel + si * 4) as usize);
-            let w = Raw.load_f32(st.attn_scores, si) as f64;
+            let j = raw.load_u32((((st.idx_sel + si * 4)) as? usize ?? 0usize));
+            let w = raw.load_f32(st.attn_scores, si) as f64;
             if (w != 0.0) {
                 let vp = vbase + (j * kv_dim + kvh * hd) * 4;
-                Raw.lin2(oh, oh, vp, 1.0, w, hd);
+                raw.lin2(oh, oh, vp, 1.0, w, hd);
             }
             si += 1;
         }
@@ -631,9 +632,9 @@ fn attention_forward(st: inout QState, layer: i64, outptr: i64) {
     }
     var i: i64 = 0;
     while (i < nh * hd) {
-        let av = Raw.load_f32(rawout, i) as f64;
-        let gv = Raw.load_f32(st.buf4, i) as f64;
-        Raw.store_f32(rawout, i, av * ops.sigmoid(gv));
+        let av = raw.load_f32(rawout, i) as f64;
+        let gv = raw.load_f32(st.buf4, i) as f64;
+        raw.store_f32(rawout, i, av * ops.sigmoid(gv));
         i += 1;
     }
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 3), wt(st, layer, 3), nh * hd, ne, outptr, rawout, st.scratch);
@@ -653,30 +654,30 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
         var best_val: f64 = -1000000000.0;
         var i: i64 = 0;
         while (i < n_exp) {
-            let pv = Raw.load_f32(st.buf5, i) as f64;
+            let pv = raw.load_f32(st.buf5, i) as f64;
             if (pv > best_val) {
                 best_val = pv;
                 best_idx = i;
             }
             i += 1;
         }
-        Raw.store_i64((st.route_ids + k * 8) as usize, best_idx);
-        Raw.store_f32(st.route_w, k, best_val);
-        Raw.store_f32(st.buf5, best_idx, -1000000000.0);
+        raw.store_i64((((st.route_ids + k * 8)) as? usize ?? 0usize), best_idx);
+        raw.store_f32(st.route_w, k, best_val);
+        raw.store_f32(st.buf5, best_idx, -1000000000.0);
         k += 1;
     }
     var sumw: f64 = 0.0;
     k = 0;
     while (k < topk) {
-        sumw += Raw.load_f32(st.route_w, k) as f64;
+        sumw += raw.load_f32(st.route_w, k) as f64;
         k += 1;
     }
     if (sumw > 0.0) {
         let inv = 1.0 / sumw;
         k = 0;
         while (k < topk) {
-            let wv = Raw.load_f32(st.route_w, k) as f64;
-            Raw.store_f32(st.route_w, k, wv * inv);
+            let wv = raw.load_f32(st.route_w, k) as f64;
+            raw.store_f32(st.route_w, k, wv * inv);
             k += 1;
         }
     }
@@ -684,15 +685,15 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 15), wt(st, layer, 15), ne, nffs, st.buf1 + nffs * 4, st.cur, st.scratch);
     var i: i64 = 0;
     while (i < nffs) {
-        let gv = Raw.load_f32(st.buf1, i) as f64;
-        let uv = Raw.load_f32(st.buf1, nffs + i) as f64;
-        Raw.store_f32(st.buf1, i, ops.silu(gv) * uv);
+        let gv = raw.load_f32(st.buf1, i) as f64;
+        let uv = raw.load_f32(st.buf1, nffs + i) as f64;
+        raw.store_f32(st.buf1, i, ops.silu(gv) * uv);
         i += 1;
     }
     ops.matvec(st.gpu, st.spawn, wp(st, layer, 16), wt(st, layer, 16), nffs, ne, st.buf4, st.buf1, st.scratch);
-    let sglog = Raw.dot_f32(st.cur, wp(st, layer, 13), ne) as f64;
+    let sglog = raw.dot_f32(st.cur, wp(st, layer, 13), ne) as f64;
     let sgate = ops.sigmoid(sglog);
-    Raw.fill_f32(st.buf2, 0.0, ne);
+    raw.fill_f32(st.buf2, 0.0, ne);
     var routed_done = false;
     if (topk == 8) {
         let pgptr = wp(st, layer, 17);
@@ -709,8 +710,8 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
             var gok = true;
             var gi: i64 = 0;
             while (gi < 8 && gok) {
-                let geid = Raw.load_i64((st.route_ids + gi * 8) as usize);
-                let gw = Raw.load_f32(st.route_w, gi) as f64;
+                let geid = raw.load_i64((((st.route_ids + gi * 8)) as? usize ?? 0usize));
+                let gw = raw.load_f32(st.route_w, gi) as f64;
                 if (!gpu.matvec_stream(st.gpu, pgptr + geid * pgstride, pgtyp, ne, nff, st.buf1, px)) {
                     gok = false;
                 }
@@ -720,9 +721,9 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
                 if (gok) {
                     var gj: i64 = 0;
                     while (gj < nff) {
-                        let gv = Raw.load_f32(st.buf1, gj) as f64;
-                        let uv = Raw.load_f32(st.buf1, nff + gj) as f64;
-                        Raw.store_f32(st.buf1, gj, ops.silu(gv) * uv);
+                        let gv = raw.load_f32(st.buf1, gj) as f64;
+                        let uv = raw.load_f32(st.buf1, nff + gj) as f64;
+                        raw.store_f32(st.buf1, gj, ops.silu(gv) * uv);
                         gj += 1;
                     }
                     if (!gpu.matvec_stream(st.gpu, pdptr + geid * pdstride, pdtyp, nff, ne, st.buf3, st.buf1)) {
@@ -730,14 +731,14 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
                     }
                 }
                 if (gok) {
-                    Raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, gw, ne);
+                    raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, gw, ne);
                 }
                 gi += 1;
             }
             if (gok) {
                 routed_done = true;
             } else {
-                Raw.fill_f32(st.buf2, 0.0, ne);
+                raw.fill_f32(st.buf2, 0.0, ne);
             }
         } else {
             let pwork = st.expert_work;
@@ -745,27 +746,27 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
             var ji: i64 = 0;
             while (ji < 8) {
                 let jb = pjobs + ji * 128;
-                let peid = Raw.load_i64((st.route_ids + ji * 8) as usize);
-                Raw.store_i64(jb as usize, pgptr);
-                Raw.store_i64((jb + 8) as usize, pgtyp);
-                Raw.store_i64((jb + 16) as usize, pgstride);
-                Raw.store_i64((jb + 24) as usize, puptr);
-                Raw.store_i64((jb + 32) as usize, putyp);
-                Raw.store_i64((jb + 40) as usize, pustride);
-                Raw.store_i64((jb + 48) as usize, pdptr);
-                Raw.store_i64((jb + 56) as usize, pdtyp);
-                Raw.store_i64((jb + 64) as usize, pdstride);
-                Raw.store_i64((jb + 72) as usize, peid);
-                Raw.store_i64((jb + 80) as usize, ne);
-                Raw.store_i64((jb + 88) as usize, nff);
-                Raw.store_i64((jb + 96) as usize, px);
-                Raw.store_i64((jb + 104) as usize, pwork + ji * 81920);
-                Raw.store_i64((jb + 112) as usize, pwork + ji * 81920 + 4096);
-                Raw.store_i64((jb + 120) as usize, pwork + ji * 81920 + 12288);
+                let peid = raw.load_i64((((st.route_ids + ji * 8)) as? usize ?? 0usize));
+                raw.store_i64(((jb) as? usize ?? 0usize), pgptr);
+                raw.store_i64((((jb + 8)) as? usize ?? 0usize), pgtyp);
+                raw.store_i64((((jb + 16)) as? usize ?? 0usize), pgstride);
+                raw.store_i64((((jb + 24)) as? usize ?? 0usize), puptr);
+                raw.store_i64((((jb + 32)) as? usize ?? 0usize), putyp);
+                raw.store_i64((((jb + 40)) as? usize ?? 0usize), pustride);
+                raw.store_i64((((jb + 48)) as? usize ?? 0usize), pdptr);
+                raw.store_i64((((jb + 56)) as? usize ?? 0usize), pdtyp);
+                raw.store_i64((((jb + 64)) as? usize ?? 0usize), pdstride);
+                raw.store_i64((((jb + 72)) as? usize ?? 0usize), peid);
+                raw.store_i64((((jb + 80)) as? usize ?? 0usize), ne);
+                raw.store_i64((((jb + 88)) as? usize ?? 0usize), nff);
+                raw.store_i64((((jb + 96)) as? usize ?? 0usize), px);
+                raw.store_i64((((jb + 104)) as? usize ?? 0usize), pwork + ji * 81920);
+                raw.store_i64((((jb + 112)) as? usize ?? 0usize), pwork + ji * 81920 + 4096);
+                raw.store_i64((((jb + 120)) as? usize ?? 0usize), pwork + ji * 81920 + 12288);
                 ji += 1;
             }
             let pspawn = st.spawn;
-            let pres = pspawn.scope(|s|             {
+            let pres = pspawn.scope(|s| {
                 let t0 = s.task(|| ops.expert_task(pjobs));
                 let t1 = s.task(|| ops.expert_task(pjobs + 128));
                 let t2 = s.task(|| ops.expert_task(pjobs + 256));
@@ -795,9 +796,9 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
             if (routed_done) {
                 var kk: i64 = 0;
                 while (kk < 8) {
-                    let wv = Raw.load_f32(st.route_w, kk) as f64;
+                    let wv = raw.load_f32(st.route_w, kk) as f64;
                     let down = pwork + kk * 81920 + 4096;
-                    Raw.lin2(st.buf2, st.buf2, down, 1.0, wv, ne);
+                    raw.lin2(st.buf2, st.buf2, down, 1.0, wv, ne);
                     kk += 1;
                 }
             }
@@ -806,8 +807,8 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
     if (!routed_done) {
         k = 0;
         while (k < topk) {
-            let eid = Raw.load_i64((st.route_ids + k * 8) as usize);
-            let w = Raw.load_f32(st.route_w, k) as f64;
+            let eid = raw.load_i64((((st.route_ids + k * 8)) as? usize ?? 0usize));
+            let w = raw.load_f32(st.route_w, k) as f64;
             let gptr = wp(st, layer, 17);
             let gtyp = wt(st, layer, 17);
             let gstride = gguf.row_bytes(gtyp, ne) * nff;
@@ -818,41 +819,41 @@ fn moe_forward(st: inout QState, layer: i64, outptr: i64) {
             ops.matvec(st.gpu, st.spawn, uptr + eid * ustride, utyp, ne, nff, st.buf1 + nff * 4, st.cur, st.scratch);
             var j: i64 = 0;
             while (j < nff) {
-                let gv = Raw.load_f32(st.buf1, j) as f64;
-                let uv = Raw.load_f32(st.buf1, nff + j) as f64;
-                Raw.store_f32(st.buf1, j, ops.silu(gv) * uv);
+                let gv = raw.load_f32(st.buf1, j) as f64;
+                let uv = raw.load_f32(st.buf1, nff + j) as f64;
+                raw.store_f32(st.buf1, j, ops.silu(gv) * uv);
                 j += 1;
             }
             let dptr = wp(st, layer, 19);
             let dtyp = wt(st, layer, 19);
             let dstride = gguf.row_bytes(dtyp, nff) * ne;
             ops.matvec(st.gpu, st.spawn, dptr + eid * dstride, dtyp, nff, ne, st.buf3, st.buf1, st.scratch);
-            Raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, w, ne);
+            raw.lin2(st.buf2, st.buf2, st.buf3, 1.0, w, ne);
             k += 1;
         }
     }
     i = 0;
     while (i < ne) {
-        let eo = Raw.load_f32(st.buf2, i) as f64;
-        let so = Raw.load_f32(st.buf4, i) as f64;
-        Raw.store_f32(outptr, i, eo + sgate * so);
+        let eo = raw.load_f32(st.buf2, i) as f64;
+        let so = raw.load_f32(st.buf4, i) as f64;
+        raw.store_f32(outptr, i, eo + sgate * so);
         i += 1;
     }
 }
 
 pub fn forward_token(st: inout QState, token: i64, want_logits: bool) {
     if (st.pos >= st.max_seq) {
-        Raw.exit(2);
+        raw.exit(2);
     }
     let ne = st.n_embd;
     let hc = st.hc;
     let emb = wp(st, -1, 0);
     let etyp = wt(st, -1, 0);
     let rb = gguf.row_bytes(etyp, ne);
-    Raw.dequant(etyp, emb + token * rb, st.res, ne);
+    raw.dequant(etyp, emb + token * rb, st.res, ne);
     var s: i64 = 1;
     while (s < hc) {
-        Raw.dequant(0, st.res, st.res + s * ne * 4, ne);
+        raw.dequant(0, st.res, st.res + s * ne * 4, ne);
         s += 1;
     }
     build_rope(inout st, st.pos);
@@ -861,7 +862,7 @@ pub fn forward_token(st: inout QState, token: i64, want_logits: bool) {
         if (li == st.ple_layer) {
             ple_forward(inout st, li, token);
         }
-        let rec = Raw.load_i64((st.recurrent_ptr + li * 8) as usize);
+        let rec = raw.load_i64((((st.recurrent_ptr + li * 8)) as? usize ?? 0usize));
         hc_mix(inout st, li, 20, 21, 22, true);
         if (rec != 0) {
             gdn_forward(inout st, li, st.buf3);
@@ -884,7 +885,7 @@ pub fn forward_token(st: inout QState, token: i64, want_logits: bool) {
 }
 
 pub fn logit(st: QState, idx: i64) -> f64 {
-    return Raw.load_f32(st.logits, idx) as f64;
+    return raw.load_f32(st.logits, idx) as f64;
 }
 
 pub fn token_pos(st: QState) -> i64 {

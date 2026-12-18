@@ -4,13 +4,13 @@ import std.text;
 
 pub fn join(base: Text, child: Text) -> Text {
     if (base.is_empty()) {
-        return child;
+        return child.clone();
     }
     if (child.is_empty()) {
-        return base;
+        return base.clone();
     }
     if (child.starts_with("/")) {
-        return child;
+        return child.clone();
     }
     if (base.ends_with("/")) {
         return f"{base}{child}";
@@ -30,6 +30,7 @@ pub fn dirname(path: Text) -> Text {
     if (!path.contains("/")) {
         return ".";
     }
+    let absolute = path.starts_with("/");
     let parts = path.split("/");
     if (parts.is_empty()) {
         return ".";
@@ -46,7 +47,11 @@ pub fn dirname(path: Text) -> Text {
     if (out.is_empty()) {
         return "/";
     }
-    return text.join_list(out, "/");
+    let joined = text.join_list(out, "/");
+    if (absolute) {
+        return f"/{joined}";
+    }
+    return joined;
 }
 
 pub fn extension(path: Text) -> Text {

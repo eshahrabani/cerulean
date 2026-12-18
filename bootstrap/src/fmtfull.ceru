@@ -48,15 +48,6 @@ fn one_line(value: Text) -> List[Text] {
     return out;
 }
 
-fn indent_lines(lines: List[Text], count: usize) -> List[Text] {
-    var out: List[Text] = List.new();
-    let prefix = pad(count);
-    for (line in lines) {
-        out.push(f"{prefix}{line}");
-    }
-    return out;
-}
-
 fn join_lines(lines: List[Text]) -> Text {
     return join_parts(lines, "\n");
 }
@@ -92,14 +83,20 @@ fn format_type(raw: Text) -> Text {
     var out = "";
     var previous = "";
     for (tok in tokens) {
-        let text = tok.text;
+        var text = tok.text.clone();
+        if (tok.kind == "str") {
+            text = f"\"{text}\"";
+        }
         if (out == "") {
-            out = text;
-            previous = text;
+            out = text.clone();
+            previous = text.clone();
             continue;
         }
         var needs_space = true;
         if (no_space_before(text) || no_space_after(previous) || previous == " ") {
+            needs_space = false;
+        }
+        if (previous == "fn" && text == "(") {
             needs_space = false;
         }
         if (previous == "*") {
@@ -113,15 +110,7 @@ fn format_type(raw: Text) -> Text {
         } else {
             out = f"{out}{text}";
         }
-        previous = text;
-        if (text == "," || text == ";") {
-            out = f"{out} ";
-            previous = " ";
-        }
-        if (text == "->") {
-            out = f"{out} ";
-            previous = " ";
-        }
+        previous = text.clone();
     }
     while (out.ends_with(" ")) {
         out = slice_text(out, 0, out.len() - 1);
@@ -204,7 +193,7 @@ fn pattern_text(printer: inout Printer, pat: ast.Pat) -> Text {
     if (pat.kind == "bind") {
         return pat.text;
     }
-    if (pat.kind == "lit") {
+    if (pat.kind == "lit" || pat.kind == "range") {
         return expr_text(inout printer, pat.value, 0, 0);
     }
     if (pat.kind == "tuple") {
@@ -223,7 +212,8 @@ fn pattern_text(printer: inout Printer, pat: ast.Pat) -> Text {
                 let name = pat.fields.get(i) ?? "";
                 if (i < pat.subs.len()) {
                     let sub = pat.subs.get(i) ?? ast.new_pat("wild", 0, 0, 0, 0);
-                    let is_shorthand = i < pat.flags.len() && (pat.flags.get(i) ?? "") == "shorthand";
+                    let flag_index = if (!pat.flags.is_empty() && (pat.flags.get(0) ?? "") == "braces") { i + 1 } else { i };
+                    let is_shorthand = flag_index < pat.flags.len() && (pat.flags.get(flag_index) ?? "") == "shorthand";
                     if (is_shorthand) {
                         fields.push(name);
                     } else {
@@ -241,6 +231,10 @@ fn pattern_text(printer: inout Printer, pat: ast.Pat) -> Text {
                 subs.push(pattern_text(inout printer, sub));
             }
             out = f"{out}({join_parts(subs, ", ")})";
+        } else if (list_has_text_fmt(pat.flags, "braces")) {
+            out = f"{out} {{}}";
+        } else if (list_has_text_fmt(pat.flags, "parens")) {
+            out = f"{out}()";
         }
         return out;
     }
@@ -303,6 +297,9 @@ fn expr_prec(e: ast.Ex) -> usize {
     if (e.kind == "cast") {
         return 14;
     }
+    if (e.kind == "is") {
+        return 6;
+    }
     if (e.kind == "unary") {
         return 15;
     }
@@ -317,21 +314,94 @@ fn with_parens(text: Text, e: ast.Ex, parent_prec: usize) -> Text {
 }
 
 
-fn escape_fstring_part(text: Text) -> Text {
-    var out = "";
+fn fmt_escape_string_body(value: Text) -> Text {
+    var out = Bytes.new();
+    let data = value.bytes();
     var i: usize = 0;
-    while (i < text.len()) {
-        let b = text.bytes().get(i) ?? 0;
-        if (b == 123) {
-            out = f"{out}{{{{";
-        } else if (b == 125) {
-            out = f"{out}}}}";
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 92u8) {
+            out.push(92u8);
+            out.push(92u8);
+        } else if (c == 34u8) {
+            out.push(92u8);
+            out.push(34u8);
+        } else if (c == 10u8) {
+            out.push(92u8);
+            out.push(110u8);
+        } else if (c == 13u8) {
+            out.push(92u8);
+            out.push(114u8);
+        } else if (c == 9u8) {
+            out.push(92u8);
+            out.push(116u8);
         } else {
-            out = f"{out}{slice_text(text, i, i + 1)}";
+            out.push(c);
         }
         i += 1;
     }
+    return match (Text.from_utf8(out)) {
+        Ok(text_value) => text_value,
+        Err(_) => value,
+    };
+}
+
+fn fmt_parse_usize(value: Text) -> usize {
+    var out: usize = 0;
+    let data = value.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c < 48u8 || c > 57u8) {
+            break;
+        }
+        out = out * 10 + ((c - 48u8) as usize);
+        i += 1;
+    }
     return out;
+}
+
+fn fmt_asm_expr(printer: inout Printer, e: ast.Ex) -> Text {
+    var items: List[Text] = List.new();
+    items.push(f"\"{fmt_escape_string_body(e.text)}\"");
+    for (part in e.parts) {
+        let fields = part.split("|");
+        let kind = fields.get(0) ?? "";
+        if (kind == "in") {
+            let reg = fields.get(1) ?? "";
+            let ai = fmt_parse_usize(fields.get(2) ?? "0");
+            let arg = if (ai < e.args.len()) { e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col) } else { ast.new_ex("unit", e.start, e.end, e.line, e.col) };
+            items.push(f"in(\"{reg}\") {expr_text(inout printer, arg, 0, 0)}");
+        } else if (kind == "out") {
+            let reg = fields.get(1) ?? "";
+            let name = fields.get(2) ?? "";
+            let ty = fields.get(3) ?? "";
+            items.push(f"out(\"{reg}\") -> {name}: {format_type(ty)}");
+        } else if (kind == "inout") {
+            let reg = fields.get(1) ?? "";
+            let name = fields.get(2) ?? "";
+            let ty = fields.get(3) ?? "";
+            items.push(f"inout(\"{reg}\") {name}: {format_type(ty)}");
+        } else if (kind == "const") {
+            let ai = fmt_parse_usize(fields.get(1) ?? "0");
+            let arg = if (ai < e.args.len()) { e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col) } else { ast.new_ex("unit", e.start, e.end, e.line, e.col) };
+            items.push(f"const {expr_text(inout printer, arg, 0, 0)}");
+        } else if (kind == "sym") {
+            items.push(f"sym {fields.get(1) ?? ""}");
+        } else if (kind == "clobber") {
+            items.push(f"clobber(\"{fields.get(1) ?? ""}\")");
+        } else if (kind == "options") {
+            var opts: List[Text] = List.new();
+            for (opt in (fields.get(1) ?? "").split(",")) {
+                let trimmed = fmt_trim(opt);
+                if (trimmed != "") {
+                    opts.push(trimmed);
+                }
+            }
+            items.push(f"options({join_parts(opts, ", ")})");
+        }
+    }
+    return f"asm({join_parts(items, ", ")})";
 }
 
 fn expr_text(printer: inout Printer, e: ast.Ex, indent: usize, parent_prec: usize) -> Text {
@@ -343,6 +413,12 @@ fn expr_text(printer: inout Printer, e: ast.Ex, indent: usize, parent_prec: usiz
     }
     if (e.kind == "text") {
         return f"\"{e.text}\"";
+    }
+    if (e.kind == "rawstr") {
+        return f"r\"{e.text}\"";
+    }
+    if (e.kind == "bstr") {
+        return f"b\"{e.text}\"";
     }
     if (e.kind == "char") {
         return f"'{e.text}'";
@@ -452,10 +528,7 @@ fn expr_text(printer: inout Printer, e: ast.Ex, indent: usize, parent_prec: usiz
         return join_lines(block_lines(inout printer, e.stmts, indent + 4, e.aux, e.text));
     }
     if (e.kind == "asm") {
-        if (e.text != "") {
-            return e.text;
-        }
-        return "asm()";
+        return fmt_asm_expr(inout printer, e);
     }
     if (e.kind == "closure") {
         var params: List[Text] = List.new();
@@ -472,9 +545,9 @@ fn expr_text(printer: inout Printer, e: ast.Ex, indent: usize, parent_prec: usiz
         }
         let move_prefix = if (e.aux == "move") { "move " } else { "" };
         let head = if (params.is_empty()) { f"{move_prefix}||" } else { f"{move_prefix}|{join_parts(params, ", ")}|" };
-        if (!e.stmts.is_empty()) {
+        if (!e.stmts.is_empty() || list_has_text_fmt(e.parts, "block")) {
             let body = join_lines(block_lines(inout printer, e.stmts, indent + 4, "", ""));
-            return f"{head} {pad(indent)}{body}";
+            return f"{head} {body}";
         }
         return f"{head} {expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0)}";
     }
@@ -521,9 +594,11 @@ fn if_text(printer: inout Printer, e: ast.Ex, indent: usize) -> Text {
 
 fn match_text(printer: inout Printer, e: ast.Ex, indent: usize) -> Text {
     let scrutinee = expr_text(inout printer, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col), indent, 0);
+    let take_prefix = if (e.aux == "take") { "take " } else { "" };
     var lines: List[Text] = List.new();
-    lines.push(f"match ({scrutinee}) {{");
+    lines.push(f"match ({take_prefix}{scrutinee}) {{");
     for (arm in e.arms) {
+        emit_leading(inout printer, arm.pat.start, indent + 4, inout lines);
         let pat = pattern_text(inout printer, arm.pat);
         var guard = "";
         if (arm.guard.kind != "unit") {
@@ -541,14 +616,30 @@ fn match_text(printer: inout Printer, e: ast.Ex, indent: usize) -> Text {
         last = f"{last},";
         lines.pop();
         lines.push(last);
+        take_trailing(inout printer, arm.body.end, inout lines);
     }
     lines.push(f"{pad(indent)}}}");
     return join_lines(lines);
 }
 
+fn contains_raw_string(text: Text) -> bool {
+    let data = text.bytes();
+    var i: usize = 0;
+    while (i + 1 < data.len()) {
+        if ((data.get(i) ?? 0) == 114 && (data.get(i + 1) ?? 0) == 34) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn with_continuation(text: Text, indent: usize) -> List[Text] {
     let lines = text.split("\n");
     if (lines.len() == 1) {
+        return lines;
+    }
+    if (contains_raw_string(text)) {
         return lines;
     }
     var out: List[Text] = List.new();
@@ -569,7 +660,7 @@ fn with_continuation(text: Text, indent: usize) -> List[Text] {
 fn block_lines(printer: inout Printer, stmts: List[ast.St], indent: usize, aux: Text, reason: Text) -> List[Text] {
     var lines: List[Text] = List.new();
     if (aux == "unsafe") {
-        lines.push(f"unsafe \"{escape_text(reason)}\" {{");
+        lines.push(f"unsafe \"{reason}\" {{");
     } else {
         lines.push("{");
     }
@@ -582,29 +673,6 @@ fn block_lines(printer: inout Printer, stmts: List[ast.St], indent: usize, aux: 
     }
     lines.push(f"{pad(indent - 4)}}}");
     return lines;
-}
-
-fn escape_text(text: Text) -> Text {
-    var out = "";
-    var i: usize = 0;
-    while (i < text.len()) {
-        let byte_value = text.bytes().get(i) ?? 0;
-        if (byte_value == 92) {
-            out = f"{out}\\\\";
-        } else if (byte_value == 34) {
-            out = f"{out}\\\"";
-        } else if (byte_value == 10) {
-            out = f"{out}\\n";
-        } else if (byte_value == 9) {
-            out = f"{out}\\t";
-        } else if (byte_value == 13) {
-            out = f"{out}\\r";
-        } else {
-            out = f"{out}{slice_text(text, i, i + 1)}";
-        }
-        i += 1;
-    }
-    return out;
 }
 
 fn stmt_lines(printer: inout Printer, stmt: ast.St, indent: usize) -> List[Text] {
@@ -698,96 +766,113 @@ fn inner_block(printer: inout Printer, stmts: List[ast.St], indent: usize) -> Li
     return out;
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (b >= 48 && b <= 57);
+fn fmt_trim(value: Text) -> Text {
+    let data = value.bytes();
+    var start: usize = 0;
+    var end = data.len();
+    while (start < end && (data.get(start) ?? 0) <= 32) {
+        start += 1;
+    }
+    while (end > start && (data.get(end - 1) ?? 0) <= 32) {
+        end -= 1;
+    }
+    return slice_text(value, start, end);
 }
 
-fn attr_span_before(source: Text, at: usize) -> Text {
-    var end = at;
-    while (end > 0) {
-        let b = source.bytes().get(end - 1) ?? 0;
-        if (b == 32 || b == 9 || b == 10 || b == 13) {
-            end -= 1;
-            continue;
+fn fmt_find_char(value: Text, needle: u8) -> usize {
+    var i: usize = 0;
+    while (i < value.len()) {
+        if ((value.bytes().get(i) ?? 0) == needle) {
+            return i;
         }
-        break;
+        i += 1;
     }
-    if (end == 0) {
-        return "";
+    return value.len();
+}
+
+fn strip_attr_quotes(value: Text) -> Text {
+    let v = fmt_trim(value);
+    if (v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"")) {
+        return slice_text(v, 1, v.len() - 1);
     }
-    var pos = end;
-    let last = source.bytes().get(pos - 1) ?? 0;
-    if (last == 41) {
-        var depth: usize = 1;
-        pos -= 1;
-        while (pos > 0) {
-            let b = source.bytes().get(pos - 1) ?? 0;
-            if (b == 41) {
-                depth += 1;
-            } else if (b == 40) {
-                depth -= 1;
-                if (depth == 0) {
-                    pos -= 1;
-                    break;
-                }
+    return v;
+}
+
+fn format_attribute(encoded: Text) -> Text {
+    let colon = fmt_find_char(encoded, 58);
+    var name = encoded.clone();
+    var args = "";
+    if (colon < encoded.len()) {
+        name = slice_text(encoded, 0, colon);
+        args = slice_text(encoded, colon + 1, encoded.len());
+    }
+    if (args == "") {
+        return f"@{name}";
+    }
+    if (name == "derive") {
+        var items: List[Text] = List.new();
+        for (part in args.split(",")) {
+            items.push(fmt_trim(part));
+        }
+        return f"@derive({join_parts(items, ", ")})";
+    }
+    if (name == "cfg") {
+        var items: List[Text] = List.new();
+        for (part in args.split(",")) {
+            let item = fmt_trim(part);
+            if (item == "") {
+                continue;
             }
-            pos -= 1;
+            let eq = fmt_find_char(item, 61);
+            if (eq < item.len()) {
+                let key = fmt_trim(slice_text(item, 0, eq));
+                let val = strip_attr_quotes(slice_text(item, eq + 1, item.len()));
+                items.push(f"{key} = \"{val}\"");
+            } else {
+                items.push(item);
+            }
         }
+        return f"@cfg({join_parts(items, ", ")})";
     }
-    while (pos > 0 && is_ident_byte(source.bytes().get(pos - 1) ?? 0)) {
-        pos -= 1;
+    if (name == "repr") {
+        return f"@repr(\"{strip_attr_quotes(args)}\")";
     }
-    if (pos == 0 || (source.bytes().get(pos - 1) ?? 0) != 64) {
-        return "";
+    if (name == "unchecked" || name == "deprecated") {
+        return f"@{name}(\"{strip_attr_quotes(args)}\")";
     }
-    pos -= 1;
-    return f"{pos}|{end}";
+    if (name == "allow") {
+        let parts = args.split(",");
+        if (parts.len() >= 2) {
+            let code = fmt_trim(parts.get(0) ?? "");
+            let reason = strip_attr_quotes(slice_text(args, (parts.get(0) ?? "").len() + 1, args.len()));
+            return f"@allow({code}, \"{reason}\")";
+        }
+        return f"@allow({fmt_trim(args)})";
+    }
+    return f"@{name}({args})";
 }
 
-fn attr_lines(printer: Printer, start: usize) -> List[Text] {
+fn attr_lines(attrs: List[Text]) -> List[Text] {
     var out: List[Text] = List.new();
-    let source = printer.source;
-    var pos = start;
-    var found_attr = false;
-    while (pos > 0) {
-        var line_start = pos;
-        while (line_start > 0 && (source.bytes().get(line_start - 1) ?? 0) != 10) {
-            line_start -= 1;
-        }
-        let line = slice_text(source, line_start, pos);
-        let trimmed = trim_start_text(line);
-        if (trimmed.starts_with("@")) {
-            out.insert(0, trimmed);
-            found_attr = true;
-            if (line_start == 0) {
-                break;
-            }
-            pos = line_start - 1;
-            continue;
-        }
-        if (trimmed.starts_with("pub")) {
-            if (line_start == 0) {
-                break;
-            }
-            pos = line_start - 1;
-            continue;
-        }
-        if (trimmed == "" && !found_attr) {
-            if (line_start == 0) {
-                break;
-            }
-            pos = line_start - 1;
-            continue;
-        }
-        break;
+    for (encoded in attrs) {
+        out.push(format_attribute(encoded));
     }
     return out;
+}
+
+fn list_has_text_fmt(items: List[Text], needle: Text) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn print_fn(printer: inout Printer, decl: ast.FnDecl, indent: usize, prefix: Text, include_attrs: bool) -> List[Text] {
     var lines: List[Text] = List.new();
     if (include_attrs) {
-        for (line in attr_lines(printer, decl.start)) {
+        for (line in attr_lines(decl.attrs)) {
             lines.push(f"{pad(indent)}{line}");
         }
     }
@@ -849,46 +934,35 @@ fn print_fn(printer: inout Printer, decl: ast.FnDecl, indent: usize, prefix: Tex
     return lines;
 }
 
-fn field_is_pub(printer: Printer, field: ast.Field) -> bool {
-    var pos = field.start;
-    while (pos > 0) {
-        let b = printer.source.bytes().get(pos - 1) ?? 0;
-        if (b == 32 || b == 9 || b == 10 || b == 13) {
-            pos -= 1;
-            continue;
-        }
-        break;
-    }
-    if (pos >= 3) {
-        return slice_text(printer.source, pos - 3, pos) == "pub";
-    }
-    return false;
-}
-
 fn print_struct(printer: inout Printer, decl: ast.StructDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
     lines.push(f"{pad(indent)}{prefix}struct {decl.name}{type_params(decl.type_params)} {{");
     for (field in decl.fields) {
-        let fprefix = if (field_is_pub(printer, field)) { "pub " } else { "" };
+        emit_leading(inout printer, field.start, indent + 4, inout lines);
+        let fprefix = if (field.pub_visibility) { "pub " } else { "" };
         lines.push(f"{pad(indent + 4)}{fprefix}{field.name}: {format_type(field.ty)},");
+        take_trailing(inout printer, field.end, inout lines);
     }
     if (decl.invariant_expr.kind != "unit") {
+        emit_leading(inout printer, decl.invariant_expr.start, indent + 4, inout lines);
         lines.push(f"{pad(indent + 4)}invariant {expr_text(inout printer, decl.invariant_expr, indent + 4, 0)},");
     }
+    emit_leading(inout printer, decl.end, indent + 4, inout lines);
     lines.push(f"{pad(indent)}}}");
     return lines;
 }
 
-fn print_enum(printer: Printer, decl: ast.EnumDecl, indent: usize, prefix: Text) -> List[Text] {
+fn print_enum(printer: inout Printer, decl: ast.EnumDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
     lines.push(f"{pad(indent)}{prefix}enum {decl.name}{type_params(decl.type_params)} {{");
     for (variant in decl.variants) {
+        emit_leading(inout printer, variant.start, indent + 4, inout lines);
         if (variant.positional) {
             var parts: List[Text] = List.new();
             for (field in variant.fields) {
@@ -898,25 +972,30 @@ fn print_enum(printer: Printer, decl: ast.EnumDecl, indent: usize, prefix: Text)
         } else if (!variant.fields.is_empty()) {
             var parts: List[Text] = List.new();
             for (field in variant.fields) {
-                let fprefix = if (field_is_pub(printer, field)) { "pub " } else { "" };
+                let fprefix = if (field.pub_visibility) { "pub " } else { "" };
                 parts.push(f"{fprefix}{field.name}: {format_type(field.ty)}");
             }
             lines.push(f"{pad(indent + 4)}{variant.name} {{ {join_parts(parts, ", ")} }},");
         } else {
             lines.push(f"{pad(indent + 4)}{variant.name},");
         }
+        take_trailing(inout printer, variant.end, inout lines);
     }
+    emit_leading(inout printer, decl.end, indent + 4, inout lines);
     lines.push(f"{pad(indent)}}}");
     return lines;
 }
 
 fn print_interface(printer: inout Printer, decl: ast.InterfaceDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
     lines.push(f"{pad(indent)}{prefix}interface {decl.name}{type_params(decl.type_params)} {{");
     for (method in decl.methods) {
+        for (line in attr_lines(method.attrs)) {
+            lines.push(f"{pad(indent + 4)}{line}");
+        }
         var sig = f"{pad(indent + 4)}fn {method.name}{type_params(method.type_params)}({params_text(method.params)}){return_suffix(method.ret)}";
         for (expr in method.requires_exprs) {
             sig = f"{sig}\n{pad(indent + 6)}requires {expr_text(inout printer, expr, indent + 6, 0)}";
@@ -932,7 +1011,7 @@ fn print_interface(printer: inout Printer, decl: ast.InterfaceDecl, indent: usiz
 
 fn print_const(printer: inout Printer, decl: ast.ConstDecl, indent: usize, prefix: Text, keyword: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
     let mut_prefix = if (decl.mutable && keyword == "static") { "mut " } else { "" };
@@ -940,9 +1019,9 @@ fn print_const(printer: inout Printer, decl: ast.ConstDecl, indent: usize, prefi
     return lines;
 }
 
-fn print_alias(printer: Printer, decl: ast.AliasDecl, indent: usize, prefix: Text) -> List[Text] {
+fn print_alias(_printer: Printer, decl: ast.AliasDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
     lines.push(f"{pad(indent)}{prefix}type {decl.name} = {format_type(decl.ty)};");
@@ -951,15 +1030,19 @@ fn print_alias(printer: Printer, decl: ast.AliasDecl, indent: usize, prefix: Tex
 
 fn print_test(printer: inout Printer, decl: ast.TestDecl, indent: usize) -> List[Text] {
     var lines: List[Text] = List.new();
+    for (line in attr_lines(decl.attrs)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
+    emit_leading(inout printer, decl.start, indent, inout lines);
     if (decl.is_property) {
         var params: List[Text] = List.new();
         for (param in decl.params) {
             let mode = if (param.mode != "") { f"{param.mode} " } else { "" };
             params.push(f"{param.name}: {mode}{format_type(param.ty)}");
         }
-        lines.push(f"{pad(indent)}property \"{escape_text(decl.name)}\" forall ({join_parts(params, ", ")}) {{");
+        lines.push(f"{pad(indent)}property \"{decl.name}\" forall ({join_parts(params, ", ")}) {{");
     } else {
-        lines.push(f"{pad(indent)}test \"{escape_text(decl.name)}\" {{");
+        lines.push(f"{pad(indent)}test \"{decl.name}\" {{");
     }
     for (stmt in decl.body) {
         emit_leading(inout printer, stmt.start, indent + 4, inout lines);
@@ -972,17 +1055,17 @@ fn print_test(printer: inout Printer, decl: ast.TestDecl, indent: usize) -> List
     return lines;
 }
 
-fn print_foreign(printer: Printer, decl: ast.ForeignDecl, indent: usize, prefix: Text) -> List[Text] {
+fn print_foreign(_printer: Printer, decl: ast.ForeignDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
-    for (line in attr_lines(printer, decl.start)) {
+    for (line in attr_lines(decl.attrs)) {
         lines.push(f"{pad(indent)}{line}");
     }
-    lines.push(f"{pad(indent)}{prefix}foreign \"{escape_text(decl.abi)}\" {decl.name} {{");
+    lines.push(f"{pad(indent)}{prefix}foreign \"{decl.abi}\" {decl.name} {{");
     for (include in decl.includes) {
-        lines.push(f"{pad(indent + 4)}include \"{escape_text(include)}\";");
+        lines.push(f"{pad(indent + 4)}include \"{include}\";");
     }
     for (link in decl.links) {
-        lines.push(f"{pad(indent + 4)}link \"{escape_text(link)}\";");
+        lines.push(f"{pad(indent + 4)}link \"{link}\";");
     }
     for (func in decl.fns) {
         let fprefix = if (func.pub_visibility) { "pub " } else { "" };
@@ -1008,6 +1091,9 @@ fn print_foreign(printer: Printer, decl: ast.ForeignDecl, indent: usize, prefix:
 
 fn print_impl(printer: inout Printer, decl: ast.ImplDecl, indent: usize, prefix: Text) -> List[Text] {
     var lines: List[Text] = List.new();
+    for (line in attr_lines(decl.attrs)) {
+        lines.push(f"{pad(indent)}{line}");
+    }
     var head = f"{pad(indent)}{prefix}impl ";
     if (decl.interface_name != "") {
         head = f"{head}{format_type(decl.interface_name)} for {format_type(decl.target)}";
@@ -1021,7 +1107,8 @@ fn print_impl(printer: inout Printer, decl: ast.ImplDecl, indent: usize, prefix:
             lines.push("");
         }
         first = false;
-        for (line in print_fn(inout printer, method, indent + 4, "", false)) {
+        let mprefix = if (method.pub_visibility) { "pub " } else { "" };
+        for (line in print_fn(inout printer, method, indent + 4, mprefix, true)) {
             lines.push(line);
         }
     }
@@ -1157,7 +1244,7 @@ fn print_item(printer: inout Printer, mod: ast.Module, item: Item) -> List[Text]
     if (item.kind == "enum") {
         let decl = mod.enums.get(item.index) ?? ast.new_enum("", 0, 0, 0, 0);
         let prefix = if (decl.pub_visibility) { "pub " } else { "" };
-        return print_enum(printer, decl, 0, prefix);
+        return print_enum(inout printer, decl, 0, prefix);
     }
     if (item.kind == "fn") {
         let decl = mod.fns.get(item.index) ?? ast.new_fn("", 0, 0, 0, 0);
@@ -1229,13 +1316,17 @@ fn scan_comment_gap(source: Text, from: usize, to: usize, comments: inout List[C
     var i = from;
     while (i < to && i < source.len()) {
         let byte_value = source.bytes().get(i) ?? 0;
-        let next = if (i + 1 < source.len()) { source.bytes().get(i + 1) ?? 0 } else { 0 };
+        let next: u8 = if (i + 1 < source.len()) { source.bytes().get(i + 1) ?? 0u8 } else { 0u8 };
         if (byte_value == 47 && next == 47) {
             var end = i;
             while (end < to && end < source.len() && (source.bytes().get(end) ?? 0) != 10) {
                 end += 1;
             }
-            let text = slice_text(source, i, end);
+            var text_end = end;
+            while (text_end > i && (source.bytes().get(text_end - 1) ?? 0) == 13) {
+                text_end -= 1;
+            }
+            let text = slice_text(source, i, text_end);
             comments.push(Comment { start: i, end: end, text: text, own_line: comment_owns_line(source, i) });
             i = end;
             continue;
@@ -1273,8 +1364,31 @@ fn comment_owns_line(source: Text, start: usize) -> bool {
     return true;
 }
 
+fn normalize_comment_text(value: Text) -> Text {
+    let data = value.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 13) {
+            out.push(10);
+            if (i + 1 < data.len() && (data.get(i + 1) ?? 0) == 10) {
+                i += 1;
+            }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(v) => v,
+        Err(_) => value,
+    };
+}
+
 fn emit_comment(comment: Comment, indent: usize, lines: inout List[Text]) {
-    let parts = comment.text.split("\n");
+    let normalized = normalize_comment_text(comment.text);
+    let parts = normalized.split("\n");
     var first = true;
     for (part in parts) {
         if (first) {
@@ -1287,7 +1401,10 @@ fn emit_comment(comment: Comment, indent: usize, lines: inout List[Text]) {
 }
 
 fn emit_leading(printer: inout Printer, before: usize, indent: usize, lines: inout List[Text]) {
-    for (comment in printer.comments) {
+    var ci: usize = 0;
+    while (ci < printer.comments.len()) {
+        let comment = printer.comments.get(ci) ?? Comment { start: 0, end: 0, text: "", own_line: false };
+        ci += 1;
         if (list_has_usize(printer.emitted, comment.start)) {
             continue;
         }
@@ -1303,7 +1420,10 @@ fn take_trailing(printer: inout Printer, span_end: usize, lines: inout List[Text
         return;
     }
     let line_end = find_newline(printer.source, span_end);
-    for (comment in printer.comments) {
+    var ci: usize = 0;
+    while (ci < printer.comments.len()) {
+        let comment = printer.comments.get(ci) ?? Comment { start: 0, end: 0, text: "", own_line: false };
+        ci += 1;
         if (list_has_usize(printer.emitted, comment.start)) {
             continue;
         }
@@ -1328,6 +1448,12 @@ fn list_has_usize(items: List[usize], needle: usize) -> bool {
 
 fn format_module(printer: inout Printer, mod: ast.Module) -> Text {
     var lines: List[Text] = List.new();
+    emit_leading(inout printer, mod.start, 0, inout lines);
+    if (!mod.attrs.is_empty()) {
+        for (line in attr_lines(mod.attrs)) {
+            lines.push(line);
+        }
+    }
     lines.push(f"module {mod.name};");
     lines.push("");
     var imports: List[Text] = List.new();
@@ -1364,7 +1490,7 @@ fn format_module(printer: inout Printer, mod: ast.Module) -> Text {
         }
         take_trailing(inout printer, item_end(mod, item), inout lines);
     }
-    emit_leading(inout printer, 1 << 62, 0, inout lines);
+    emit_leading(inout printer, 1usize << 62, 0, inout lines);
     while (!lines.is_empty() && (lines.get(lines.len() - 1) ?? "") == "") {
         lines.pop();
     }
@@ -1396,19 +1522,6 @@ fn join_parts(items: List[Text], separator: Text) -> Text {
         Ok(value) => value,
         Err(_) => "",
     };
-}
-
-fn trim_start_text(value: Text) -> Text {
-    var i: usize = 0;
-    while (i < value.len()) {
-        let b = value.bytes().get(i) ?? 0;
-        if (b == 32 || b == 9 || b == 10 || b == 13) {
-            i += 1;
-            continue;
-        }
-        break;
-    }
-    return slice_text(value, i, value.len());
 }
 
 fn sorted_texts(values: List[Text]) -> List[Text] {

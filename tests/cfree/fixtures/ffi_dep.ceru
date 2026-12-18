@@ -6,5 +6,7 @@ foreign "c" demo {
 }
 
 fn main(_caps: Caps) {
-    print(demo.call_dep());
+    unsafe "fixture exercises declared C ABI symbols" {
+        print(demo.call_dep());
+    }
 }

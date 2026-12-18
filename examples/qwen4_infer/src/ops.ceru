@@ -2,10 +2,11 @@ module ops;
 
 import gguf;
 import gpu;
+import std.raw;
 
 pub fn floor_f(x: f64) -> i64 {
-    let n = x as i64;
-    let nf = n as f64;
+    let n = ((x) as? i64 ?? 0i64);
+    let nf = ((n) as? f64 ?? 0.0f64);
     if (nf > x) {
         return n - 1;
     }
@@ -13,15 +14,15 @@ pub fn floor_f(x: f64) -> i64 {
 }
 
 pub fn expf(x: f64) -> f64 {
-    return Raw.exp(x) as f64;
+    return raw.exp(x) as f64;
 }
 
 pub fn sigmoid(x: f64) -> f64 {
-    return Raw.sigmoid(x) as f64;
+    return raw.sigmoid(x) as f64;
 }
 
 pub fn silu(x: f64) -> f64 {
-    return Raw.silu(x) as f64;
+    return raw.silu(x) as f64;
 }
 
 pub fn softplus(x: f64) -> f64 {
@@ -50,7 +51,7 @@ pub fn softplus(x: f64) -> f64 {
 
 pub fn sinf(x: f64) -> f64 {
     let q = floor_f(x / 3.141592653589793 + 0.5);
-    let r = x - (q as f64) * 3.141592653589793;
+    let r = x - (((q) as? f64 ?? 0.0f64)) * 3.141592653589793;
     let r2 = r * r;
     let s = r * (1.0 + r2 * (-0.16666666666666666 + r2 * (0.008333333333333333 + r2 * (-0.0001984126984126984 + r2 * (0.0000027557319223985893 + r2 * (-0.00000002505210838544172 + r2 * 0.00000000016059043836821615))))));
     if ((q & 1) != 0) {
@@ -61,7 +62,7 @@ pub fn sinf(x: f64) -> f64 {
 
 pub fn cosf(x: f64) -> f64 {
     let q = floor_f(x / 3.141592653589793 + 0.5);
-    let r = x - (q as f64) * 3.141592653589793;
+    let r = x - (((q) as? f64 ?? 0.0f64)) * 3.141592653589793;
     let r2 = r * r;
     let c = 1.0 + r2 * (-0.5 + r2 * (0.041666666666666664 + r2 * (-0.001388888888888889 + r2 * (0.0000248015873015873 + r2 * (-0.0000002755731922398589 + r2 * 0.00000000208767569878681)))));
     if ((q & 1) != 0) {
@@ -71,13 +72,13 @@ pub fn cosf(x: f64) -> f64 {
 }
 
 pub fn rmsnorm(out: i64, x: i64, w: i64, n: i64, eps: f64) {
-    let ss = Raw.dot_f32(x, x, n) as f64;
-    let inv = 1.0 / (Raw.sqrt(ss / (n as f64) + eps) as f64);
+    let ss = raw.dot_f32(x, x, n) as f64;
+    let inv = 1.0 / (raw.sqrt(ss / (((n) as? f64 ?? 0.0f64)) + eps) as f64);
     var i: i64 = 0;
     while (i < n) {
-        let xv = Raw.load_f32(x, i) as f64;
-        let wv = Raw.load_f32(w, i) as f64;
-        Raw.store_f32(out, i, xv * inv * wv);
+        let xv = raw.load_f32(x, i) as f64;
+        let wv = raw.load_f32(w, i) as f64;
+        raw.store_f32(out, i, xv * inv * wv);
         i += 1;
     }
 }
@@ -104,12 +105,12 @@ pub fn l2norm_heads(x: i64, n_heads: i64, head_dim: i64, scale: f64, eps: f64) {
     var h: i64 = 0;
     while (h < n_heads) {
         let off = h * head_dim * 4;
-        let ss = Raw.dot_f32(x + off, x + off, head_dim) as f64;
-        let inv = scale / (Raw.sqrt(ss + eps) as f64);
+        let ss = raw.dot_f32(x + off, x + off, head_dim) as f64;
+        let inv = scale / (raw.sqrt(ss + eps) as f64);
         var i: i64 = 0;
         while (i < head_dim) {
-            let v = Raw.load_f32(x + off, i) as f64;
-            Raw.store_f32(x + off, i, v * inv);
+            let v = raw.load_f32(x + off, i) as f64;
+            raw.store_f32(x + off, i, v * inv);
             i += 1;
         }
         h += 1;
@@ -117,22 +118,22 @@ pub fn l2norm_heads(x: i64, n_heads: i64, head_dim: i64, scale: f64, eps: f64) {
 }
 
 pub fn silu_vec(dst: i64, src: i64, n: i64) {
-    Raw.silu_vec(dst, src, n);
+    raw.silu_vec(dst, src, n);
 }
 
 pub fn silu_inplace(ptr: i64, n: i64) {
-    Raw.silu_vec(ptr, ptr, n);
+    raw.silu_vec(ptr, ptr, n);
 }
 
 pub fn sigmoid_vec(dst: i64, src: i64, n: i64) {
-    Raw.sigmoid_vec(dst, src, n);
+    raw.sigmoid_vec(dst, src, n);
 }
 
 pub fn vec_scale(ptr: i64, alpha: f64, n: i64) {
     var i: i64 = 0;
     while (i < n) {
-        let v = Raw.load_f32(ptr, i) as f64;
-        Raw.store_f32(ptr, i, v * alpha);
+        let v = raw.load_f32(ptr, i) as f64;
+        raw.store_f32(ptr, i, v * alpha);
         i += 1;
     }
 }
@@ -140,22 +141,22 @@ pub fn vec_scale(ptr: i64, alpha: f64, n: i64) {
 pub fn vec_add(dst: i64, src: i64, n: i64) {
     var i: i64 = 0;
     while (i < n) {
-        let a = Raw.load_f32(dst, i) as f64;
-        let b = Raw.load_f32(src, i) as f64;
-        Raw.store_f32(dst, i, a + b);
+        let a = raw.load_f32(dst, i) as f64;
+        let b = raw.load_f32(src, i) as f64;
+        raw.store_f32(dst, i, a + b);
         i += 1;
     }
 }
 
 pub fn vec_copy(dst: i64, src: i64, n: i64) {
-    Raw.dequant(0, src, dst, n);
+    raw.dequant(0, src, dst, n);
 }
 
 pub fn softmax_inplace(ptr: i64, n: i64) {
-    var mx = Raw.load_f32(ptr, 0) as f64;
+    var mx = raw.load_f32(ptr, 0) as f64;
     var i: i64 = 1;
     while (i < n) {
-        let v = Raw.load_f32(ptr, i) as f64;
+        let v = raw.load_f32(ptr, i) as f64;
         if (v > mx) {
             mx = v;
         }
@@ -164,16 +165,16 @@ pub fn softmax_inplace(ptr: i64, n: i64) {
     var sum: f64 = 0.0;
     i = 0;
     while (i < n) {
-        let v = Raw.load_f32(ptr, i) as f64;
+        let v = raw.load_f32(ptr, i) as f64;
         let e = expf(v - mx);
-        Raw.store_f32(ptr, i, e);
+        raw.store_f32(ptr, i, e);
         sum += e;
         i += 1;
     }
     let inv = 1.0 / sum;
     i = 0;
     while (i < n) {
-        Raw.store_f32(ptr, i, (Raw.load_f32(ptr, i) as f64) * inv);
+        raw.store_f32(ptr, i, (raw.load_f32(ptr, i) as f64) * inv);
         i += 1;
     }
 }
@@ -185,12 +186,12 @@ pub fn rope_apply(vec: i64, n_heads: i64, head_dim: i64, rope_dim: i64, cosp: i6
         let base = h * head_dim;
         var i: i64 = 0;
         while (i < half) {
-            let v1 = Raw.load_f32(vec, base + i) as f64;
-            let v2 = Raw.load_f32(vec, base + i + half) as f64;
-            let c = Raw.load_f32(cosp, i) as f64;
-            let s = Raw.load_f32(sinp, i) as f64;
-            Raw.store_f32(vec, base + i, v1 * c - v2 * s);
-            Raw.store_f32(vec, base + i + half, v2 * c + v1 * s);
+            let v1 = raw.load_f32(vec, base + i) as f64;
+            let v2 = raw.load_f32(vec, base + i + half) as f64;
+            let c = raw.load_f32(cosp, i) as f64;
+            let s = raw.load_f32(sinp, i) as f64;
+            raw.store_f32(vec, base + i, v1 * c - v2 * s);
+            raw.store_f32(vec, base + i + half, v2 * c + v1 * s);
             i += 1;
         }
         h += 1;
@@ -221,7 +222,7 @@ pub fn sample_token(logits: i64, n: i64, temp: f64, k_in: i64, top_p: f64, rnd: 
         var best_v: f64 = -1000000000000.0;
         var i: i64 = 0;
         while (i < n) {
-            let v = Raw.load_f32(logits, i) as f64;
+            let v = raw.load_f32(logits, i) as f64;
             if (v > best_v) {
                 best_v = v;
                 best_i = i;
@@ -231,27 +232,27 @@ pub fn sample_token(logits: i64, n: i64, temp: f64, k_in: i64, top_p: f64, rnd: 
         if (best_i < 0) {
             count = k;
         } else {
-            Raw.store_i64((ids + count * 8) as usize, best_i);
-            Raw.store_f32(vals, count, best_v);
-            Raw.store_f32(logits, best_i, -1000000000.0);
+            raw.store_i64((((ids + count * 8)) as? usize ?? 0usize), best_i);
+            raw.store_f32(vals, count, best_v);
+            raw.store_f32(logits, best_i, -1000000000.0);
             count += 1;
         }
     }
     if (count == 0) {
         return 0;
     }
-    let mx = Raw.load_f32(vals, 0) as f64;
+    let mx = raw.load_f32(vals, 0) as f64;
     var total: f64 = 0.0;
     var i2: i64 = 0;
     while (i2 < count) {
-        let v = Raw.load_f32(vals, i2) as f64;
+        let v = raw.load_f32(vals, i2) as f64;
         let e = expf((v - mx) / temp);
-        Raw.store_f32(vals, i2, e);
+        raw.store_f32(vals, i2, e);
         total += e;
         i2 += 1;
     }
     if (total <= 0.0) {
-        return Raw.load_i64(ids as usize);
+        return raw.load_i64(((ids) as? usize ?? 0usize));
     }
     var kept: i64 = count;
     if (top_p < 1.0) {
@@ -262,7 +263,7 @@ pub fn sample_token(logits: i64, n: i64, temp: f64, k_in: i64, top_p: f64, rnd: 
         var cum: f64 = 0.0;
         i2 = 0;
         while (i2 < count) {
-            cum += (Raw.load_f32(vals, i2) as f64) / total;
+            cum += (raw.load_f32(vals, i2) as f64) / total;
             if (cum >= limit) {
                 kept = i2 + 1;
                 i2 = count;
@@ -274,31 +275,31 @@ pub fn sample_token(logits: i64, n: i64, temp: f64, k_in: i64, top_p: f64, rnd: 
     var kept_total: f64 = 0.0;
     i2 = 0;
     while (i2 < kept) {
-        kept_total += Raw.load_f32(vals, i2) as f64;
+        kept_total += raw.load_f32(vals, i2) as f64;
         i2 += 1;
     }
     if (kept_total <= 0.0) {
-        return Raw.load_i64(ids as usize);
+        return raw.load_i64(((ids) as? usize ?? 0usize));
     }
     let target = rnd * kept_total;
     var acc: f64 = 0.0;
     i2 = 0;
     while (i2 < kept) {
-        acc += Raw.load_f32(vals, i2) as f64;
+        acc += raw.load_f32(vals, i2) as f64;
         if (target < acc) {
-            return Raw.load_i64((ids + i2 * 8) as usize);
+            return raw.load_i64((((ids + i2 * 8)) as? usize ?? 0usize));
         }
         i2 += 1;
     }
-    return Raw.load_i64((ids + (kept - 1) * 8) as usize);
+    return raw.load_i64((((ids + (kept - 1) * 8)) as? usize ?? 0usize));
 }
 
 pub fn argmax_f32(ptr: i64, n: i64) -> i64 {
     var best: i64 = 0;
-    var best_v = Raw.load_f32(ptr, 0);
+    var best_v = raw.load_f32(ptr, 0);
     var i: i64 = 1;
     while (i < n) {
-        let v = Raw.load_f32(ptr, i);
+        let v = raw.load_f32(ptr, i);
         if (v > best_v) {
             best_v = v;
             best = i;
@@ -320,11 +321,11 @@ pub fn matvec_rows(wbase: i64, typ: i64, n_in: i64, r0: i64, r1: i64, out: i64, 
         if (rows > chunk) {
             rows = chunk;
         }
-        Raw.dequant(typ, wbase + row * rb, scratch, rows * n_in);
+        raw.dequant(typ, wbase + row * rb, scratch, rows * n_in);
         var r: i64 = 0;
         while (r < rows) {
-            let d = Raw.dot_f32(scratch + r * n_in * 4, x, n_in);
-            Raw.store_f32(out, row + r, d);
+            let d = raw.dot_f32(scratch + r * n_in * 4, x, n_in);
+            raw.store_f32(out, row + r, d as f64);
             r += 1;
         }
         row += rows;
@@ -376,7 +377,7 @@ pub fn matvec(gpu_h: i64, spawn: Spawn, wbase: i64, typ: i64, n_in: i64, n_out: 
             per * 7
         };
         let sp = spawn;
-        let res = sp.scope(|s|         {
+        let res = sp.scope(|s| {
             let t0 = s.task(|| matvec_rows(wbase, typ, n_in, 0, q1, out, x, scratch));
             let t1 = s.task(|| matvec_rows(wbase, typ, n_in, q1, q2, out, x, scratch + 65536));
             let t2 = s.task(|| matvec_rows(wbase, typ, n_in, q2, q3, out, x, scratch + 131072));
@@ -413,29 +414,29 @@ pub fn matvec(gpu_h: i64, spawn: Spawn, wbase: i64, typ: i64, n_in: i64, n_out: 
 }
 
 pub fn expert_task(job: i64) {
-    let wgate = Raw.load_i64(job as usize);
-    let gtyp = Raw.load_i64((job + 8) as usize);
-    let gstride = Raw.load_i64((job + 16) as usize);
-    let wup = Raw.load_i64((job + 24) as usize);
-    let utyp = Raw.load_i64((job + 32) as usize);
-    let ustride = Raw.load_i64((job + 40) as usize);
-    let wdown = Raw.load_i64((job + 48) as usize);
-    let dtyp = Raw.load_i64((job + 56) as usize);
-    let dstride = Raw.load_i64((job + 64) as usize);
-    let eid = Raw.load_i64((job + 72) as usize);
-    let ne = Raw.load_i64((job + 80) as usize);
-    let nff = Raw.load_i64((job + 88) as usize);
-    let x = Raw.load_i64((job + 96) as usize);
-    let gu = Raw.load_i64((job + 104) as usize);
-    let down = Raw.load_i64((job + 112) as usize);
-    let scratch = Raw.load_i64((job + 120) as usize);
+    let wgate = raw.load_i64(((job) as? usize ?? 0usize));
+    let gtyp = raw.load_i64((((job + 8)) as? usize ?? 0usize));
+    let gstride = raw.load_i64((((job + 16)) as? usize ?? 0usize));
+    let wup = raw.load_i64((((job + 24)) as? usize ?? 0usize));
+    let utyp = raw.load_i64((((job + 32)) as? usize ?? 0usize));
+    let ustride = raw.load_i64((((job + 40)) as? usize ?? 0usize));
+    let wdown = raw.load_i64((((job + 48)) as? usize ?? 0usize));
+    let dtyp = raw.load_i64((((job + 56)) as? usize ?? 0usize));
+    let dstride = raw.load_i64((((job + 64)) as? usize ?? 0usize));
+    let eid = raw.load_i64((((job + 72)) as? usize ?? 0usize));
+    let ne = raw.load_i64((((job + 80)) as? usize ?? 0usize));
+    let nff = raw.load_i64((((job + 88)) as? usize ?? 0usize));
+    let x = raw.load_i64((((job + 96)) as? usize ?? 0usize));
+    let gu = raw.load_i64((((job + 104)) as? usize ?? 0usize));
+    let down = raw.load_i64((((job + 112)) as? usize ?? 0usize));
+    let scratch = raw.load_i64((((job + 120)) as? usize ?? 0usize));
     matvec_rows(wgate + eid * gstride, gtyp, ne, 0, nff, gu, x, scratch);
     matvec_rows(wup + eid * ustride, utyp, ne, 0, nff, gu + nff * 4, x, scratch);
     var j: i64 = 0;
     while (j < nff) {
-        let gv = Raw.load_f32(gu, j) as f64;
-        let uv = Raw.load_f32(gu, nff + j) as f64;
-        Raw.store_f32(gu, j, silu(gv) * uv);
+        let gv = raw.load_f32(gu, j) as f64;
+        let uv = raw.load_f32(gu, nff + j) as f64;
+        raw.store_f32(gu, j, silu(gv) * uv);
         j += 1;
     }
     matvec_rows(wdown + eid * dstride, dtyp, nff, 0, ne, down, gu, scratch);

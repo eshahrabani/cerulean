@@ -50,7 +50,7 @@ pub fn host_header(target: Url) -> Text {
     let default_http = target.scheme == "http" && target.port == DEFAULT_HTTP_PORT;
     let default_https = target.scheme == "https" && target.port == DEFAULT_HTTPS_PORT;
     if (default_http || default_https) {
-        return target.host;
+        return target.host.clone();
     }
     return f"{target.host}:{target.port}";
 }

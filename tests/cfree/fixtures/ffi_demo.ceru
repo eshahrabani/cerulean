@@ -8,7 +8,9 @@ foreign "c" demo {
 }
 
 fn main(_caps: Caps) {
-    print(demo.add(20, 22));
-    print(demo.get());
-    print(demo.call_ifunc());
+    unsafe "C ABI demo symbols are declared in this fixture" {
+        print(demo.add(20, 22));
+        print(demo.get());
+        print(demo.call_ifunc());
+    }
 }

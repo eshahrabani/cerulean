@@ -78,14 +78,14 @@ fn hex_value(byte_value: u8) -> u8 {
 
 fn push_utf8(codepoint: u64, out: inout Bytes) {
     if (codepoint < 128) {
-        out.push(codepoint as u8);
+        out.push(((codepoint) as? u8 ?? 0u8));
     } else if (codepoint < 2048) {
-        out.push((192 + (codepoint / 64)) as u8);
-        out.push((128 + (codepoint % 64)) as u8);
+        out.push((((192 + (codepoint / 64))) as? u8 ?? 0u8));
+        out.push((((128 + (codepoint % 64))) as? u8 ?? 0u8));
     } else {
-        out.push((224 + (codepoint / 4096)) as u8);
-        out.push((128 + ((codepoint / 64) % 64)) as u8);
-        out.push((128 + (codepoint % 64)) as u8);
+        out.push((((224 + (codepoint / 4096))) as? u8 ?? 0u8));
+        out.push((((128 + ((codepoint / 64) % 64))) as? u8 ?? 0u8));
+        out.push((((128 + (codepoint % 64))) as? u8 ?? 0u8));
     }
 }
 

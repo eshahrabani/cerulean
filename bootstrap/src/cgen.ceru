@@ -13,6 +13,7 @@ pub struct Binding {
     pub cname: Text,
     pub ptr: bool,
     pub ty: Text,
+    pub cleanup: bool,
 }
 
 pub struct Emitter {
@@ -28,6 +29,9 @@ pub struct Emitter {
     pub closure_count: usize,
     pub libs: List[Text],
     pub cxx: List[Text],
+    pub rust: List[Text],
+    pub asm_sources: List[Text],
+    pub c_sources: List[Text],
     pub assume_label: Text,
     pub old_keys: List[Text],
     pub old_names: List[Text],
@@ -37,13 +41,16 @@ pub struct Emitter {
 }
 
 pub fn new_gen() -> Emitter {
-    return Emitter { lines: List.new(), tmp: 0, label: 0, bindings: List.new(), ret_var: "cr_ret", end_label: "cr_end", const_stack: List.new(), closure_decls: List.new(), closure_defs: List.new(), closure_count: 0, libs: List.new(), cxx: List.new(), assume_label: "", old_keys: List.new(), old_names: List.new(), impl_count: 0, method_regs: List.new(), user_get: false };
+    return Emitter { lines: List.new(), tmp: 0, label: 0, bindings: List.new(), ret_var: "cr_ret", end_label: "cr_end", const_stack: List.new(), closure_decls: List.new(), closure_defs: List.new(), closure_count: 0, libs: List.new(), cxx: List.new(), rust: List.new(), asm_sources: List.new(), c_sources: List.new(), assume_label: "", old_keys: List.new(), old_names: List.new(), impl_count: 0, method_regs: List.new(), user_get: false };
 }
 
 pub struct Generated {
     pub source: Text,
     pub libs: List[Text],
     pub cxx: List[Text],
+    pub rust: List[Text],
+    pub asm_sources: List[Text],
+    pub c_sources: List[Text],
 }
 
 fn fresh(g: inout Emitter, prefix: Text) -> Text {
@@ -81,6 +88,16 @@ fn sanitize(text: Text) -> Text {
 
 fn fn_cname(key: Text) -> Text {
     return f"ceru_fn_{sanitize(key)}";
+}
+
+fn static_cname(mod_name: Text, decl_name: Text) -> Text {
+    return f"cr_static_{sanitize(mod_name)}_{sanitize(decl_name)}";
+}
+
+fn static_cname_sym(prog: ast.Program, sym: index.Sym) -> Text {
+    let mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+    let decl = mod.statics.get(sym.si) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+    return static_cname(mod.name, decl.name);
 }
 
 fn fast_binary(op: Text) -> Text {
@@ -190,7 +207,7 @@ fn lookup_binding(g: Emitter, name: Text) -> usize {
     var i = g.bindings.len();
     while (i > 0) {
         i -= 1;
-        let item = g.bindings.get(i) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+        let item = g.bindings.get(i) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
         if (item.name == name) {
             return i;
         }
@@ -199,15 +216,15 @@ fn lookup_binding(g: Emitter, name: Text) -> usize {
 }
 
 fn binding_value(g: Emitter, at: usize) -> Text {
-    let item = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+    let item = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
     if (item.ptr) {
         return f"(*{item.cname})";
     }
     return item.cname;
 }
 
-fn push_binding(g: inout Emitter, name: Text, cname: Text, ptr: bool, ty: Text) {
-    g.bindings.push(Binding { name: name, cname: cname, ptr: ptr, ty: ty });
+fn push_binding(g: inout Emitter, name: Text, cname: Text, ptr: bool, ty: Text, cleanup: bool) {
+    g.bindings.push(Binding { name: name, cname: cname, ptr: ptr, ty: ty, cleanup: cleanup });
 }
 
 fn pop_to(g: inout Emitter, mark: usize) {
@@ -307,6 +324,27 @@ fn decode_escapes(raw: Text) -> Bytes {
             out.push(esc);
             i += 2;
         }
+    }
+    return out;
+}
+
+fn decode_byte_literal(raw: Text) -> Bytes {
+    let bytes = raw.bytes();
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let value = bytes.get(i) ?? 0;
+        if (value == 92u8 && i + 3 < bytes.len() && (bytes.get(i + 1) ?? 0) == 120u8) {
+            let hi = hex_digit(bytes.get(i + 2) ?? 0);
+            let lo = hex_digit(bytes.get(i + 3) ?? 0);
+            if (hi >= 0 && lo >= 0) {
+                out.push((hi * 16 + lo) as? u8 ?? 0u8);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(value);
+        i += 1;
     }
     return out;
 }
@@ -492,9 +530,19 @@ fn emit_path(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     if (first == "unknown" || first == "Never") {
         return "cr_unit()";
     }
+    if (e.names.len() == 2 && first == "OpenMode") {
+        let variant = e.names.get(1) ?? "";
+        if (variant == "Read" || variant == "Write" || variant == "Append" || variant == "ReadWrite") {
+            return f"cr_enum_new_static(\"OpenMode\", {quote(variant)}, 0, NULL, NULL)";
+        }
+    }
     let const_at = resolve_key(prog, idx, mod, e.names, idx.consts);
     if (const_at >= 0) {
         return emit_const(inout g, mod, prog, idx, inout ctx, index.get(idx.consts, const_at));
+    }
+    let static_at = resolve_key(prog, idx, mod, e.names, idx.statics);
+    if (static_at >= 0) {
+        return static_cname_sym(prog, index.get(idx.statics, static_at));
     }
     let variant_at = resolve_key(prog, idx, mod, e.names, idx.variants);
     if (variant_at >= 0) {
@@ -502,9 +550,100 @@ fn emit_path(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         let type_name = sym_type_name(prog, sym, true);
         return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, 0, NULL, NULL)";
     }
+    let fn_at = resolve_key(prog, idx, mod, e.names, idx.fns);
+    if (fn_at >= 0) {
+        let sym = index.get(idx.fns, fn_at);
+        let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+        let decl = target.fns.get(sym.si) ?? ast.new_fn("", 0, 0, 0, 0);
+        if (!decl.is_foreign) {
+            g.closure_count += 1;
+            let wrapper = f"ceru_fnref_{g.closure_count}";
+            var call_args = "";
+            var pi: usize = 0;
+            while (pi < decl.params.len()) {
+                if (pi > 0) {
+                    call_args = f"{call_args}, ";
+                }
+                call_args = f"{call_args}args[{pi}]";
+                pi += 1;
+            }
+            g.closure_decls.push(f"static CrValue {wrapper}(CrValue *args, size_t argc, CrValue env);");
+            g.closure_defs.push(f"static CrValue {wrapper}(CrValue *args, size_t argc, CrValue env) {{\n  (void)env; (void)argc;\n  return {fn_cname(f"{target.name}.{decl.name}")}({call_args});\n}}\n");
+            let cb_name = f"ceru_cb_{g.closure_count}";
+            var cb_params = "";
+            var cb_args = "";
+            var cpi: usize = 0;
+            while (cpi < decl.params.len()) {
+                let cp = decl.params.get(cpi) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
+                if (cpi > 0) {
+                    cb_params = f"{cb_params}, ";
+                    cb_args = f"{cb_args}, ";
+                }
+                let aname = f"a{cpi}";
+                cb_params = f"{cb_params}{ffi_named_decl(cp.ty, aname)}";
+                cb_args = f"{cb_args}{ffi_c_to_value(cp.ty, aname)}";
+                cpi += 1;
+            }
+            if (cb_params == "") { cb_params = "void"; }
+            let cb_ret = ffi_ctype(decl.ret);
+            g.closure_decls.push(f"static {cb_ret} {cb_name}({cb_params});");
+            if (decl.ret == "()" || decl.ret == "") {
+                g.closure_defs.push(f"static {cb_ret} {cb_name}({cb_params}) {{\n  {fn_cname(f"{target.name}.{decl.name}")}({cb_args});\n}}\n");
+            } else {
+                g.closure_defs.push(f"static {cb_ret} {cb_name}({cb_params}) {{\n  CrValue _r = {fn_cname(f"{target.name}.{decl.name}")}({cb_args});\n  return {ffi_arg_value(decl.ret, "_r")};\n}}\n");
+            }
+            return f"cr_closure_new_c({wrapper}, cr_unit(), (void*)(intptr_t){cb_name})";
+        }
+    }
     let joined = index.expand(mod, e.names);
     diag.error(inout ctx, "E0102", f"unknown name `{joined}`", mod.path, e.start, e.end, e.line, e.col);
     return "cr_unit()";
+}
+
+fn cgen_pointer_pointee(ty: Text) -> Text {
+    let t = asm_trim(ty);
+    if (t.starts_with("*const ")) {
+        return asm_trim(slice_text_cgen(t, 7, t.len()));
+    }
+    if (t.starts_with("*mut ")) {
+        return asm_trim(slice_text_cgen(t, 5, t.len()));
+    }
+    if (t.starts_with("*")) {
+        return asm_trim(slice_text_cgen(t, 1, t.len()));
+    }
+    return "";
+}
+
+fn cgen_raw_load(pointee: Text, ptr_expr: Text) -> Text {
+    let addr = f"((uintptr_t)cr_to_ptr({ptr_expr}))";
+    if (pointee == "f64") { return f"cr_from_f64(*(const double *){addr})"; }
+    if (pointee == "f32") { return f"cr_from_f32(*(const float *){addr})"; }
+    if (pointee == "bool") { return f"cr_from_bool(*(const unsigned char *){addr} != 0)"; }
+    if (pointee == "u8" || pointee == "char") { return f"cr_from_u64((uint64_t)(*(const uint8_t *){addr}))"; }
+    if (pointee == "u16") { return f"cr_from_u64((uint64_t)(*(const uint16_t *){addr}))"; }
+    if (pointee == "u32") { return f"cr_from_u64((uint64_t)(*(const uint32_t *){addr}))"; }
+    if (pointee == "u64" || pointee == "usize") { return f"cr_from_u64(*(const uint64_t *){addr})"; }
+    if (pointee == "i8") { return f"cr_from_i64((int64_t)(*(const int8_t *){addr}))"; }
+    if (pointee == "i16") { return f"cr_from_i64((int64_t)(*(const int16_t *){addr}))"; }
+    if (pointee == "i32") { return f"cr_from_i64((int64_t)(*(const int32_t *){addr}))"; }
+    if (pointee.starts_with("*")) { return f"cr_from_ptr(*(void * const *){addr})"; }
+    return f"cr_from_i64(*(const int64_t *){addr})";
+}
+
+fn cgen_raw_store(pointee: Text, ptr_expr: Text, value_expr: Text) -> Text {
+    let addr = f"((uintptr_t)cr_to_ptr({ptr_expr}))";
+    if (pointee == "f64") { return f"*(double *){addr} = cr_to_f64({value_expr})"; }
+    if (pointee == "f32") { return f"*(float *){addr} = cr_to_f32({value_expr})"; }
+    if (pointee == "bool") { return f"*(uint8_t *){addr} = (uint8_t)(cr_to_bool({value_expr}) ? 1 : 0)"; }
+    if (pointee == "u8" || pointee == "char") { return f"*(uint8_t *){addr} = (uint8_t)cr_to_u64({value_expr})"; }
+    if (pointee == "u16") { return f"*(uint16_t *){addr} = (uint16_t)cr_to_u64({value_expr})"; }
+    if (pointee == "u32") { return f"*(uint32_t *){addr} = (uint32_t)cr_to_u64({value_expr})"; }
+    if (pointee == "u64" || pointee == "usize") { return f"*(uint64_t *){addr} = cr_to_u64({value_expr})"; }
+    if (pointee == "i8") { return f"*(int8_t *){addr} = (int8_t)cr_to_i64({value_expr})"; }
+    if (pointee == "i16") { return f"*(int16_t *){addr} = (int16_t)cr_to_i64({value_expr})"; }
+    if (pointee == "i32") { return f"*(int32_t *){addr} = (int32_t)cr_to_i64({value_expr})"; }
+    if (pointee.starts_with("*")) { return f"*(void **){addr} = cr_to_ptr({value_expr})"; }
+    return f"*(int64_t *){addr} = cr_to_i64({value_expr})";
 }
 
 fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
@@ -519,10 +658,14 @@ fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
         let first = e.names.get(0) ?? "";
         let local = lookup_binding(g, first);
         if (local >= g.bindings.len()) {
+            let static_at = resolve_key(prog, idx, mod, e.names, idx.statics);
+            if (static_at >= 0) {
+                return f"&{static_cname_sym(prog, index.get(idx.statics, static_at))}";
+            }
             diag.error(inout ctx, "E0308", f"assignment target `{first}` is not a local variable", mod.path, e.start, e.end, e.line, e.col);
             return "NULL";
         }
-        let item = g.bindings.get(local) ?? Binding { name: "", cname: "", ptr: false, ty: "" };
+        let item = g.bindings.get(local) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
         var ptr = "NULL";
         if (item.ptr) {
             ptr = item.cname;
@@ -539,6 +682,9 @@ fn lvalue_ptr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
     }
     if (e.kind == "field") {
         let base = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        if (e.aux == "tuple") {
+            return f"cr_index_ptr({base}, cr_int({asm_usize(e.op)}))";
+        }
         return f"cr_field_ptr({base}, {quote(e.op)})";
     }
     if (e.kind == "index") {
@@ -586,7 +732,7 @@ fn emit_user_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: ind
         if (param.mode == "inout") {
             values.push(lvalue_ptr(inout g, mod, prog, idx, inout ctx, arg));
         } else {
-            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+            values.push(emit_expr_hint(inout g, mod, prog, idx, inout ctx, arg, param.ty));
         }
         i += 1;
     }
@@ -612,23 +758,66 @@ fn args_values(values: List[Text]) -> Text {
     return out;
 }
 
+fn cgen_int_to_float_call(recv_ty: Text, receiver: Text, want_f32: bool) -> Text {
+    let unsigned = recv_ty == "u8" || recv_ty == "u16" || recv_ty == "u32" || recv_ty == "u64" || recv_ty == "usize" || recv_ty == "char";
+    var raw = "";
+    if (unsigned) {
+        raw = f"cr_to_u64({receiver})";
+    } else {
+        raw = f"cr_to_i64({receiver})";
+    }
+    if (want_f32) {
+        return f"cr_from_f32((float){raw})";
+    }
+    return f"cr_float((double){raw})";
+}
+
 fn emit_method_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, callee: ast.Ex) -> Text {
+    var recv_ex = ast.new_ex("path", call.start, call.end, call.line, call.col);
+    var rni: usize = 0;
+    while (rni + 1 < callee.names.len()) {
+        recv_ex.names.push(callee.names.get(rni) ?? "");
+        rni += 1;
+    }
+    let recv_ty = cgen_expr_type(g, mod, prog, idx, recv_ex);
     let receiver = emit_method_receiver(inout g, mod, prog, idx, inout ctx, callee);
     if (receiver == "") {
         diag.error(inout ctx, "E0102", "method receiver is not a value in this module", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     let method = callee.names.get(callee.names.len() - 1) ?? "";
-    var values: List[Text] = List.new();
+    if (method == "to_bits" && call.args.is_empty()) {
+        if (recv_ty == "f32") { return f"cr_f32_to_bits({receiver})"; }
+        if (recv_ty == "f64") { return f"cr_f64_to_bits({receiver})"; }
+    }
+    if ((method == "to_f32" || method == "to_f64") && call.args.is_empty() && (integer_type_cgen(recv_ty) || recv_ty == "char")) {
+        return cgen_int_to_float_call(recv_ty, receiver, method == "to_f32");
+    }
+    let method_hints = cgen_method_param_hints(prog, recv_ty, method, call.args.len());
+    let values = cgen_emit_arg_values(inout g, mod, prog, idx, inout ctx, call.args, method_hints);
+    let enum_decl = cgen_find_enum(prog, recv_ty);
+    if (enum_decl.name != "" && method == "cmp" && values.len() == 1) {
+        let fname = f"cr_enum_cmp_{sanitize(enum_decl.name)}";
+        let bv = values.get(0) ?? "cr_unit()";
+        let av = fresh(inout g, "ecmp_a");
+        let btmp = fresh(inout g, "ecmp_b");
+        return f"cr_int(({{ CrValue {av} = {receiver}; CrValue {btmp} = {bv}; {fname}({av}, {btmp}); }}))";
+    }
     var modes: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
-        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
-        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
         modes.push("");
         i += 1;
     }
-    return f"cr_call_method({receiver}, {quote(method)}, {args_array(values)}, {values.len()})";
+    if (cgen_int_arith_method(method) && values.len() == 1 && integer_type_cgen(recv_ty)) {
+        let method_rhs = values.get(0) ?? "cr_unit()";
+        return f"cr_int_arith_typed({receiver}, {quote(method)}, {method_rhs}, {quote(recv_ty)})";
+    }
+    let call_text = f"cr_call_method({receiver}, {quote(method)}, {args_array(values)}, {values.len()})";
+    if (recv_ty == "f32" && (method == "abs" || method == "floor" || method == "ceil" || method == "round" || method == "trunc")) {
+        return f"cr_from_f32((float)cr_to_f64({call_text}))";
+    }
+    return call_text;
 }
 
 fn is_builtin_call(name: Text) -> bool {
@@ -640,35 +829,282 @@ fn emit_builtin_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: 
     var i: usize = 0;
     while (i < call.args.len()) {
         let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
-        values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
+        let arg_value = emit_expr(inout g, mod, prog, idx, inout ctx, arg);
+        if ((name == "print" || name == "eprint" || (name == "assert" && i > 0)) && unsigned_type_cgen(cgen_expr_type(g, mod, prog, idx, arg))) {
+            values.push(f"cr_text_u64({arg_value})");
+        } else {
+            values.push(arg_value);
+        }
         i += 1;
     }
     return f"cr_call_builtin({quote(name)}, {args_array(values)}, {values.len()})";
 }
 
+fn derive_has_cgen(attrs: List[Text], wanted: Text) -> bool {
+    for (attr in attrs) {
+        if (attr == "derive" || attr.starts_with("derive:")) {
+            var payload = attr.clone();
+            if (attr.starts_with("derive:")) {
+                payload = slice_text_cgen(attr, 7, attr.len());
+            }
+            for (part in payload.split(",")) {
+                if (asm_trim(part) == wanted) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn default_value_expr(prog: ast.Program, idx: index.Index, mod: ast.Module, ty: Text, depth: usize) -> Text {
+    let t = asm_trim(ty);
+    if (t == "bool") {
+        return "cr_bool(0)";
+    }
+    if (integer_type_cgen(t)) {
+        return "cr_int(0)";
+    }
+    if (t == "f32" || t == "f64") {
+        return "cr_float(0.0)";
+    }
+    if (t == "Text" || t == "CStr" || t == "CString") {
+        return "cr_text(\"\")";
+    }
+    if (t == "Bytes") {
+        return "cr_bytes_new()";
+    }
+    if (t == "Option" || t.ends_with("?")) {
+        return "cr_none()";
+    }
+    if (t.starts_with("List[") || t.starts_with("[")) {
+        return "cr_seq_new()";
+    }
+    if (t.starts_with("Map[")) {
+        return "cr_map_new()";
+    }
+    if (t.starts_with("Set[")) {
+        return "cr_set_new()";
+    }
+    if (depth < 4) {
+        let decl = struct_decl_by_name(prog, t);
+        if (decl.name != "" && derive_has_cgen(decl.attrs, "Default")) {
+            var values: List[Text] = List.new();
+            var names: List[Text] = List.new();
+            for (field in decl.fields) {
+                names.push(field.name);
+                values.push(default_value_expr(prog, idx, mod, field.ty, depth + 1));
+            }
+            let type_name = struct_type_name(prog, index.new_sym(f"{mod.name}.{decl.name}", 0, 0, ""));
+            return f"cr_obj_new_static({quote(type_name)}, NULL, {values.len()}, {names_array(names)}, {args_array(values)})";
+        }
+    }
+    return "cr_unit()";
+}
+
+fn integer_type_cgen(t: Text) -> bool {
+    return t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "isize" || t == "usize" || t == "char";
+}
+
+fn unsigned_type_cgen(t: Text) -> bool {
+    return t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize";
+}
+
+fn cgen_int_arith_method(name: Text) -> bool {
+    return name == "checked_add" || name == "checked_sub" || name == "checked_mul" || name == "checked_div" ||
+        name == "wrapping_add" || name == "wrapping_sub" || name == "wrapping_mul" || name == "wrapping_div" ||
+        name == "saturating_add" || name == "saturating_sub" || name == "saturating_mul" || name == "saturating_div";
+}
+
+fn cgen_result_err(ty: Text) -> Text {
+    if (ty.starts_with("Result[") && ty.ends_with("]") && ty.len() > 8) {
+        let inner = slice_text_cgen(ty, 7, ty.len() - 1);
+        var depth: usize = 0;
+        var i: usize = 0;
+        while (i < inner.len()) {
+            let b = inner.bytes().get(i) ?? 0;
+            if (b == 91u8) { depth += 1; }
+            if (b == 93u8 && depth > 0) { depth -= 1; }
+            if (b == 44u8 && depth == 0) {
+                return asm_trim(slice_text_cgen(inner, i + 1, inner.len()));
+            }
+            i += 1;
+        }
+    }
+    return "";
+}
+
+fn cgen_find_user_method(prog: ast.Program, recv_ty: Text, method: Text) -> ast.FnDecl {
+    let wanted = type_base(recv_ty);
+    if (wanted == "" || recv_ty.starts_with("dyn ")) {
+        return ast.new_fn("", 0, 0, 0, 0);
+    }
+    for (m in prog.modules) {
+        for (implementation in m.impls) {
+            if (type_base(implementation.target) != wanted) {
+                continue;
+            }
+            for (decl in implementation.methods) {
+                if (decl.name == method) {
+                    return decl;
+                }
+            }
+            if (implementation.interface_name != "") {
+                for (iface in m.interfaces) {
+                    if (iface.name == implementation.interface_name) {
+                        for (decl in iface.methods) {
+                            if (decl.name == method) {
+                                return decl;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return ast.new_fn("", 0, 0, 0, 0);
+}
+
+fn cgen_method_param_hints(prog: ast.Program, recv_ty: Text, method: Text, count: usize) -> List[Text] {
+    var hints: List[Text] = List.new();
+    let decl = cgen_find_user_method(prog, recv_ty, method);
+    if (decl.name != "") {
+        for (param in decl.params) {
+            if (param.name != "self") {
+                hints.push(param.ty);
+            }
+        }
+        return hints;
+    }
+    var i: usize = 0;
+    while (i < count) {
+        hints.push("");
+        i += 1;
+    }
+    let opt = cgen_option_inner(recv_ty);
+    var hint = "";
+    if (opt != "" || recv_ty == "Option") {
+        if (method == "map" || method == "and_then") {
+            let inner = if (opt != "") { opt } else { "unknown" };
+            hint = f"fn({inner}) -> unknown";
+        } else if (method == "unwrap_or_else") {
+            hint = "fn() -> unknown";
+        }
+    } else if (recv_ty.starts_with("Result[") || recv_ty == "Result") {
+        if (method == "map" || method == "and_then") {
+            if (cgen_result_ok(recv_ty) != "") {
+                hint = f"fn({cgen_result_ok(recv_ty)}) -> unknown";
+            }
+        } else if (method == "map_err" || method == "unwrap_or_else") {
+            if (cgen_result_err(recv_ty) != "") {
+                hint = f"fn({cgen_result_err(recv_ty)}) -> unknown";
+            }
+        }
+    }
+    if (hint != "" && hints.len() > 0) {
+        hints.set(0, hint);
+    }
+    return hints;
+}
+
+fn cgen_emit_arg_values(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, args: List[ast.Ex], hints: List[Text]) -> List[Text] {
+    var values: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < args.len()) {
+        let arg = args.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0);
+        var hint = "";
+        if (i < hints.len()) {
+            hint = hints.get(i) ?? "";
+        }
+        values.push(emit_expr_hint(inout g, mod, prog, idx, inout ctx, arg, hint));
+        i += 1;
+    }
+    return values;
+}
+
+fn cgen_path_value_type(g: Emitter, _mod: ast.Module, prog: ast.Program, _idx: index.Index, path_ex: ast.Ex) -> Text {
+    if (path_ex.names.is_empty()) {
+        return "";
+    }
+    let first = path_ex.names.get(0) ?? "";
+    let at = lookup_binding(g, first);
+    if (at >= g.bindings.len()) {
+        return "";
+    }
+    var ty = (g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false }).ty;
+    var i: usize = 1;
+    while (i < path_ex.names.len() && ty != "") {
+        let name = path_ex.names.get(i) ?? "";
+        if (ty == "Caps") {
+            ty = cgen_caps_field_type(name);
+        } else {
+            ty = cgen_struct_field_type(prog, ty, name);
+        }
+        i += 1;
+    }
+    return ty;
+}
+
 fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex) -> Text {
     let callee = call.kids.get(0) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
+    if (callee.kind == "path") {
+        let intrinsic = cgen_intrinsic_match(prog, mod, callee);
+        if (intrinsic != "") {
+            let iparts = intrinsic.split("|");
+            return cgen_raw_intrinsic_expr(inout g, mod, prog, idx, inout ctx, call, iparts.get(0) ?? "", iparts.get(1) ?? "");
+        }
+    }
     if (callee.kind == "field") {
+        let recv_ty = cgen_expr_type(g, mod, prog, idx, callee.kids.get(0) ?? call);
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, callee.kids.get(0) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col));
-        var values: List[Text] = List.new();
-        var i: usize = 0;
-        while (i < call.args.len()) {
-            let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
-            values.push(emit_expr(inout g, mod, prog, idx, inout ctx, arg));
-            i += 1;
+        if (callee.op == "to_bits" && call.args.is_empty()) {
+            if (recv_ty == "f32") { return f"cr_f32_to_bits({base})"; }
+            if (recv_ty == "f64") { return f"cr_f64_to_bits({base})"; }
+        }
+        if ((callee.op == "to_f32" || callee.op == "to_f64") && call.args.is_empty() && (integer_type_cgen(recv_ty) || recv_ty == "char")) {
+            return cgen_int_to_float_call(recv_ty, base, callee.op == "to_f32");
+        }
+        let field_call_ty = cgen_struct_field_type(prog, recv_ty, callee.op);
+        if (callee.aux != "optional" && cgen_fn_is(field_call_ty) && cgen_find_user_method(prog, recv_ty, callee.op).name == "" && cgen_builtin_method_type(recv_ty, callee.op) == "" && cgen_caps_field_type(callee.op) == "") {
+            let values = cgen_emit_arg_values(inout g, mod, prog, idx, inout ctx, call.args, cgen_fn_params(field_call_ty));
+            return f"cr_call_value(cr_field({base}, {quote(callee.op)}), {args_array(values)}, {values.len()})";
+        }
+        let method_hints = cgen_method_param_hints(prog, recv_ty, callee.op, call.args.len());
+        let values = cgen_emit_arg_values(inout g, mod, prog, idx, inout ctx, call.args, method_hints);
+        let enum_decl = cgen_find_enum(prog, recv_ty);
+        if (enum_decl.name != "" && callee.op == "cmp" && values.len() == 1) {
+            let fname = f"cr_enum_cmp_{sanitize(enum_decl.name)}";
+            let av = fresh(inout g, "ecmp_a");
+            let bv = fresh(inout g, "ecmp_b");
+            let aval = values.get(0) ?? "cr_unit()";
+            return f"cr_int(({{ CrValue {av} = {base}; CrValue {bv} = {aval}; {fname}({av}, {bv}); }}))";
+        }
+        if (cgen_int_arith_method(callee.op) && values.len() == 1 && integer_type_cgen(recv_ty)) {
+            let arith_rhs = values.get(0) ?? "cr_unit()";
+            return f"cr_int_arith_typed({base}, {quote(callee.op)}, {arith_rhs}, {quote(recv_ty)})";
         }
         if (callee.aux == "optional") {
             return f"cr_optional_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
         }
-        return f"cr_call_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
+        let call_text = f"cr_call_method({base}, {quote(callee.op)}, {args_array(values)}, {values.len()})";
+        if (recv_ty == "f32" && (callee.op == "abs" || callee.op == "floor" || callee.op == "ceil" || callee.op == "round" || callee.op == "trunc")) {
+            return f"cr_from_f32((float)cr_to_f64({call_text}))";
+        }
+        return call_text;
     }
     if (callee.kind != "path" || callee.names.is_empty()) {
+        let target_ty = cgen_expr_type(g, mod, prog, idx, callee);
+        if (cgen_fn_is(target_ty) || callee.kind == "closure") {
+            let target_value = emit_expr(inout g, mod, prog, idx, inout ctx, callee);
+            let values = cgen_emit_arg_values(inout g, mod, prog, idx, inout ctx, call.args, cgen_fn_params(target_ty));
+            return f"cr_call_value({target_value}, {args_array(values)}, {values.len()})";
+        }
         diag.error(inout ctx, "E0102", "call target is not a function or method", mod.path, call.start, call.end, call.line, call.col);
         return "cr_unit()";
     }
     let first = callee.names.get(0) ?? "";
     if (first == "result" && callee.names.len() >= 2 && lookup_binding(g, "result") >= g.bindings.len()) {
-        var recv = g.ret_var;
+        var recv = g.ret_var.clone();
         var ri: usize = 1;
         while (ri + 1 < callee.names.len()) {
             recv = f"cr_field({recv}, {quote(callee.names.get(ri) ?? "")})";
@@ -702,6 +1138,28 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         }
     }
     if (lookup_binding(g, first) < g.bindings.len()) {
+        let path_ty = cgen_path_value_type(g, mod, prog, idx, callee);
+        if (cgen_fn_is(path_ty)) {
+            var is_direct_call = callee.names.len() == 1;
+            if (!is_direct_call) {
+                var prefix_path = ast.new_ex("path", callee.start, callee.end, callee.line, callee.col);
+                var pi: usize = 0;
+                while (pi + 1 < callee.names.len()) {
+                    prefix_path.names.push(callee.names.get(pi) ?? "");
+                    pi += 1;
+                }
+                let prefix_ty = cgen_path_value_type(g, mod, prog, idx, prefix_path);
+                let last_name = callee.names.get(callee.names.len() - 1) ?? "";
+                if (cgen_find_user_method(prog, prefix_ty, last_name).name == "" && cgen_builtin_method_type(prefix_ty, last_name) == "" && cgen_caps_field_type(last_name) == "") {
+                    is_direct_call = true;
+                }
+            }
+            if (is_direct_call) {
+                let target_value = emit_path(inout g, mod, prog, idx, inout ctx, callee);
+                let values = cgen_emit_arg_values(inout g, mod, prog, idx, inout ctx, call.args, cgen_fn_params(path_ty));
+                return f"cr_call_value({target_value}, {args_array(values)}, {values.len()})";
+            }
+        }
         return emit_method_call(inout g, mod, prog, idx, inout ctx, call, callee);
     }
     if (callee.names.len() == 1) {
@@ -734,6 +1192,57 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     }
     let type_name = callee.names.get(callee.names.len() - 2) ?? "";
     let method = callee.names.get(callee.names.len() - 1) ?? "";
+    if ((type_name == "f32" || type_name == "f64") && method == "from_bits" && call.args.len() == 1) {
+        let arg = emit_expr(inout g, mod, prog, idx, inout ctx, call.args.get(0) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col));
+        if (type_name == "f32") {
+            return f"cr_f32_from_bits({arg})";
+        }
+        return f"cr_f64_from_bits({arg})";
+    }
+    if (method == "default" && call.args.is_empty()) {
+        var type_parts: List[Text] = List.new();
+        var ti: usize = 0;
+        while (ti + 1 < callee.names.len()) {
+            type_parts.push(callee.names.get(ti) ?? "");
+            ti += 1;
+        }
+        var resolved_name = "";
+        for (part in type_parts) {
+            if (resolved_name != "") {
+                resolved_name = f"{resolved_name}.";
+            }
+            resolved_name = f"{resolved_name}{part}";
+        }
+        let decl = struct_decl_by_name(prog, resolved_name);
+        if (decl.name != "" && derive_has_cgen(decl.attrs, "Default")) {
+            var field_values: List[Text] = List.new();
+            var field_names: List[Text] = List.new();
+            for (field in decl.fields) {
+                field_names.push(field.name);
+                field_values.push(default_value_expr(prog, idx, mod, field.ty, 0));
+            }
+            let struct_sym = resolve_key(prog, idx, mod, type_parts, idx.structs);
+            var ctype_name = resolved_name;
+            if (struct_sym >= 0) {
+                ctype_name = struct_type_name(prog, index.get(idx.structs, struct_sym));
+            }
+            let base = f"cr_obj_new_static({quote(ctype_name)}, NULL, {field_values.len()}, {names_array(field_names)}, {args_array(field_values)})";
+            if (decl.invariant_expr.kind != "unit") {
+                let obj = fresh(inout g, "inv_def");
+                let cond = invariant_condition(inout g, mod, prog, idx, inout ctx, obj, decl);
+                return f"({{ CrValue {obj} = {base}; if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: invariant in {sanitize(decl.name)}\"); {obj}; }})";
+            }
+            return base;
+        }
+        for (em in prog.modules) {
+            for (ed in em.enums) {
+                if ((ed.name == resolved_name || f"{em.name}.{ed.name}" == resolved_name) && derive_has_cgen(ed.attrs, "Default") && !ed.variants.is_empty()) {
+                    let ev = ed.variants.get(0) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                    return f"cr_enum_new_static({quote(f"{em.name}.{ed.name}")}, {quote(ev.name)}, 0, NULL, NULL)";
+                }
+            }
+        }
+    }
     var values: List[Text] = List.new();
     var i: usize = 0;
     while (i < call.args.len()) {
@@ -742,6 +1251,39 @@ fn emit_call(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         i += 1;
     }
     return f"cr_call_static({quote(type_name)}, {quote(method)}, {args_array(values)}, {values.len()})";
+}
+
+fn struct_decl_by_name(prog: ast.Program, type_name: Text) -> ast.StructDecl {
+    let wanted = type_base(type_name);
+    for (mod in prog.modules) {
+        for (decl in mod.structs) {
+            if (decl.name == type_name || decl.name == wanted || f"{mod.name}.{decl.name}" == type_name) {
+                return decl;
+            }
+        }
+    }
+    return ast.new_struct("", 0, 0, 0, 0);
+}
+
+fn invariant_condition(_g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, obj: Text, decl: ast.StructDecl) -> Text {
+    var ig = new_gen();
+    for (field in decl.fields) {
+        push_binding(inout ig, field.name, f"cr_field({obj}, {quote(field.name)})", false, field.ty, false);
+    }
+    return emit_expr(inout ig, mod, prog, idx, inout ctx, decl.invariant_expr);
+}
+
+fn cgen_root_name(e: ast.Ex) -> Text {
+    if (e.kind == "path" && e.names.len() > 0) {
+        return e.names.get(0) ?? "";
+    }
+    if (e.kind == "field" || e.kind == "index") {
+        return cgen_root_name(e.kids.get(0) ?? e);
+    }
+    if (e.kind == "paren" && e.kids.len() > 0) {
+        return cgen_root_name(e.kids.get(0) ?? e);
+    }
+    return "";
 }
 
 fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
@@ -760,13 +1302,20 @@ fn emit_struct_init(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
         return f"cr_enum_new_static({quote(type_name)}, {quote(sym.variant)}, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
     }
     let struct_at = resolve_key(prog, idx, mod, e.names, idx.structs);
-    var type_name = raw;
+    var type_name = raw.clone();
     if (struct_at >= 0) {
         type_name = struct_type_name(prog, index.get(idx.structs, struct_at));
     } else if (!raw.starts_with(mod.name)) {
         type_name = raw;
     }
-    return f"cr_obj_new_static({quote(type_name)}, NULL, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+    let base = f"cr_obj_new_static({quote(type_name)}, NULL, {values.len()}, {names_array(e.parts)}, {args_array(values)})";
+    let inv_decl = struct_decl_by_name(prog, type_name);
+    if (inv_decl.name != "" && inv_decl.invariant_expr.kind != "unit") {
+        let obj = fresh(inout g, "inv_obj");
+        let cond = invariant_condition(inout g, mod, prog, idx, inout ctx, obj, inv_decl);
+        return f"({{ CrValue {obj} = {base}; if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: invariant in {sanitize(inv_decl.name)}\"); {obj}; }})";
+    }
+    return base;
 }
 
 fn pattern_variant(pat: ast.Pat) -> Text {
@@ -780,7 +1329,7 @@ fn pattern_variant(pat: ast.Pat) -> Text {
 }
 
 fn is_builtin_pattern(variant: Text) -> bool {
-    return variant == "Bool" || variant == "Int" || variant == "Float" || variant == "Text" || variant == "Bytes" || variant == "Unit";
+    return variant == "Bool" || variant == "Int" || variant == "Float" || variant == "Text" || variant == "Bytes" || variant == "List" || variant == "Map" || variant == "Set" || variant == "Null" || variant == "Unit";
 }
 
 fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text) -> Text {
@@ -790,6 +1339,18 @@ fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     if (pat.kind == "lit") {
         let lit = emit_expr(inout g, mod, prog, idx, inout ctx, pat.value);
         return f"cr_equal({value}, {lit})";
+    }
+    if (pat.kind == "range") {
+        let rng = pat.value;
+        if (rng.kind == "range" && rng.kids.len() >= 2) {
+            let low_ex = rng.kids.get(0) ?? ast.new_ex("unit", pat.start, pat.end, pat.line, pat.col);
+            let high_ex = rng.kids.get(1) ?? ast.new_ex("unit", pat.start, pat.end, pat.line, pat.col);
+            let low = emit_expr(inout g, mod, prog, idx, inout ctx, low_ex);
+            let high = emit_expr(inout g, mod, prog, idx, inout ctx, high_ex);
+            let high_op = if (rng.op == "..=") { "<=" } else { "<" };
+            return f"(cr_compare({value}, {low}) >= 0 && cr_compare({value}, {high}) {high_op} 0)";
+        }
+        return "0";
     }
     if (pat.kind == "tuple") {
         return f"cr_len({value}) == {pat.subs.len()}";
@@ -810,33 +1371,39 @@ fn pattern_cond(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     return "1";
 }
 
-fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text) {
+fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, pat: ast.Pat, value: Text, cleanup: bool, pat_ty: Text) {
     if (pat.kind == "wild" || pat.kind == "lit") {
         push(inout g, f"(void)({value});");
         return;
     }
     if (pat.kind == "bind") {
         let cname = fresh(inout g, f"v_{sanitize(pat.text)}_");
-        push(inout g, f"CrValue {cname} = {value};");
-        push_binding(inout g, pat.text, cname, false, "");
+        if (cleanup) {
+            push(inout g, f"CrValue {cname} __attribute__((cleanup(cr_cleanup_value))) = {value};");
+        } else {
+            push(inout g, f"CrValue {cname} = {value};");
+        }
+        push_binding(inout g, pat.text, cname, false, pat_ty, cleanup);
         return;
     }
     if (pat.kind == "tuple") {
         let tmp = fresh(inout g, "tup");
         push(inout g, f"CrValue {tmp} = {value};");
+        let sub_types = cgen_pattern_sub_types(prog, pat_ty, pat);
         var i: usize = 0;
         while (i < pat.subs.len()) {
             let sub = pat.subs.get(i) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
-            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {i})");
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {i})", cleanup, sub_types.get(i) ?? "");
             i += 1;
         }
         return;
     }
     if (pat.kind == "path") {
         let variant = pattern_variant(pat);
+        let sub_types = cgen_pattern_sub_types(prog, pat_ty, pat);
         if (is_builtin_pattern(variant)) {
             if (!pat.subs.is_empty()) {
-                bind_pattern(inout g, mod, prog, idx, inout ctx, pat.subs.get(0) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col), f"cr_builtin_payload({value})");
+                bind_pattern(inout g, mod, prog, idx, inout ctx, pat.subs.get(0) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col), f"cr_builtin_payload({value})", cleanup, sub_types.get(0) ?? "");
             }
             return;
         }
@@ -846,7 +1413,7 @@ fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
         while (i < pat.fields.len()) {
             let field = pat.fields.get(i) ?? "";
             let sub = pat.subs.get(i) ?? ast.new_pat("bind", pat.start, pat.end, pat.line, pat.col);
-            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_field({tmp}, {quote(field)})");
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_field({tmp}, {quote(field)})", cleanup, sub_types.get(i) ?? "");
             i += 1;
         }
         var base: usize = 0;
@@ -856,11 +1423,67 @@ fn bind_pattern(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
         var j: usize = base;
         while (j < pat.subs.len()) {
             let sub = pat.subs.get(j) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col);
-            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {j - base})");
+            bind_pattern(inout g, mod, prog, idx, inout ctx, sub, f"cr_item({tmp}, {j - base})", cleanup, sub_types.get(j) ?? "");
             j += 1;
         }
         return;
     }
+}
+
+fn cgen_unknown_narrow_type(name: Text) -> Text {
+    if (name == "Text") { return "Text"; }
+    if (name == "Int") { return "i64"; }
+    if (name == "Float") { return "f64"; }
+    if (name == "Bool") { return "bool"; }
+    if (name == "Bytes") { return "Bytes"; }
+    if (name == "List") { return "List[unknown]"; }
+    if (name == "Map") { return "Map[unknown, unknown]"; }
+    if (name == "Set") { return "Set[unknown]"; }
+    if (name == "Null") { return "()"; }
+    return name;
+}
+
+fn emit_block_value_narrow(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St], cond_ex: ast.Ex) -> Text {
+    let out = fresh(inout g, "blk");
+    let saved = capture_start(g);
+    push(inout g, f"CrValue {out} = cr_unit();");
+    let narrow_mark = g.bindings.len();
+    var narrow_name = "";
+    var narrow_type = "";
+    if (cond_ex.kind == "is" && cond_ex.kids.len() > 0) {
+        let left = cond_ex.kids.get(0) ?? cond_ex;
+        if (left.kind == "path" && left.names.len() == 1) {
+            narrow_name = left.names.get(0) ?? "";
+            if (narrow_name != "") {
+                let at = lookup_binding(g, narrow_name);
+                if (at < g.bindings.len()) {
+                    let b = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
+                    if (b.ty == "unknown") {
+                        narrow_type = cgen_unknown_narrow_type(cond_ex.text);
+                        let orig = binding_value(g, at);
+                        let nc = fresh(inout g, f"nv_{sanitize(narrow_name)}_");
+                        push(inout g, f"CrValue {nc} = cr_unknown_payload({orig});");
+                        push_binding(inout g, narrow_name, nc, false, narrow_type, false);
+                    }
+                }
+            }
+        }
+    }
+    var i: usize = 0;
+    while (i < stmts.len()) {
+        let stmt = stmts.get(i) ?? ast.new_st("expr", 0, 0, 0, 0);
+        if (stmt.kind == "tail") {
+            let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
+            push(inout g, f"{out} = {value};");
+            clear_moved_local(inout g, stmt.target);
+        } else {
+            emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
+        }
+        i += 1;
+    }
+    pop_to(inout g, narrow_mark);
+    let body = capture_end(inout g, saved);
+    return f"({{ {body}\n{out}; }})";
 }
 
 fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmts: List[ast.St]) -> Text {
@@ -873,6 +1496,7 @@ fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"{out} = {value};");
+            clear_moved_local(inout g, stmt.target);
         } else {
             emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
         }
@@ -883,9 +1507,10 @@ fn emit_block_value(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
 }
 
 fn emit_if(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
-    let cond = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+    let cond_ex = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+    let cond = emit_expr(inout g, mod, prog, idx, inout ctx, cond_ex);
     let then_ex = e.kids.get(1) ?? ast.new_ex("block", e.start, e.end, e.line, e.col);
-    let then_value = emit_block_value(inout g, mod, prog, idx, inout ctx, then_ex.stmts);
+    let then_value = emit_block_value_narrow(inout g, mod, prog, idx, inout ctx, then_ex.stmts, cond_ex);
     var other = "cr_unit()";
     if (e.kids.len() > 2) {
         let else_saved = capture_start(g);
@@ -901,7 +1526,9 @@ fn emit_match(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
     let scrut = fresh(inout g, "scrut");
     let out = fresh(inout g, "matchv");
     let done = fresh_label(inout g, "match_done_");
-    let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+    let scrut_ex = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+    let scrut_ty = cgen_expr_type(g, mod, prog, idx, scrut_ex);
+    let value = emit_expr(inout g, mod, prog, idx, inout ctx, scrut_ex);
     let saved = capture_start(g);
     push(inout g, f"CrValue {scrut} = {value};");
     push(inout g, f"CrValue {out} = cr_unit();");
@@ -911,7 +1538,7 @@ fn emit_match(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.I
         let mark = g.bindings.len();
         let cond = pattern_cond(inout g, mod, prog, idx, inout ctx, arm.pat, scrut);
         let arm_saved = capture_start(g);
-        bind_pattern(inout g, mod, prog, idx, inout ctx, arm.pat, scrut);
+        bind_pattern(inout g, mod, prog, idx, inout ctx, arm.pat, scrut, false, scrut_ty);
         var guard = "cr_bool(1)";
         if (arm.guard.kind != "unit") {
             guard = emit_expr(inout g, mod, prog, idx, inout ctx, arm.guard);
@@ -1005,10 +1632,24 @@ fn closure_captures(g: Emitter, e: ast.Ex) -> List[Text] {
     return caps;
 }
 
-fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex, hint: Text) -> Text {
     let caps = closure_captures(g, e);
+    var cap_types: List[Text] = List.new();
+    for (cap in caps) {
+        let at = lookup_binding(g, cap);
+        var cty = "";
+        if (at < g.bindings.len()) {
+            let b = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
+            cty = b.ty;
+        }
+        cap_types.push(cty);
+    }
     g.closure_count += 1;
     let name = f"ceru_closure_{g.closure_count}";
+    var hint_params: List[Text] = List.new();
+    if (cgen_fn_is(hint)) {
+        hint_params = cgen_fn_params(hint);
+    }
     var saved_lines: List[Text] = List.new();
     for (line in g.lines) {
         saved_lines.push(line);
@@ -1032,15 +1673,22 @@ fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
         if (i < e.modes.len()) {
             ty = e.modes.get(i) ?? "";
         }
-        push_binding(inout g, param, pname, false, ty);
+        if (ty == "" && i < hint_params.len()) {
+            ty = hint_params.get(i) ?? "";
+        }
+        push_binding(inout g, param, pname, false, ty, false);
         i += 1;
     }
     i = 0;
     while (i < caps.len()) {
         let cap = caps.get(i) ?? "";
         let cname = f"cap_{sanitize(cap)}_{i}";
+        var cap_ty = "";
+        if (i < cap_types.len()) {
+            cap_ty = cap_types.get(i) ?? "";
+        }
         push(inout g, f"  CrValue {cname} = cr_field(env, {quote(cap)});");
-        push_binding(inout g, cap, cname, false, "");
+        push_binding(inout g, cap, cname, false, cap_ty, false);
         i += 1;
     }
     if (e.stmts.len() > 0) {
@@ -1081,6 +1729,1138 @@ fn emit_closure(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index
     return f"cr_closure_new({name}, cr_obj_new_static(\"__ClosureEnv\", \"\", {caps.len()}, {names_array(caps)}, {args_array(values)}))";
 }
 
+fn asm_trim(value: Text) -> Text {
+    var start: usize = 0;
+    var end = value.len();
+    while (start < end) {
+        let c = value.bytes().get(start) ?? 0;
+        if (c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8) {
+            start += 1;
+        } else {
+            break;
+        }
+    }
+    while (end > start) {
+        let c = value.bytes().get(end - 1) ?? 0;
+        if (c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8) {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    return slice_text_cgen(value, start, end);
+}
+
+fn asm_usize(value: Text) -> usize {
+    let bytes = value.bytes();
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let c = bytes.get(i) ?? 0;
+        if (c >= 48u8 && c <= 57u8) {
+            n = n * 10 + ((c as usize) - 48);
+        }
+        i += 1;
+    }
+    return n;
+}
+
+fn asm_gcc_constraint(reg: Text) -> Text {
+    let r = asm_trim(reg);
+    if (r == "rax" || r == "eax" || r == "ax" || r == "al") {
+        return "a";
+    }
+    if (r == "rbx" || r == "ebx" || r == "bx" || r == "bl") {
+        return "b";
+    }
+    if (r == "rcx" || r == "ecx" || r == "cx" || r == "cl") {
+        return "c";
+    }
+    if (r == "rdx" || r == "edx" || r == "dx" || r == "dl") {
+        return "d";
+    }
+    if (r == "rsi" || r == "esi") {
+        return "S";
+    }
+    if (r == "rdi" || r == "edi") {
+        return "D";
+    }
+    if (r.starts_with("xmm")) {
+        return "x";
+    }
+    return "r";
+}
+
+fn asm_c_type(ty: Text) -> Text {
+    let t = asm_trim(ty);
+    if (t == "i8") { return "int8_t"; }
+    if (t == "i16") { return "int16_t"; }
+    if (t == "i32") { return "int32_t"; }
+    if (t == "i64" || t == "isize") { return "int64_t"; }
+    if (t == "u8") { return "uint8_t"; }
+    if (t == "u16") { return "uint16_t"; }
+    if (t == "u32") { return "uint32_t"; }
+    if (t == "u64" || t == "usize") { return "uint64_t"; }
+    if (t == "bool") { return "unsigned int"; }
+    if (t == "char") { return "unsigned int"; }
+    if (t == "f32") { return "float"; }
+    if (t == "f64") { return "double"; }
+    if (t.starts_with("*")) { return "void *"; }
+    return "int64_t";
+}
+
+fn asm_is_unsigned(ty: Text) -> bool {
+    let t = asm_trim(ty);
+    return t == "u8" || t == "u16" || t == "u32" || t == "u64" || t == "usize" || t.starts_with("*") || t == "bool" || t == "char";
+}
+
+fn asm_wrap_value(expr: Text, ty: Text) -> Text {
+    let t = asm_trim(ty);
+    if (t == "bool") {
+        return f"cr_bool((int)({expr}))";
+    }
+    if (t == "f32") {
+        return f"cr_from_f32((float)({expr}))";
+    }
+    if (t == "f64") {
+        return f"cr_from_f64((double)({expr}))";
+    }
+    if (asm_is_unsigned(t)) {
+        return f"cr_from_u64((uint64_t)({expr}))";
+    }
+    return f"cr_from_i64((int64_t)({expr}))";
+}
+
+fn asm_unwrap_to(expr: Text, ty: Text) -> Text {
+    let t = asm_trim(ty);
+    if (t == "f32") {
+        return f"((float)cr_to_f64({expr}))";
+    }
+    if (t == "f64") {
+        return f"cr_to_f64({expr})";
+    }
+    if (asm_is_unsigned(t)) {
+        return f"(({asm_c_type(t)})(cr_to_u64({expr})))";
+    }
+    return f"(({asm_c_type(t)})(cr_to_i64({expr})))";
+}
+
+fn asm_in_expr(expr: Text, reg: Text) -> Text {
+    let r = asm_trim(reg);
+    if (r.starts_with("xmm")) {
+        return f"(double)cr_to_f64({expr})";
+    }
+    return f"(unsigned long long)cr_to_u64({expr})";
+}
+
+fn asm_append_item(current: Text, item: Text) -> Text {
+    if (item == "") {
+        return current;
+    }
+    if (current == "") {
+        return item;
+    }
+    return f"{current}, {item}";
+}
+
+fn asm_template_bytes(decoded: Bytes, names_from: List[Text], names_to: List[Text]) -> Bytes {
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < decoded.len()) {
+        let c = decoded.get(i) ?? 0;
+        if (c == 123) {
+            var j = i + 1;
+            while (j < decoded.len()) {
+                if ((decoded.get(j) ?? 0) == 125) {
+                    break;
+                }
+                j += 1;
+            }
+            if (j < decoded.len()) {
+                var inner = Bytes.new();
+                var k = i + 1;
+                while (k < j) {
+                    inner.push(decoded.get(k) ?? 0);
+                    k += 1;
+                }
+                let key = match (Text.from_utf8(inner)) {
+                    Ok(v) => v,
+                    Err(_) => "",
+                };
+                var replacement = "";
+                var ni: usize = 0;
+                while (ni < names_from.len()) {
+                    if ((names_from.get(ni) ?? "") == key) {
+                        replacement = names_to.get(ni) ?? "";
+                        break;
+                    }
+                    ni += 1;
+                }
+                if (replacement != "") {
+                    let rb = replacement.bytes();
+                    var ri: usize = 0;
+                    while (ri < rb.len()) {
+                        out.push(rb.get(ri) ?? 0);
+                        ri += 1;
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    return out;
+}
+
+fn emit_asm_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
+    var out_constraints = "";
+    var in_constraints = "";
+    var clobbers = "";
+    var has_mem = false;
+    var has_cc = false;
+    var has_nomem = false;
+    var has_flags = false;
+    var is_pure = false;
+    var out_vals: List[Text] = List.new();
+    var out_types: List[Text] = List.new();
+    var inout_writebacks: List[Text] = List.new();
+    var decl_lines: Text = "";
+    var names_from: List[Text] = List.new();
+    var names_to: List[Text] = List.new();
+    var input_count: usize = 0;
+    var part_index: usize = 0;
+    for (part in e.parts) {
+        let fields = part.split("|");
+        let kind = fields.get(0) ?? "";
+        if (kind == "out") {
+            let reg = fields.get(1) ?? "";
+            let name = fields.get(2) ?? "";
+            let ty = fields.get(3) ?? "";
+            let tmp = fresh(inout g, "asm_out");
+            decl_lines = f"{decl_lines} {asm_c_type(ty)} {tmp} = 0;";
+            let constraint = f"={asm_gcc_constraint(reg)}";
+            let operand = f"[{name}] \"{constraint}\" ({tmp})";
+            out_constraints = asm_append_item(out_constraints, operand);
+            out_vals.push(tmp);
+            out_types.push(ty);
+            names_from.push(name);
+            names_to.push(f"%[{name}]");
+            if (restrier_placeholder_unused(reg)) {
+                names_from.push(reg);
+                names_to.push(f"%[{name}]");
+            }
+        } else if (kind == "in") {
+            let reg = fields.get(1) ?? "";
+            let ai = asm_usize(fields.get(2) ?? "0");
+            let actual = if (ai < e.args.len()) { emit_expr(inout g, mod, prog, idx, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col)) } else { "cr_unit()" };
+            let oname = f"in{input_count}";
+            let operand = f"[{oname}] \"{asm_gcc_constraint(reg)}\" ({asm_in_expr(actual, reg)})";
+            in_constraints = asm_append_item(in_constraints, operand);
+            if (ai < e.args.len()) {
+                let arg_ex = e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+                if (arg_ex.kind == "path" && arg_ex.names.len() == 1) {
+                    names_from.push(arg_ex.names.get(0) ?? "");
+                    names_to.push(f"%[{oname}]");
+                }
+            }
+            names_from.push(reg);
+            names_to.push(f"%[{oname}]");
+            if (input_count == 0) {
+                names_from.push("in");
+                names_to.push(f"%[{oname}]");
+            }
+            names_from.push(oname);
+            names_to.push(f"%[{oname}]");
+            input_count += 1;
+        } else if (kind == "inout") {
+            let reg = fields.get(1) ?? "";
+            let name = fields.get(2) ?? "";
+            let ty = fields.get(3) ?? "";
+            let ai = asm_usize(fields.get(4) ?? "0");
+            let tmp = fresh(inout g, "asm_io");
+            var ptr_expr = "NULL";
+            if (ai < e.args.len()) {
+                ptr_expr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+            }
+            decl_lines = f"{decl_lines} CrValue *{tmp}_p = {ptr_expr}; {asm_c_type(ty)} {tmp} = {asm_unwrap_to(f"(*{tmp}_p)", ty)};";
+            let constraint = f"+{asm_gcc_constraint(reg)}";
+            let operand = f"[{name}] \"{constraint}\" ({tmp})";
+            out_constraints = asm_append_item(out_constraints, operand);
+            inout_writebacks.push(f"if ({tmp}_p) *{tmp}_p = {asm_wrap_value(tmp, ty)};");
+            names_from.push(name);
+            names_to.push(f"%[{name}]");
+            if (reg != "") {
+                names_from.push(reg);
+                names_to.push(f"%[{name}]");
+            }
+        } else if (kind == "const") {
+            let ai = asm_usize(fields.get(1) ?? "0");
+            let actual = if (ai < e.args.len()) { emit_expr(inout g, mod, prog, idx, inout ctx, e.args.get(ai) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col)) } else { "cr_unit()" };
+            let oname = f"const{part_index}";
+            let operand = f"[{oname}] \"r\" ((unsigned long long)cr_to_u64({actual}))";
+            in_constraints = asm_append_item(in_constraints, operand);
+            names_from.push(oname);
+            names_to.push(f"%[{oname}]");
+            names_from.push("const");
+            names_to.push(f"%[{oname}]");
+        } else if (kind == "sym") {
+            let path = fields.get(1) ?? "";
+            let oname = f"sym{part_index}";
+            let operand = f"[{oname}] \"i\" (0)";
+            in_constraints = asm_append_item(in_constraints, operand);
+            names_from.push(path);
+            names_to.push(f"%[{oname}]");
+        } else if (kind == "clobber") {
+            let cname = asm_trim(fields.get(1) ?? "");
+            if (cname == "memory") {
+                has_mem = true;
+            } else if (cname == "cc") {
+                has_cc = true;
+            } else if (cname != "") {
+                clobbers = asm_append_item(clobbers, f"\"{cname}\"");
+            }
+        } else if (kind == "options") {
+            for (opt in (fields.get(1) ?? "").split(",")) {
+                let o = asm_trim(opt);
+                if (o == "nomem") { has_nomem = true; }
+                if (o == "preserves_flags") { has_flags = true; }
+                if (o == "pure") { is_pure = true; }
+                let _unused = if (o == "nostack") { "nostack" } else { "" };
+            }
+        }
+        part_index += 1;
+    }
+    let decoded = decode_escapes(e.text);
+    let templ_bytes = asm_template_bytes(decoded, names_from, names_to);
+    let templ_literal = octal_text(templ_bytes);
+    var clobber_list = clobbers;
+    if (!has_mem && !has_nomem) {
+        clobber_list = asm_append_item(clobber_list, "\"memory\"");
+    }
+    if (!has_cc && !has_flags) {
+        clobber_list = asm_append_item(clobber_list, "\"cc\"");
+    }
+    var asm_stmt = f"__asm__ __volatile__({templ_literal} : {out_constraints} : {in_constraints}";
+    if (clobber_list != "") {
+        asm_stmt = f"{asm_stmt} : {clobber_list}";
+    }
+    asm_stmt = f"{asm_stmt});";
+    var result_expr = "cr_unit()";
+    if (out_vals.len() == 1) {
+        result_expr = asm_wrap_value(out_vals.get(0) ?? "", out_types.get(0) ?? "");
+    } else if (out_vals.len() > 1) {
+        var tuple_vals: List[Text] = List.new();
+        var vi: usize = 0;
+        while (vi < out_vals.len()) {
+            tuple_vals.push(asm_wrap_value(out_vals.get(vi) ?? "", out_types.get(vi) ?? ""));
+            vi += 1;
+        }
+        result_expr = f"cr_tuple_new({out_vals.len()}, {args_array(tuple_vals)})";
+    }
+    var body = f"({{\n  {decl_lines}\n  {asm_stmt}\n";
+    for (wb in inout_writebacks) {
+        body = f"{body}  {wb}\n";
+    }
+    body = f"{body}  {result_expr};\n}})";
+    return body;
+}
+
+fn restrier_placeholder_unused(reg: Text) -> bool {
+    return reg != "";
+}
+
+fn cgen_int_suffix(raw: Text) -> Text {
+    if (raw.ends_with("isize")) { return "isize"; }
+    if (raw.ends_with("usize")) { return "usize"; }
+    if (raw.ends_with("i8")) { return "i8"; }
+    if (raw.ends_with("i16")) { return "i16"; }
+    if (raw.ends_with("i32")) { return "i32"; }
+    if (raw.ends_with("i64")) { return "i64"; }
+    if (raw.ends_with("u8")) { return "u8"; }
+    if (raw.ends_with("u16")) { return "u16"; }
+    if (raw.ends_with("u32")) { return "u32"; }
+    if (raw.ends_with("u64")) { return "u64"; }
+    return "";
+}
+
+fn cgen_is_int_literal_expr(e: ast.Ex) -> bool {
+    if (e.kind == "int") {
+        return cgen_int_suffix(e.text) == "";
+    }
+    if (e.kind == "paren" && e.kids.len() > 0) {
+        return cgen_is_int_literal_expr(e.kids.get(0) ?? e);
+    }
+    if (e.kind == "unary" && e.op == "-" && e.kids.len() > 0) {
+        return cgen_is_int_literal_expr(e.kids.get(0) ?? e);
+    }
+    return false;
+}
+
+fn cgen_option_inner(ty: Text) -> Text {
+    let t = ty;
+    if (t.ends_with("?") && t.len() > 1) {
+        return slice_text_cgen(t, 0, t.len() - 1);
+    }
+    if (t.starts_with("Option[") && t.ends_with("]") && t.len() > 7) {
+        return slice_text_cgen(t, 7, t.len() - 1);
+    }
+    return "";
+}
+
+fn cgen_list_elem(ty: Text) -> Text {
+    let t = ty;
+    if (t.starts_with("List[") && t.ends_with("]") && t.len() > 6) {
+        return slice_text_cgen(t, 5, t.len() - 1);
+    }
+    if (t.starts_with("[") && t.ends_with("]") && t.len() > 2) {
+        let inner = slice_text_cgen(t, 1, t.len() - 1);
+        let parts = inner.split(";");
+        if (parts.len() > 0) {
+            return parts.get(0) ?? inner;
+        }
+        return inner;
+    }
+    if (t == "Bytes") {
+        return "u8";
+    }
+    return "";
+}
+
+fn cgen_result_ok(ty: Text) -> Text {
+    if (ty.starts_with("Result[") && ty.ends_with("]") && ty.len() > 8) {
+        let inner = slice_text_cgen(ty, 7, ty.len() - 1);
+        var depth: usize = 0;
+        var i: usize = 0;
+        while (i < inner.len()) {
+            let b = inner.bytes().get(i) ?? 0;
+            if (b == 91u8) { depth += 1; }
+            if (b == 93u8 && depth > 0) { depth -= 1; }
+            if (b == 44u8 && depth == 0) {
+                return slice_text_cgen(inner, 0, i);
+            }
+            i += 1;
+        }
+    }
+    return "";
+}
+
+fn cgen_struct_field_type(prog: ast.Program, ty: Text, field_name: Text) -> Text {
+    let wanted = type_base(ty);
+    for (mod in prog.modules) {
+        for (decl in mod.structs) {
+            if (decl.name == wanted || f"{mod.name}.{decl.name}" == ty) {
+                for (field in decl.fields) {
+                    if (field.name == field_name) {
+                        return field.ty;
+                    }
+                }
+            }
+        }
+    }
+    return "";
+}
+
+fn cgen_caps_field_type(name: Text) -> Text {
+    if (name == "fs") { return "Fs"; }
+    if (name == "net") { return "Net"; }
+    if (name == "proc") { return "Proc"; }
+    if (name == "env") { return "Env"; }
+    if (name == "clock") { return "Clock"; }
+    if (name == "rng") { return "Rng"; }
+    if (name == "spawn") { return "Spawn"; }
+    if (name == "args") { return "Args"; }
+    if (name == "stdin") { return "Stdin"; }
+    if (name == "gpu") { return "Gpu"; }
+    return "";
+}
+
+fn cgen_builtin_method_type(base_ty: Text, method: Text) -> Text {
+    if (method == "len" || method == "byte_len" || method == "capacity") { return "usize"; }
+    if (method == "is_empty" || method == "contains" || method == "starts_with" || method == "ends_with" || method == "is_some" || method == "is_none" || method == "is_ok" || method == "is_err" || method == "is_nan" || method == "is_infinite" || method == "is_finite") { return "bool"; }
+    if (method == "get" || method == "pop") {
+        var elem = cgen_list_elem(base_ty);
+        if (elem == "") { elem = "unknown"; }
+        return f"Option[{elem}]";
+    }
+    if (method == "unwrap" || method == "expect" || method == "unwrap_or") {
+        let inner = cgen_option_inner(base_ty);
+        if (inner != "") { return inner; }
+        let ok = cgen_result_ok(base_ty);
+        if (ok != "") { return ok; }
+        return "unknown";
+    }
+    if (method == "wrapping_add" || method == "wrapping_sub" || method == "wrapping_mul" || method == "wrapping_div" || method == "saturating_add" || method == "saturating_sub" || method == "saturating_mul" || method == "saturating_div") {
+        return base_ty;
+    }
+    if (method == "checked_add" || method == "checked_sub" || method == "checked_mul" || method == "checked_div") {
+        return f"Option[{base_ty}]";
+    }
+    if (method == "to_bits") {
+        if (base_ty == "f32") { return "u32"; }
+        if (base_ty == "f64" || base_ty == "float") { return "u64"; }
+        return base_ty;
+    }
+    if (method == "to_f32") { return "f32"; }
+    if (method == "to_f64") { return "f64"; }
+    if (method == "trunc_i8") { return "i8"; }
+    if (method == "trunc_i16") { return "i16"; }
+    if (method == "trunc_i32") { return "i32"; }
+    if (method == "trunc_i64") { return "i64"; }
+    if (method == "trunc_u8") { return "u8"; }
+    if (method == "trunc_u16") { return "u16"; }
+    if (method == "trunc_u32") { return "u32"; }
+    if (method == "trunc_u64") { return "u64"; }
+    if (method == "abs" || method == "floor" || method == "ceil" || method == "round" || method == "trunc") {
+        if (base_ty == "f32" || base_ty == "f64") { return base_ty; }
+    }
+    if (method == "clone") { return base_ty; }
+    let accessor = cgen_caps_field_type(method);
+    if (base_ty == "Caps" && accessor != "") { return accessor; }
+    return "";
+}
+
+fn cgen_fn_normalize(ty: Text) -> Text {
+    let t = asm_trim(ty);
+    if (t.starts_with("extern ")) {
+        let data = t.bytes();
+        var i: usize = 0;
+        while (i + 3 <= data.len()) {
+            if ((data.get(i) ?? 0) == 102u8 && (data.get(i + 1) ?? 0) == 110u8 && (data.get(i + 2) ?? 0) == 40u8) {
+                return asm_trim(slice_text_cgen(t, i, data.len()));
+            }
+            i += 1;
+        }
+    }
+    return t;
+}
+
+fn cgen_fn_is(ty: Text) -> bool {
+    return cgen_fn_normalize(ty).starts_with("fn(");
+}
+
+fn cgen_fn_close(t: Text) -> usize {
+    let data = t.bytes();
+    var i: usize = 0;
+    var seen = false;
+    var depth: i64 = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (!seen) {
+            if (c == 40u8) {
+                seen = true;
+                depth = 1;
+            }
+        } else if (c == 40u8) {
+            depth += 1;
+        } else if (c == 41u8) {
+            depth -= 1;
+            if (depth == 0) {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    return data.len();
+}
+
+fn cgen_split_top(text: Text, sep: u8) -> List[Text] {
+    var out: List[Text] = List.new();
+    let data = text.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    var depth: i64 = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 91u8 || c == 40u8) {
+            depth += 1;
+        } else if (c == 93u8 || c == 41u8) {
+            if (depth > 0) {
+                depth -= 1;
+            }
+        } else if (c == sep && depth == 0) {
+            out.push(slice_text_cgen(text, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out.push(slice_text_cgen(text, start, data.len()));
+    return out;
+}
+
+fn cgen_fn_params(ty: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let t = cgen_fn_normalize(ty);
+    if (!t.starts_with("fn(")) {
+        return out;
+    }
+    let close = cgen_fn_close(t);
+    if (close >= t.len() || close < 3) {
+        return out;
+    }
+    for (part in cgen_split_top(slice_text_cgen(t, 3, close), 44u8)) {
+        let item = asm_trim(part);
+        if (item != "") {
+            out.push(item);
+        }
+    }
+    return out;
+}
+
+fn cgen_fn_ret(ty: Text) -> Text {
+    let t = cgen_fn_normalize(ty);
+    if (!t.starts_with("fn(")) {
+        return "";
+    }
+    let close = cgen_fn_close(t);
+    if (close >= t.len()) {
+        return "()";
+    }
+    let data = t.bytes();
+    var i = close + 1;
+    while (i < data.len() && ((data.get(i) ?? 0) == 32u8 || (data.get(i) ?? 0) == 9u8)) {
+        i += 1;
+    }
+    if (i + 1 < data.len() && (data.get(i) ?? 0) == 45u8 && (data.get(i + 1) ?? 0) == 62u8) {
+        return asm_trim(slice_text_cgen(t, i + 2, data.len()));
+    }
+    return "()";
+}
+
+fn cgen_tuple_types(ty: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let t = asm_trim(ty);
+    if (!(t.starts_with("(") && t.ends_with(")") && t.len() >= 2)) {
+        return out;
+    }
+    let inner = slice_text_cgen(t, 1, t.len() - 1);
+    if (asm_trim(inner) == "") {
+        return out;
+    }
+    for (part in cgen_split_top(inner, 44u8)) {
+        let item = asm_trim(part);
+        if (item != "") {
+            out.push(item);
+        }
+    }
+    return out;
+}
+
+fn cgen_pattern_sub_types(prog: ast.Program, pat_ty: Text, pat: ast.Pat) -> List[Text] {
+    var out: List[Text] = List.new();
+    if (pat.kind == "tuple") {
+        let parts = cgen_tuple_types(pat_ty);
+        var i: usize = 0;
+        while (i < pat.subs.len()) {
+            out.push(parts.get(i) ?? "");
+            i += 1;
+        }
+        return out;
+    }
+    if (pat.kind == "path") {
+        let variant = pattern_variant(pat);
+        if (variant == "Some") {
+            out.push(cgen_option_inner(pat_ty));
+            return out;
+        }
+        if (variant == "Ok") {
+            out.push(cgen_result_ok(pat_ty));
+            return out;
+        }
+        if (variant == "Err") {
+            out.push(cgen_result_err(pat_ty));
+            return out;
+        }
+        if (variant == "None" || variant == "Bool" || variant == "Int" || variant == "Float" || variant == "Text" || variant == "Bytes" || variant == "List" || variant == "Map" || variant == "Set" || variant == "Null" || variant == "Unit") {
+            return out;
+        }
+        let ed = cgen_find_enum(prog, pat_ty);
+        if (ed.name != "") {
+            var vi: usize = 0;
+            while (vi < ed.variants.len()) {
+                let v = ed.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                if (v.name == variant) {
+                    var pi: usize = 0;
+                    while (pi < pat.subs.len()) {
+                        var ty = "";
+                        if (pi < pat.fields.len()) {
+                            let fname = pat.fields.get(pi) ?? "";
+                            for (field in v.fields) {
+                                if (field.name == fname) {
+                                    ty = field.ty;
+                                }
+                            }
+                        } else {
+                            var base: usize = 0;
+                            if (pat.fields.len() > 0) {
+                                base = pat.fields.len();
+                            }
+                            let idx = pi - base;
+                            if (idx < v.fields.len()) {
+                                ty = (v.fields.get(idx) ?? ast.new_field("", "", 0, 0, 0, 0)).ty;
+                            }
+                        }
+                        out.push(ty);
+                        pi += 1;
+                    }
+                    return out;
+                }
+                vi += 1;
+            }
+        }
+        return out;
+    }
+    return out;
+}
+
+fn cgen_pattern_binding_type(prog: ast.Program, pat_ty: Text, pat: ast.Pat, name: Text) -> Text {
+    if (pat.kind == "bind" && pat.text == name) {
+        return pat_ty;
+    }
+    let sub_ty = cgen_pattern_sub_types(prog, pat_ty, pat);
+    var i: usize = 0;
+    while (i < pat.subs.len()) {
+        let found = cgen_pattern_binding_type(prog, sub_ty.get(i) ?? "", pat.subs.get(i) ?? ast.new_pat("wild", pat.start, pat.end, pat.line, pat.col), name);
+        if (found != "") {
+            return found;
+        }
+        i += 1;
+    }
+    return "";
+}
+
+fn cgen_tuple_elem(ty: Text, index: Text) -> Text {
+    let t = asm_trim(ty);
+    if (!(t.starts_with("(") && t.ends_with(")") && t.len() >= 2)) {
+        return "";
+    }
+    let inner = slice_text_cgen(t, 1, t.len() - 1);
+    if (asm_trim(inner) == "") {
+        return "";
+    }
+    let parts = cgen_split_top(inner, 44u8);
+    let wanted = asm_usize(index);
+    var out: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < parts.len()) {
+        let item = asm_trim(parts.get(i) ?? "");
+        if (!(i + 1 == parts.len() && item == "")) {
+            out.push(item);
+        }
+        i += 1;
+    }
+    if (wanted < out.len()) {
+        return out.get(wanted) ?? "";
+    }
+    return "";
+}
+
+fn cgen_expr_type(g: Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, e: ast.Ex) -> Text {
+    if (e.kind == "int") {
+        let suffix = cgen_int_suffix(e.text);
+        if (suffix != "") {
+            return suffix;
+        }
+        return "i32";
+    }
+    if (e.kind == "float") {
+        if (e.text.ends_with("f32")) {
+            return "f32";
+        }
+        return "f64";
+    }
+    if (e.kind == "bool") { return "bool"; }
+    if (e.kind == "char") { return "char"; }
+    if (e.kind == "text" || e.kind == "rawstr" || e.kind == "fstring") { return "Text"; }
+    if (e.kind == "bstr") { return "Bytes"; }
+    if (e.kind == "unit") { return "()"; }
+    if (e.kind == "paren" && e.kids.len() > 0) {
+        return cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+    }
+    if (e.kind == "cast") {
+        if (e.op == "as?") {
+            return f"Option[{e.text}]";
+        }
+        return e.text;
+    }
+    if (e.kind == "is") { return "bool"; }
+    if (e.kind == "struct_init") {
+        let raw = index.expand(mod, e.names);
+        let at = resolve_key(prog, idx, mod, e.names, idx.structs);
+        if (at >= 0) {
+            return struct_type_name(prog, index.get(idx.structs, at));
+        }
+        let vat = resolve_key(prog, idx, mod, e.names, idx.variants);
+        if (vat >= 0) {
+            return sym_type_name(prog, index.get(idx.variants, vat), true);
+        }
+        return raw;
+    }
+    if (e.kind == "path") {
+        if (e.names.is_empty()) {
+            return "";
+        }
+        let first = e.names.get(0) ?? "";
+        let local = lookup_binding(g, first);
+        var ty = "";
+        if (local < g.bindings.len()) {
+            ty = (g.bindings.get(local) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false }).ty;
+        } else {
+            let static_at = resolve_key(prog, idx, mod, e.names, idx.statics);
+            if (static_at >= 0) {
+                let sym = index.get(idx.statics, static_at);
+                let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                ty = (target.statics.get(sym.si) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0)).ty;
+            } else {
+                let const_at = resolve_key(prog, idx, mod, e.names, idx.consts);
+                if (const_at >= 0) {
+                    let sym = index.get(idx.consts, const_at);
+                    let target = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                    ty = (target.consts.get(sym.si) ?? ast.new_const("", "", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0)).ty;
+                }
+            }
+        }
+        var ni: usize = 1;
+        while (ni < e.names.len() && ty != "") {
+            let fname = e.names.get(ni) ?? "";
+            if (ty == "Caps") {
+                ty = cgen_caps_field_type(fname);
+            } else {
+                ty = cgen_struct_field_type(prog, ty, fname);
+            }
+            ni += 1;
+        }
+        if (ty == "" && e.names.len() >= 2) {
+            let first_name = e.names.get(0) ?? "";
+            for (m in prog.modules) {
+                for (ed in m.enums) {
+                    if (ed.name == first_name || f"{m.name}.{ed.name}" == first_name) {
+                        return first_name;
+                    }
+                }
+                for (sd in m.structs) {
+                    if (sd.name == first_name || f"{m.name}.{sd.name}" == first_name) {
+                        for (field in sd.fields) {
+                            if (field.name == (e.names.get(1) ?? "")) {
+                                return field.ty;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ty;
+    }
+    if (e.kind == "field") {
+        let base_ty = cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+        if (e.aux == "tuple") {
+            return cgen_tuple_elem(base_ty, e.op);
+        }
+        if (base_ty == "Caps") {
+            return cgen_caps_field_type(e.op);
+        }
+        let fty = cgen_struct_field_type(prog, base_ty, e.op);
+        if (e.aux == "optional" && fty != "") {
+            return f"Option[{fty}]";
+        }
+        return fty;
+    }
+    if (e.kind == "index") {
+        let base_ty = cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+        return cgen_list_elem(base_ty);
+    }
+    if (e.kind == "unary") {
+        let inner = e.kids.get(0) ?? e;
+        if (e.op == "!") { return "bool"; }
+        if (e.op == "*") {
+            let ptr_ty = cgen_expr_type(g, mod, prog, idx, inner);
+            let pointee = cgen_pointer_pointee(ptr_ty);
+            if (pointee != "") { return pointee; }
+            return "i64";
+        }
+        if (e.op == "&") { return cgen_expr_type(g, mod, prog, idx, inner); }
+        if (e.op == "try") {
+            let inner_ty = cgen_expr_type(g, mod, prog, idx, inner);
+            let ok = cgen_result_ok(inner_ty);
+            if (ok != "") { return ok; }
+            return cgen_option_inner(inner_ty);
+        }
+        if (e.op == "await") {
+            let inner_ty = cgen_expr_type(g, mod, prog, idx, inner);
+            if (inner_ty.starts_with("Task[") && inner_ty.ends_with("]") && inner_ty.len() > 6) {
+                return slice_text_cgen(inner_ty, 5, inner_ty.len() - 1);
+            }
+            if (inner_ty.starts_with("Future[") && inner_ty.ends_with("]") && inner_ty.len() > 8) {
+                return slice_text_cgen(inner_ty, 7, inner_ty.len() - 1);
+            }
+            return inner_ty;
+        }
+        return cgen_expr_type(g, mod, prog, idx, inner);
+    }
+    if (e.kind == "binary") {
+        if (e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "&&" || e.op == "||" || e.op == "implies") {
+            return "bool";
+        }
+        let left_ex = e.kids.get(0) ?? e;
+        let right_ex = e.kids.get(1) ?? e;
+        let lt = cgen_expr_type(g, mod, prog, idx, left_ex);
+        let rt = cgen_expr_type(g, mod, prog, idx, right_ex);
+        if (e.op == "??") {
+            let inner = cgen_option_inner(lt);
+            if (inner != "") { return inner; }
+            return rt;
+        }
+        if (e.op == "+" && (lt == "Text" || rt == "Text")) {
+            return "Text";
+        }
+        if (lt == "f32" || rt == "f32") { return "f32"; }
+        if (lt == "f64" || rt == "f64") { return "f64"; }
+        if (integer_type_cgen(lt) || lt == "int") {
+            if (cgen_is_int_literal_expr(left_ex) && integer_type_cgen(rt)) {
+                return rt;
+            }
+            return lt;
+        }
+        if (integer_type_cgen(rt) || rt == "int") {
+            return rt;
+        }
+        return lt;
+    }
+    if (e.kind == "call") {
+        let callee = e.kids.get(0) ?? e;
+        if (callee.kind == "field") {
+            let base_ty = cgen_expr_type(g, mod, prog, idx, callee.kids.get(0) ?? e);
+            let method = callee.op;
+            let field_fty = cgen_struct_field_type(prog, base_ty, method);
+            if (cgen_fn_is(field_fty)) { return cgen_fn_ret(field_fty); }
+            let known_method = cgen_builtin_method_type(base_ty, method);
+            if (known_method != "") { return known_method; }
+            if (method == "len" || method == "byte_len" || method == "capacity") { return "usize"; }
+            if (method == "is_empty" || method == "contains" || method == "starts_with" || method == "ends_with") { return "bool"; }
+            if (method == "get" || method == "pop") {
+                var elem = cgen_list_elem(base_ty);
+                if (elem == "") { elem = "unknown"; }
+                return f"Option[{elem}]";
+            }
+            if (method == "unwrap" || method == "expect" || method == "unwrap_or") {
+                let inner = cgen_option_inner(base_ty);
+                if (inner != "") { return inner; }
+                let ok = cgen_result_ok(base_ty);
+                if (ok != "") { return ok; }
+                return "unknown";
+            }
+            if (method == "is_some" || method == "is_none" || method == "is_ok" || method == "is_err" || method == "is_nan" || method == "is_infinite" || method == "is_finite") { return "bool"; }
+            if (method == "wrapping_add" || method == "wrapping_sub" || method == "wrapping_mul" || method == "wrapping_div" || method == "saturating_add" || method == "saturating_sub" || method == "saturating_mul" || method == "saturating_div") {
+                return base_ty;
+            }
+            if (method == "checked_add" || method == "checked_sub" || method == "checked_mul" || method == "checked_div") {
+                return f"Option[{base_ty}]";
+            }
+            if (method == "to_bits") {
+                if (base_ty == "f32") { return "u32"; }
+                return "u64";
+            }
+            if (method == "to_f32") { return "f32"; }
+            if (method == "to_f64") { return "f64"; }
+            if (method == "trunc_i8") { return "i8"; }
+            if (method == "trunc_i16") { return "i16"; }
+            if (method == "trunc_i32") { return "i32"; }
+            if (method == "trunc_i64") { return "i64"; }
+            if (method == "trunc_u8") { return "u8"; }
+            if (method == "trunc_u16") { return "u16"; }
+            if (method == "trunc_u32") { return "u32"; }
+            if (method == "trunc_u64") { return "u64"; }
+            if (method == "abs" || method == "floor" || method == "ceil" || method == "round" || method == "trunc") {
+                if (base_ty == "f32" || base_ty == "f64") { return base_ty; }
+            }
+            if (method == "clone") { return base_ty; }
+            let accessor = cgen_caps_field_type(method);
+            if (base_ty == "Caps" && accessor != "") { return accessor; }
+            return "";
+        }
+        if (callee.kind == "path") {
+            if (callee.names.is_empty()) { return ""; }
+            if (callee.names.len() == 1) {
+                let name = callee.names.get(0) ?? "";
+                if (name == "print" || name == "eprint" || name == "assert") { return "()"; }
+                if (name == "len") { return "usize"; }
+                if (name == "Some") {
+                    var inner = if (e.args.len() > 0) { cgen_expr_type(g, mod, prog, idx, e.args.get(0) ?? e) } else { "unknown" };
+                    if (inner == "") { inner = "unknown"; }
+                    return f"Option[{inner}]";
+                }
+                if (name == "None") { return "Option[unknown]"; }
+                if (name == "Ok") {
+                    var ok_ty = if (e.args.len() > 0) { cgen_expr_type(g, mod, prog, idx, e.args.get(0) ?? e) } else { "unknown" };
+                    if (ok_ty == "") { ok_ty = "unknown"; }
+                    return f"Result[{ok_ty}, unknown]";
+                }
+                if (name == "Err") {
+                    var err_ty = if (e.args.len() > 0) { cgen_expr_type(g, mod, prog, idx, e.args.get(0) ?? e) } else { "unknown" };
+                    if (err_ty == "") { err_ty = "unknown"; }
+                    return f"Result[unknown, {err_ty}]";
+                }
+            }
+            let first_callee = callee.names.get(0) ?? "";
+            let path_local = lookup_binding(g, first_callee);
+            if (path_local < g.bindings.len()) {
+                var lt = (g.bindings.get(path_local) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false }).ty;
+                var lni: usize = 1;
+                while (lni < callee.names.len() && lt != "") {
+                    lt = cgen_struct_field_type(prog, lt, callee.names.get(lni) ?? "");
+                    lni += 1;
+                }
+                if (cgen_fn_is(lt)) { return cgen_fn_ret(lt); }
+            }
+            let fn_at = resolve_key(prog, idx, mod, callee.names, idx.fns);
+            if (fn_at >= 0) {
+                let sym = index.get(idx.fns, fn_at);
+                let target_mod = prog.modules.get(sym.mi) ?? ast.new_module("", "");
+                let decl = target_mod.fns.get(sym.si) ?? ast.new_fn("", 0, 0, 0, 0);
+                return decl.ret;
+            }
+            let vat = resolve_key(prog, idx, mod, callee.names, idx.variants);
+            if (vat >= 0) {
+                return sym_type_name(prog, index.get(idx.variants, vat), true);
+            }
+            if (callee.names.len() >= 2) {
+                let last = callee.names.get(callee.names.len() - 1) ?? "";
+                if (last == "from_bits") { return callee.names.get(callee.names.len() - 2) ?? ""; }
+                var recv_ex = ast.new_ex("path", e.start, e.end, e.line, e.col);
+                var ni: usize = 0;
+                while (ni + 1 < callee.names.len()) {
+                    recv_ex.names.push(callee.names.get(ni) ?? "");
+                    ni += 1;
+                }
+                let base_ty = cgen_expr_type(g, mod, prog, idx, recv_ex);
+                let known_method = cgen_builtin_method_type(base_ty, last);
+                if (known_method != "") { return known_method; }
+            }
+        }
+        let other_callee_ty = cgen_expr_type(g, mod, prog, idx, callee);
+        if (cgen_fn_is(other_callee_ty)) { return cgen_fn_ret(other_callee_ty); }
+        return "";
+    }
+    if (e.kind == "closure") {
+        var sig = "fn(";
+        var ci: usize = 0;
+        while (ci < e.names.len()) {
+            if (ci > 0) {
+                sig = f"{sig}, ";
+            }
+            var cty = "unknown";
+            if (ci < e.modes.len()) {
+                let explicit = asm_trim(e.modes.get(ci) ?? "");
+                if (explicit != "") {
+                    cty = explicit;
+                }
+            }
+            sig = f"{sig}{cty}";
+            ci += 1;
+        }
+        sig = f"{sig}) -> ";
+        var ret = "()";
+        if (e.stmts.len() > 0) {
+            let last_stmt: ast.St = e.stmts.get(e.stmts.len() - 1) ?? ast.new_st("expr", e.start, e.end, e.line, e.col);
+            if (last_stmt.kind == "tail") {
+                ret = cgen_expr_type(g, mod, prog, idx, last_stmt.target);
+            }
+            if (ret == "") { ret = "()"; }
+        } else if (e.kids.len() > 0) {
+            ret = cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+            if (ret == "") { ret = "unknown"; }
+        }
+        return f"{sig}{ret}";
+    }
+    if (e.kind == "tuple") {
+        var out = "(";
+        var ti: usize = 0;
+        while (ti < e.args.len()) {
+            if (ti > 0) { out = f"{out}, "; }
+            var item_ty = cgen_expr_type(g, mod, prog, idx, e.args.get(ti) ?? e);
+            if (item_ty == "") { item_ty = "unknown"; }
+            out = f"{out}{item_ty}";
+            ti += 1;
+        }
+        return f"{out})";
+    }
+    if (e.kind == "array") {
+        if (e.args.len() > 0) {
+            var elem_ty = cgen_expr_type(g, mod, prog, idx, e.args.get(0) ?? e);
+            if (elem_ty == "") { elem_ty = "unknown"; }
+            return f"[{elem_ty}]";
+        }
+        return "[unknown]";
+    }
+    if (e.kind == "block") {
+        if (e.stmts.len() > 0) {
+            let last: ast.St = e.stmts.get(e.stmts.len() - 1) ?? ast.new_st("expr", e.start, e.end, e.line, e.col);
+            if (last.kind == "tail") { return cgen_expr_type(g, mod, prog, idx, last.target); }
+        }
+        return "()";
+    }
+    if (e.kind == "match") {
+        let scrut_ty = cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+        var i: usize = 0;
+        while (i < e.arms.len()) {
+            let arm = e.arms.get(i) ?? ast.Arm { pat: ast.new_pat("wild", e.start, e.end, e.line, e.col), guard: ast.new_ex("unit", e.start, e.end, e.line, e.col), body: ast.new_ex("unit", e.start, e.end, e.line, e.col) };
+            var bt = cgen_expr_type(g, mod, prog, idx, arm.body);
+            if (bt == "" || bt == "()") {
+                if (arm.body.kind == "path" && arm.body.names.len() == 1) {
+                    let bound_ty = cgen_pattern_binding_type(prog, scrut_ty, arm.pat, arm.body.names.get(0) ?? "");
+                    if (bound_ty != "") { bt = bound_ty; }
+                }
+            }
+            if (bt != "" && bt != "()" && bt != "unknown") { return bt; }
+            if (bt != "" && bt != "()") { return bt; }
+            i += 1;
+        }
+        return "";
+    }
+    if (e.kind == "if") {
+        let then_block = e.kids.get(1) ?? e;
+        var then_ty = "";
+        if (then_block.kind == "block" && then_block.stmts.len() > 0) {
+            let last: ast.St = then_block.stmts.get(then_block.stmts.len() - 1) ?? ast.new_st("expr", then_block.start, then_block.end, then_block.line, then_block.col);
+            if (last.kind == "tail") { then_ty = cgen_expr_type(g, mod, prog, idx, last.target); }
+        } else {
+            then_ty = cgen_expr_type(g, mod, prog, idx, then_block);
+        }
+        if (then_ty != "") { return then_ty; }
+        if (e.kids.len() > 2) {
+            let else_ex = e.kids.get(2) ?? e;
+            if (else_ex.kind == "block" && else_ex.stmts.len() > 0) {
+                let last: ast.St = else_ex.stmts.get(else_ex.stmts.len() - 1) ?? ast.new_st("expr", else_ex.start, else_ex.end, else_ex.line, else_ex.col);
+                if (last.kind == "tail") { return cgen_expr_type(g, mod, prog, idx, last.target); }
+            }
+            return cgen_expr_type(g, mod, prog, idx, else_ex);
+        }
+        return "";
+    }
+    return "";
+}
+
+fn cgen_binary_result_type(left_ty: Text, right_ty: Text, left_is_literal: bool, right_is_literal: bool, op: Text) -> Text {
+    if (op == "+" && (left_ty == "Text" || right_ty == "Text")) {
+        return "Text";
+    }
+    if (left_ty == "f32" || right_ty == "f32") { return "f32"; }
+    if (left_ty == "f64" || right_ty == "f64") { return "f64"; }
+    if ((left_ty == "f32" || left_ty == "f64" || left_ty == "float") || (right_ty == "f32" || right_ty == "f64" || right_ty == "float")) {
+        if (left_ty == "float" || left_ty == "f64" || right_ty == "float" || right_ty == "f64") { return "f64"; }
+        return "f32";
+    }
+    if (left_is_literal && integer_type_cgen(right_ty)) { return right_ty; }
+    if (right_is_literal && integer_type_cgen(left_ty)) { return left_ty; }
+    if (left_ty == "int" && right_ty == "int") { return "i32"; }
+    if (left_ty == "int") { return right_ty; }
+    if (right_ty == "int") { return left_ty; }
+    if (integer_type_cgen(left_ty)) { return left_ty; }
+    if (integer_type_cgen(right_ty)) { return right_ty; }
+    return "";
+}
+
 fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex) -> Text {
     if (e.kind == "unit") {
         return "cr_unit()";
@@ -1089,10 +2869,21 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return f"cr_int({e.value}LL)";
     }
     if (e.kind == "float") {
+        if (e.text.ends_with("f32")) {
+            return f"cr_from_f32((float)({float_text(e.text)}))";
+        }
         return f"cr_float({float_text(e.text)})";
     }
     if (e.kind == "text") {
         return text_literal(e.text);
+    }
+    if (e.kind == "rawstr") {
+        let data = e.text.bytes();
+        return f"cr_text_len({octal_text(data)}, {data.len()})";
+    }
+    if (e.kind == "bstr") {
+        let data = decode_byte_literal(e.text);
+        return f"cr_bytes((const unsigned char *){octal_text(data)}, {data.len()})";
     }
     if (e.kind == "char") {
         return f"cr_char({char_value(e.text)}U)";
@@ -1118,7 +2909,12 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             }
             let hole = e.holes.get(i) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, hole);
-            push(inout g, f"{out} = cr_concat({out}, {value});");
+            let hole_ty = cgen_expr_type(g, mod, prog, idx, hole);
+            if (unsigned_type_cgen(hole_ty)) {
+                push(inout g, f"{out} = cr_concat({out}, cr_text_u64({value}));");
+            } else {
+                push(inout g, f"{out} = cr_concat({out}, {value});");
+            }
             i += 1;
         }
         if (e.parts.len() > e.holes.len()) {
@@ -1134,6 +2930,9 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     }
     if (e.kind == "field") {
         let base = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        if (e.aux == "tuple") {
+            return f"cr_index({base}, cr_int({asm_usize(e.op)}))";
+        }
         if (e.aux == "optional") {
             return f"cr_optional_field({base}, {quote(e.op)})";
         }
@@ -1159,9 +2958,11 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return emit_struct_init(inout g, mod, prog, idx, inout ctx, e);
     }
     if (e.kind == "cast") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        let cast_operand = e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col);
+        let cast_src_ty = cgen_expr_type(g, mod, prog, idx, cast_operand);
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, cast_operand);
         if (e.op == "as?") {
-            return f"cr_cast_checked({value}, {quote(e.text)})";
+            return f"cr_cast_checked_typed({value}, {quote(e.text)}, {quote(cast_src_ty)})";
         }
         if (e.op == "as!") {
             return f"cr_cast_force({value}, {quote(e.text)})";
@@ -1174,19 +2975,37 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     }
     if (e.kind == "unary") {
         let value = emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
+        if (e.op == "await") {
+            return value;
+        }
         if (e.op == "!") {
             return f"cr_not({value})";
         }
         if (e.op == "-") {
+            let unary_operand = e.kids.get(0) ?? e;
+            let uty = cgen_expr_type(g, mod, prog, idx, unary_operand);
+            if (integer_type_cgen(uty)) {
+                if (unary_operand.kind == "int" && unary_operand.value > 0i64) {
+                    let neg_literal = 0i64 - unary_operand.value;
+                    return f"cr_int({neg_literal})";
+                }
+                let wrap = if (prog.release) { 1 } else { 0 };
+                return f"cr_neg_t({value}, {quote(uty)}, {wrap})";
+            }
             return f"cr_neg({value})";
         }
         if (e.op == "&") {
             let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
             return f"(*{ptr})";
         }
+        if (e.op == "*") {
+            let ptr_ty = cgen_expr_type(g, mod, prog, idx, e.kids.get(0) ?? e);
+            let pointee = cgen_pointer_pointee(ptr_ty);
+            return cgen_raw_load(pointee, value);
+        }
         if (e.op == "try") {
             let tmp = fresh(inout g, "tryv");
-            let end = g.end_label;
+            let end = g.end_label.clone();
             return f"({{ CrValue {tmp} = {value}; if ({tmp}.tag == CR_OBJ && strcmp({tmp}.u.obj->type, \"Result\") == 0 && strcmp({tmp}.u.obj->variant, \"Err\") == 0) {{ {g.ret_var} = {tmp}; goto {end}; }} {tmp}.u.obj->fields[0]; }})";
         }
         diag.error(inout ctx, "E0809", f"unsupported unary operator `{e.op}`", mod.path, e.start, e.end, e.line, e.col);
@@ -1231,6 +3050,29 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             let tmp = fresh(inout g, "impl");
             return f"({{ int {tmp} = cr_truth({left}); cr_bool(!{tmp} || cr_truth({right})); }})";
         }
+        let left_ty = cgen_expr_type(g, mod, prog, idx, left_ex);
+        let right_ty = cgen_expr_type(g, mod, prog, idx, right_ex);
+        let bin_enum = cgen_find_enum(prog, left_ty);
+        if (bin_enum.name != "" && (e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=" || e.op == "==" || e.op == "!=")) {
+            let fname = f"cr_enum_cmp_{sanitize(bin_enum.name)}";
+            let av = fresh(inout g, "ecmp_a");
+            let bv = fresh(inout g, "ecmp_b");
+            let cv = fresh(inout g, "ecmp_c");
+            var cmp = f"{cv} >= 0";
+            if (e.op == "==") { cmp = f"{cv} == 0"; }
+            else if (e.op == "!=") { cmp = f"{cv} != 0"; }
+            else if (e.op == "<") { cmp = f"{cv} < 0"; }
+            else if (e.op == "<=") { cmp = f"{cv} <= 0"; }
+            else if (e.op == ">") { cmp = f"{cv} > 0"; }
+            return f"({{ CrValue {av} = {left}; CrValue {bv} = {right}; int32_t {cv} = {fname}({av}, {bv}); cr_bool({cmp}); }})";
+        }
+        let op_ty = cgen_binary_result_type(left_ty, right_ty, cgen_is_int_literal_expr(left_ex), cgen_is_int_literal_expr(right_ex), e.op);
+        if (integer_type_cgen(op_ty) || op_ty == "f32" || op_ty == "f64") {
+            if (e.op == "+" || e.op == "-" || e.op == "*" || e.op == "/" || e.op == "%" || e.op == "&" || e.op == "|" || e.op == "^" || e.op == "<<" || e.op == ">>" || e.op == "==" || e.op == "!=" || e.op == "<" || e.op == "<=" || e.op == ">" || e.op == ">=") {
+                let wrap = if (prog.release && (e.op == "+" || e.op == "-" || e.op == "*")) { 1 } else { 0 };
+                return f"cr_binary_t({quote(e.op)}, {left}, {right}, {quote(op_ty)}, {wrap})";
+            }
+        }
         let fast = fast_binary(e.op);
         if (fast != "") {
             return f"{fast}({left}, {right})";
@@ -1257,11 +3099,10 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
         return emit_block_value(inout g, mod, prog, idx, inout ctx, e.stmts);
     }
     if (e.kind == "asm") {
-        diag.error(inout ctx, "E0809", "inline assembly is not supported by the native C backend", mod.path, e.start, e.end, e.line, e.col);
-        return "cr_unit()";
+        return emit_asm_expr(inout g, mod, prog, idx, inout ctx, e);
     }
     if (e.kind == "closure") {
-        return emit_closure(inout g, mod, prog, idx, inout ctx, e);
+        return emit_closure(inout g, mod, prog, idx, inout ctx, e, "");
     }
     if (e.kind == "paren") {
         return emit_expr(inout g, mod, prog, idx, inout ctx, e.kids.get(0) ?? ast.new_ex("unit", e.start, e.end, e.line, e.col));
@@ -1290,35 +3131,105 @@ fn emit_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
     return "cr_unit()";
 }
 
+fn emit_expr_hint(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, e: ast.Ex, hint: Text) -> Text {
+    if (e.kind == "closure" && hint != "") {
+        return emit_closure(inout g, mod, prog, idx, inout ctx, e, hint);
+    }
+    return emit_expr(inout g, mod, prog, idx, inout ctx, e);
+}
+
+fn clear_moved_local(g: inout Emitter, e: ast.Ex) {
+    if (e.kind != "path" || e.names.len() != 1) {
+        return;
+    }
+    let name = e.names.get(0) ?? "";
+    let at = lookup_binding(g, name);
+    if (at >= g.bindings.len()) {
+        return;
+    }
+    let item = g.bindings.get(at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
+    if (!item.ptr && item.cleanup) {
+        push(inout g, f"  {item.cname} = cr_unit();");
+    }
+}
+
 fn emit_stmt(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, stmt: ast.St) {
     if (stmt.kind == "let") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.init);
-        bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, value);
+        var bind_ty = stmt.ty;
+        if (bind_ty == "" && stmt.pat.kind == "bind") {
+            bind_ty = cgen_expr_type(g, mod, prog, idx, stmt.init);
+        }
+        let value = emit_expr_hint(inout g, mod, prog, idx, inout ctx, stmt.init, bind_ty);
+        bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, value, true, bind_ty);
         return;
     }
     if (stmt.kind == "var") {
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.init);
+        var var_ty = stmt.ty;
+        if (var_ty == "") {
+            var_ty = cgen_expr_type(g, mod, prog, idx, stmt.init);
+        }
+        let value = emit_expr_hint(inout g, mod, prog, idx, inout ctx, stmt.init, var_ty);
         let cname = fresh(inout g, f"v_{sanitize(stmt.name)}_");
-        push(inout g, f"CrValue {cname} = {value};");
-        push_binding(inout g, stmt.name, cname, false, stmt.ty);
+        push(inout g, f"CrValue {cname} __attribute__((cleanup(cr_cleanup_value))) = {value};");
+        push_binding(inout g, stmt.name, cname, false, var_ty, true);
         return;
     }
     if (stmt.kind == "assign") {
+        if (stmt.target.kind == "unary" && stmt.target.op == "*") {
+            let ptr_ex = stmt.target.kids.get(0) ?? stmt.target;
+            let target_ty = cgen_expr_type(g, mod, prog, idx, stmt.target);
+            let ptr_val = emit_expr(inout g, mod, prog, idx, inout ctx, ptr_ex);
+            let value = emit_expr_hint(inout g, mod, prog, idx, inout ctx, stmt.value, target_ty);
+            let rp = fresh(inout g, "raw_ptr");
+            push(inout g, f"CrValue {rp} = {ptr_val};");
+            if (stmt.op == "=") {
+                push(inout g, f"{cgen_raw_store(target_ty, rp, value)};");
+            } else {
+                let rv = fresh(inout g, "raw_val");
+                let old = cgen_raw_load(target_ty, rp);
+                let op = drop_last(stmt.op);
+                var rhs = f"cr_binary({quote(op)}, {old}, {value})";
+                if (integer_type_cgen(target_ty) || target_ty == "f32" || target_ty == "f64") {
+                    let wrap = if (prog.release && (op == "+" || op == "-" || op == "*")) { 1 } else { 0 };
+                    rhs = f"cr_binary_t({quote(op)}, {old}, {value}, {quote(target_ty)}, {wrap})";
+                }
+                push(inout g, f"CrValue {rv} = {rhs};");
+                push(inout g, f"{cgen_raw_store(target_ty, rp, rv)};");
+            }
+            return;
+        }
         let ptr = lvalue_ptr(inout g, mod, prog, idx, inout ctx, stmt.target);
-        let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
+        let target_ty = cgen_expr_type(g, mod, prog, idx, stmt.target);
+        let value = emit_expr_hint(inout g, mod, prog, idx, inout ctx, stmt.value, target_ty);
         let place = fresh(inout g, "place");
         let val = fresh(inout g, "value");
         push(inout g, f"CrValue *{place} = {ptr};");
         push(inout g, f"CrValue {val} = {value};");
         if (stmt.op == "=") {
+            push(inout g, f"cr_drop_value(*{place});");
             push(inout g, f"*{place} = {val};");
         } else {
             let op = drop_last(stmt.op);
-            let fast = fast_binary(op);
-            if (fast != "") {
-                push(inout g, f"*{place} = {fast}(*{place}, {val});");
+            if (integer_type_cgen(target_ty) || target_ty == "f32" || target_ty == "f64") {
+                let wrap = if (prog.release && (op == "+" || op == "-" || op == "*")) { 1 } else { 0 };
+                push(inout g, f"*{place} = cr_binary_t({quote(op)}, *{place}, {val}, {quote(target_ty)}, {wrap});");
             } else {
-                push(inout g, f"*{place} = cr_binary({quote(op)}, *{place}, {val});");
+                let fast = fast_binary(op);
+                if (fast != "") {
+                    push(inout g, f"*{place} = {fast}(*{place}, {val});");
+                } else {
+                    push(inout g, f"*{place} = cr_binary({quote(op)}, *{place}, {val});");
+                }
+            }
+        }
+        let mut_root = cgen_root_name(stmt.target);
+        let mut_at = lookup_binding(g, mut_root);
+        if (mut_at < g.bindings.len() && !(stmt.target.kind == "path" && stmt.target.names.len() <= 1)) {
+            let root_binding = g.bindings.get(mut_at) ?? Binding { name: "", cname: "", ptr: false, ty: "", cleanup: false };
+            let inv_decl = struct_decl_by_name(prog, root_binding.ty);
+            if (inv_decl.name != "" && inv_decl.invariant_expr.kind != "unit") {
+                let cond = invariant_condition(inout g, mod, prog, idx, inout ctx, binding_value(g, mut_at), inv_decl);
+                push(inout g, f"if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: invariant in {sanitize(inv_decl.name)}\");");
             }
         }
         return;
@@ -1352,12 +3263,12 @@ fn emit_stmt(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             if (stmt.pat.kind == "bind") {
                 let cname = fresh(inout g, f"v_{sanitize(stmt.pat.text)}_");
                 push(inout g, f"CrValue *{cname} = {ptr};");
-                push_binding(inout g, stmt.pat.text, cname, true, "");
+                push_binding(inout g, stmt.pat.text, cname, true, "", false);
             }
         } else {
             let item = fresh(inout g, "item");
             push(inout g, f"CrValue {item} = cr_iter_get({it}, {i});");
-            bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, item);
+            bind_pattern(inout g, mod, prog, idx, inout ctx, stmt.pat, item, false, "");
         }
         emit_stmts(inout g, mod, prog, idx, inout ctx, stmt.body);
         pop_to(inout g, mark);
@@ -1378,6 +3289,7 @@ fn emit_stmt(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.In
             value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.value);
         }
         push(inout g, f"{g.ret_var} = {value};");
+        clear_moved_local(inout g, stmt.value);
         push(inout g, f"goto {g.end_label};");
         return;
     }
@@ -1454,12 +3366,150 @@ fn raw_code_body(raw: Text) -> Text {
     return slice_text_cgen(raw, i, data.len());
 }
 
+fn ffi_split_type_params(inner: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    if (asm_trim(inner) == "") {
+        return out;
+    }
+    let data = inner.bytes();
+    var start: usize = 0;
+    var depth: usize = 0;
+    var i: usize = 0;
+    while (i <= data.len()) {
+        let c = if (i < data.len()) { data.get(i) ?? 0 } else { 44u8 };
+        if (c == 91u8 || c == 40u8 || c == 60u8) { depth += 1; }
+        if (c == 93u8 || c == 41u8 || c == 62u8) { if (depth > 0) { depth -= 1; } }
+        if (c == 44u8 && depth == 0) {
+            let part = asm_trim(slice_text_cgen(inner, start, i));
+            if (part != "") { out.push(part); }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn ffi_c_fn_type(ty: Text) -> Text {
+    let data = ty.bytes();
+    var fn_at: usize = 0;
+    var found = false;
+    var k: usize = 0;
+    while (k + 2 < data.len()) {
+        if ((data.get(k) ?? 0) == 102u8 && (data.get(k + 1) ?? 0) == 110u8 && (data.get(k + 2) ?? 0) == 40u8) {
+            fn_at = k;
+            found = true;
+            break;
+        }
+        k += 1;
+    }
+    if (!found) {
+        return "void *";
+    }
+    var open = fn_at + 2;
+    var depth: usize = 0;
+    var close = data.len();
+    var i: usize = open + 1;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (c == 40u8) { depth += 1; }
+        if (c == 41u8) {
+            if (depth == 0) {
+                close = i;
+                break;
+            }
+            depth -= 1;
+        }
+        i += 1;
+    }
+    if (close >= data.len()) {
+        return "void *";
+    }
+    let inner = slice_text_cgen(ty, open + 1, close);
+    let parts = ffi_split_type_params(inner);
+    var params = "";
+    var pi: usize = 0;
+    while (pi < parts.len()) {
+        if (pi > 0) { params = f"{params}, "; }
+        params = f"{params}{ffi_c_fn_type_param(parts.get(pi) ?? "")}";
+        pi += 1;
+    }
+    if (params == "") { params = "void"; }
+    let rest = asm_trim(slice_text_cgen(ty, close + 1, ty.len()));
+    var ret = "void";
+    if (rest.starts_with("->")) {
+        ret = ffi_c_fn_type_param(asm_trim(slice_text_cgen(rest, 2, rest.len())));
+    }
+    return f"{ret} (*)({params})";
+}
+
+fn ffi_c_fn_type_param(ty: Text) -> Text {
+    if (ty.starts_with("extern ")) {
+        return ffi_c_fn_type(ty);
+    }
+    return ffi_ctype_basic(ty);
+}
+
+fn ffi_ctype_basic(ty: Text) -> Text {
+    if (ty == "()" || ty == "") { return "void"; }
+    if (ty == "bool") { return "_Bool"; }
+    if (ty == "char") { return "unsigned int"; }
+    if (ty == "i8") { return "int8_t"; }
+    if (ty == "i16") { return "int16_t"; }
+    if (ty == "i32") { return "int32_t"; }
+    if (ty == "i64") { return "int64_t"; }
+    if (ty == "u8") { return "uint8_t"; }
+    if (ty == "u16") { return "uint16_t"; }
+    if (ty == "u32") { return "uint32_t"; }
+    if (ty == "u64") { return "uint64_t"; }
+    if (ty == "isize") { return "intptr_t"; }
+    if (ty == "usize") { return "size_t"; }
+    if (ty == "f32") { return "float"; }
+    if (ty == "f64") { return "double"; }
+    if (ty == "Text" || ty == "CStr") { return "const char *"; }
+    if (ty == "CString") { return "char *"; }
+    if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&")) { return "void *"; }
+    return "void *";
+}
+
+fn ffi_c_to_value(ty: Text, expr: Text) -> Text {
+    if (ty == "bool") { return f"cr_bool({expr})"; }
+    if (ty == "f32") { return f"cr_from_f32({expr})"; }
+    if (ty == "f64") { return f"cr_from_f64({expr})"; }
+    if (ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize") {
+        return f"cr_from_u64((uint64_t)({expr}))";
+    }
+    if (ty == "Text" || ty == "CStr" || ty == "CString") { return f"cr_from_cstr({expr})"; }
+    if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&")) { return f"cr_from_ptr((void *)({expr}))"; }
+    return f"cr_from_i64((int64_t)({expr}))";
+}
+
+fn ffi_named_decl(ty: Text, name: Text) -> Text {
+    if (ty.starts_with("extern ")) {
+        let ctype = ffi_c_fn_type(ty);
+        let data = ctype.bytes();
+        var i: usize = 0;
+        while (i + 2 < data.len()) {
+            if ((data.get(i) ?? 0) == 40u8 && (data.get(i + 1) ?? 0) == 42u8 && (data.get(i + 2) ?? 0) == 41u8) {
+                let before = slice_text_cgen(ctype, 0, i + 2);
+                let after = slice_text_cgen(ctype, i + 2, ctype.len());
+                return f"{before}{name}{after}";
+            }
+            i += 1;
+        }
+        return f"{ctype} {name}";
+    }
+    return f"{ffi_ctype(ty)} {name}";
+}
+
 fn ffi_ctype(ty: Text) -> Text {
     if (ty == "()" || ty == "") {
         return "void";
     }
+    if (ty.starts_with("extern ")) {
+        return ffi_c_fn_type(ty);
+    }
     if (ty == "bool") {
-        return "int";
+        return "_Bool";
     }
     if (ty == "char") {
         return "unsigned int";
@@ -1506,6 +3556,15 @@ fn ffi_ctype(ty: Text) -> Text {
     if (ty == "Bytes") {
         return "void *";
     }
+    if (ty == "CStr") {
+        return "const char *";
+    }
+    if (ty == "CString") {
+        return "char *";
+    }
+    if (ty == "ByteView") {
+        return "const void *";
+    }
     if (ty.starts_with("*") || ty.starts_with("&")) {
         return "void *";
     }
@@ -1522,14 +3581,17 @@ fn ffi_arg_value(ty: Text, value: Text) -> Text {
     if (ty == "f64") {
         return f"cr_to_f64({value})";
     }
-    if (ty == "Text") {
+    if (ty == "Text" || ty == "CStr" || ty == "CString") {
         return f"cr_to_cstr({value})";
     }
     if (ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize") {
         return f"({ffi_ctype(ty)})cr_to_u64({value})";
     }
-    if (ty.starts_with("*") || ty.starts_with("&")) {
-        return f"(void *)({value}).u.i";
+    if (ty.starts_with("extern ")) {
+        return f"({ffi_c_fn_type(ty)})cr_to_ptr({value})";
+    }
+    if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&")) {
+        return f"cr_to_ptr({value})";
     }
     return f"({ffi_ctype(ty)})cr_to_i64({value})";
 }
@@ -1547,16 +3609,112 @@ fn ffi_return_value(ty: Text, value: Text) -> Text {
     if (ty == "f64") {
         return f"cr_from_f64({value})";
     }
-    if (ty == "Text") {
+    if (ty == "Text" || ty == "CStr" || ty == "CString") {
         return f"cr_from_cstr({value})";
     }
     if (ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize") {
         return f"cr_from_u64((uint64_t){value})";
     }
+    if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&")) {
+        return f"cr_from_ptr((void *){value})";
+    }
     return f"cr_from_i64((int64_t){value})";
 }
 
-fn emit_foreign_wrapper(g: inout Emitter, _mod: ast.Module, key: Text, decl: ast.FnDecl, _ctx: inout diag.Ctx) {
+fn ffi_repr_struct(prog: ast.Program, ty: Text) -> ast.StructDecl {
+    let wanted = type_base(ty);
+    for (mod in prog.modules) {
+        for (decl in mod.structs) {
+            if ((decl.name == ty || decl.name == wanted) && attr_named_cgen(decl.attrs, "repr")) {
+                return decl;
+            }
+        }
+    }
+    return ast.new_struct("", 0, 0, 0, 0);
+}
+
+fn ffi_repr_enum(prog: ast.Program, ty: Text) -> ast.EnumDecl {
+    let wanted = type_base(ty);
+    for (mod in prog.modules) {
+        for (decl in mod.enums) {
+            if ((decl.name == ty || decl.name == wanted) && attr_named_cgen(decl.attrs, "repr")) {
+                return decl;
+            }
+        }
+    }
+    return ast.new_enum("", 0, 0, 0, 0);
+}
+
+fn attr_named_cgen(attrs: List[Text], name: Text) -> bool {
+    for (attr in attrs) {
+        if (attr == name || attr.starts_with(f"{name}:")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn ffi_type(prog: ast.Program, _mod: ast.Module, ty: Text) -> Text {
+    let base = ffi_ctype(ty);
+    if (base != "void *") {
+        return base;
+    }
+    if (ty.starts_with("*") || ty.starts_with("&") || ty == "Bytes") {
+        return base;
+    }
+    let decl = ffi_repr_struct(prog, ty);
+    if (decl.name != "") {
+        return type_base(decl.name);
+    }
+    let edecl = ffi_repr_enum(prog, ty);
+    if (edecl.name != "") {
+        return type_base(edecl.name);
+    }
+    return base;
+}
+
+fn ffi_struct_field_init(g: inout Emitter, _prog: ast.Program, _mod: ast.Module, _ctype: Text, target: Text, ty: Text, value: Text) {
+    let ftype = ffi_ctype(ty);
+    if (ty == "bool") {
+        push(inout g, f"  {target} = cr_to_bool({value});");
+    } else if (ty == "f32") {
+        push(inout g, f"  {target} = (float)cr_to_f64({value});");
+    } else if (ty == "f64") {
+        push(inout g, f"  {target} = cr_to_f64({value});");
+    } else if (ty == "Text" || ty == "CStr" || ty == "CString") {
+        push(inout g, f"  {target} = cr_to_cstr({value});");
+    } else if (ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize") {
+        push(inout g, f"  {target} = ({ftype})cr_to_u64({value});");
+    } else if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&") || ty.starts_with("extern ")) {
+        push(inout g, f"  {target} = cr_to_ptr({value});");
+    } else {
+        push(inout g, f"  {target} = ({ftype})cr_to_i64({value});");
+    }
+}
+
+fn ffi_struct_field_value(_prog: ast.Program, _mod: ast.Module, ty: Text, value: Text) -> Text {
+    if (ty == "bool") {
+        return f"cr_from_bool({value})";
+    }
+    if (ty == "f32") {
+        return f"cr_from_f32({value})";
+    }
+    if (ty == "f64") {
+        return f"cr_from_f64({value})";
+    }
+    if (ty == "Text" || ty == "CStr" || ty == "CString") {
+        return f"cr_from_cstr({value})";
+    }
+    if (ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "usize") {
+        return f"cr_from_u64((uint64_t){value})";
+    }
+    if (ty == "ByteView" || ty.starts_with("*") || ty.starts_with("&")) {
+        return f"cr_from_ptr((void *){value})";
+    }
+    return f"cr_from_i64((int64_t){value})";
+}
+
+fn emit_foreign_wrapper(g: inout Emitter, mod: ast.Module, prog: ast.Program, key: Text, decl: ast.FnDecl, _ctx: inout diag.Ctx) {
     var params = "";
     var i: usize = 0;
     while (i < decl.params.len()) {
@@ -1580,8 +3738,19 @@ fn emit_foreign_wrapper(g: inout Emitter, _mod: ast.Module, key: Text, decl: ast
     while (i < decl.params.len()) {
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
         let pname = f"p{i}_{sanitize(param.name)}";
-        let ctype = ffi_ctype(param.ty);
-        push(inout g, f"  {ctype} a{i} = {ffi_arg_value(param.ty, pname)};");
+        let struct_decl = ffi_repr_struct(prog, param.ty);
+        let enum_decl = ffi_repr_enum(prog, param.ty);
+        if (struct_decl.name != "") {
+            push(inout g, f"  {type_base(struct_decl.name)} a{i};");
+            for (field in struct_decl.fields) {
+                ffi_struct_field_init(inout g, prog, mod, type_base(struct_decl.name), f"a{i}.{field.name}", field.ty, f"cr_field({pname}, {quote(field.name)})");
+            }
+        } else if (enum_decl.name != "") {
+            push(inout g, f"  {type_base(enum_decl.name)} a{i} = {type_base(enum_decl.name)}__ord({pname});");
+        } else {
+            let cdecl = ffi_named_decl(param.ty, f"a{i}");
+            push(inout g, f"  {cdecl} = {ffi_arg_value(param.ty, pname)};");
+        }
         i += 1;
     }
     var args = "";
@@ -1597,53 +3766,340 @@ fn emit_foreign_wrapper(g: inout Emitter, _mod: ast.Module, key: Text, decl: ast
         push(inout g, f"  {decl.name}({args});");
         push(inout g, "  return cr_unit();");
     } else {
-        let ctype = ffi_ctype(decl.ret);
-        push(inout g, f"  {ctype} ffi_ret = {decl.name}({args});");
-        push(inout g, f"  return {ffi_return_value(decl.ret, "ffi_ret")};");
+        let ret_struct = ffi_repr_struct(prog, decl.ret);
+        if (ret_struct.name != "") {
+            let ctype = type_base(ret_struct.name);
+            push(inout g, f"  {ctype} ffi_ret = {decl.name}({args});");
+            push(inout g, f"  CrValue ffi_fields[{ret_struct.fields.len()}];");
+            var names_init = "";
+            var fj: usize = 0;
+            while (fj < ret_struct.fields.len()) {
+                let fld = ret_struct.fields.get(fj) ?? ast.new_field("", "", 0, 0, 0, 0);
+                if (fj > 0) {
+                    names_init = f"{names_init}, ";
+                }
+                names_init = f"{names_init}{quote(fld.name)}";
+                push(inout g, f"  ffi_fields[{fj}] = {ffi_struct_field_value(prog, mod, fld.ty, f"ffi_ret.{fld.name}")};");
+                fj += 1;
+            }
+            push(inout g, f"  const char *ffi_names[{ret_struct.fields.len()}] = {{ {names_init} }};");
+            push(inout g, f"  return cr_obj_new({quote(type_base(ret_struct.name))}, \"\", {ret_struct.fields.len()}, ffi_names, ffi_fields);");
+        } else {
+            let ret_enum = ffi_repr_enum(prog, decl.ret);
+            let ctype = ffi_type(prog, mod, decl.ret);
+            push(inout g, f"  {ctype} ffi_ret = {decl.name}({args});");
+            if (ret_enum.name != "") {
+                push(inout g, f"  return {type_base(ret_enum.name)}__from(ffi_ret);");
+            } else {
+                push(inout g, f"  return {ffi_return_value(decl.ret, "ffi_ret")};");
+            }
+        }
     }
     push(inout g, "}");
     push(inout g, "");
 }
 
-fn emit_fdecl_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx) {
-    var mi: usize = 0;
-    while (mi < prog.modules.len()) {
-        let mod = prog.modules.get(mi) ?? ast.new_module("", "");
-        for (fdecl in mod.foreigns) {
-            if (fdecl.abi != "c" && fdecl.abi != "C") {
-                diag.error(inout ctx, "E0809", f"native backend supports C foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+fn emit_abi_structs(g: inout Emitter, prog: ast.Program) {
+    for (mod in prog.modules) {
+        for (decl in mod.structs) {
+            if (!attr_named_cgen(decl.attrs, "repr")) {
                 continue;
             }
-            for (include in fdecl.includes) {
-                push(inout g, f"#include <{include}>");
+            let value = attrs_repr_value(decl.attrs);
+            if (value != "C" && value != "c") {
+                continue;
             }
-            for (raw in fdecl.code) {
-                if (raw_code_lang(raw) != "C") {
-                    diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` fdecl code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+            let name = type_base(decl.name);
+            push(inout g, f"typedef struct {name} {name};");
+        }
+        for (decl in mod.enums) {
+            if (!attr_named_cgen(decl.attrs, "repr")) {
+                continue;
+            }
+            let value = attrs_repr_value(decl.attrs);
+            if (value != "C" && value != "c") {
+                continue;
+            }
+            let name = type_base(decl.name);
+            push(inout g, f"typedef int32_t {name};");
+        }
+    }
+    push(inout g, "");
+    for (mod in prog.modules) {
+        for (decl in mod.structs) {
+            if (!attr_named_cgen(decl.attrs, "repr")) {
+                continue;
+            }
+            let value = attrs_repr_value(decl.attrs);
+            if (value != "C" && value != "c") {
+                continue;
+            }
+            let name = type_base(decl.name);
+            if (decl.fields.len() == 0) {
+                push(inout g, f"struct {name} {{ unsigned char _empty; }};");
+                continue;
+            }
+            push(inout g, f"struct {name} {{");
+            for (field in decl.fields) {
+                let ctype = ffi_type(prog, mod, field.ty);
+                push(inout g, f"    {ctype} {field.name};");
+            }
+            push(inout g, "};");
+        }
+    }
+    for (mod in prog.modules) {
+        for (decl in mod.enums) {
+            if (!attr_named_cgen(decl.attrs, "repr")) {
+                continue;
+            }
+            let value = attrs_repr_value(decl.attrs);
+            if (value != "C" && value != "c") {
+                continue;
+            }
+            let name = type_base(decl.name);
+            let qualified = f"{mod.name}.{decl.name}";
+            push(inout g, f"static int32_t {name}__ord(CrValue v) {{");
+            push(inout g, "  if (v.tag == CR_OBJ) {");
+            push(inout g, "    const char *dot = strrchr(v.u.obj->type, '.');");
+            push(inout g, "    const char *tn = dot ? dot + 1 : v.u.obj->type;");
+            push(inout g, f"    if (strcmp(tn, \"{name}\") == 0) {{");
+            var vi: usize = 0;
+            while (vi < decl.variants.len()) {
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                push(inout g, f"      if (strcmp(v.u.obj->variant, \"{variant.name}\") == 0) return {vi};");
+                vi += 1;
+            }
+            push(inout g, "    }");
+            push(inout g, "  }");
+            push(inout g, f"  cr_fail(\"R0007\", \"invalid enum `{name}` for FFI\");");
+            push(inout g, "  return 0;");
+            push(inout g, "}");
+            push(inout g, f"static CrValue {name}__from(int32_t v) {{");
+            vi = 0;
+            while (vi < decl.variants.len()) {
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                push(inout g, f"  if (v == {vi}) return cr_enum_new_static(\"{qualified}\", \"{variant.name}\", 0, NULL, NULL);");
+                vi += 1;
+            }
+            push(inout g, f"  cr_fail(\"R0007\", \"invalid C enum value for `{name}`\");");
+            push(inout g, "  return cr_unit();");
+            push(inout g, "}");
+        }
+    }
+    push(inout g, "");
+}
+
+fn attrs_repr_value(attrs: List[Text]) -> Text {
+    for (attr in attrs) {
+        if (attr == "repr") {
+            return "C";
+        }
+        if (attr.starts_with("repr:")) {
+            return slice_text_cgen(attr, 5, attr.len());
+        }
+    }
+    return "";
+}
+
+fn abi_structs_text(prog: ast.Program) -> Text {
+    var ag = new_gen();
+    emit_abi_structs(inout ag, prog);
+    return join_lines(ag.lines);
+}
+
+fn cgen_find_enum(prog: ast.Program, ty: Text) -> ast.EnumDecl {
+    let wanted = type_base(ty);
+    for (m in prog.modules) {
+        for (decl in m.enums) {
+            if (decl.name == wanted || f"{m.name}.{decl.name}" == ty) {
+                return decl;
+            }
+        }
+    }
+    return ast.new_enum("", 0, 0, 0, 0);
+}
+
+fn cgen_enum_ord_fnname(decl: ast.EnumDecl) -> Text {
+    return f"cr_enum_ord_{sanitize(decl.name)}";
+}
+
+fn emit_enum_ord_helpers(g: inout Emitter, prog: ast.Program) {
+    for (m in prog.modules) {
+        for (decl in m.enums) {
+            if (decl.variants.is_empty()) {
+                continue;
+            }
+            push(inout g, f"static int32_t cr_enum_cmp_{sanitize(decl.name)}(CrValue a, CrValue b);");
+        }
+    }
+    for (m in prog.modules) {
+        for (decl in m.enums) {
+            if (decl.variants.is_empty()) {
+                continue;
+            }
+            let fname = cgen_enum_ord_fnname(decl);
+            push(inout g, f"static int32_t {fname}(CrValue v) {{");
+            push(inout g, "  if (v.tag == CR_OBJ && v.u.obj && v.u.obj->variant) {");
+            var vi: usize = 0;
+            while (vi < decl.variants.len()) {
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                push(inout g, f"    if (strcmp(v.u.obj->variant, \"{variant.name}\") == 0) return {vi};");
+                vi += 1;
+            }
+            push(inout g, "  }");
+            push(inout g, "  return 0;");
+            push(inout g, "}");
+            let cmpname = f"cr_enum_cmp_{sanitize(decl.name)}";
+            push(inout g, f"static int32_t {cmpname}(CrValue a, CrValue b) {{");
+            push(inout g, f"  int32_t ia = {fname}(a);");
+            push(inout g, f"  int32_t ib = {fname}(b);");
+            push(inout g, "  if (ia != ib) return ia < ib ? -1 : 1;");
+            push(inout g, "  switch (ia) {");
+            vi = 0;
+            while (vi < decl.variants.len()) {
+                let variant = decl.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+                push(inout g, f"    case {vi}:");
+                var fi: usize = 0;
+                while (fi < variant.fields.len()) {
+                    let fld = variant.fields.get(fi) ?? ast.new_field("", "", 0, 0, 0, 0);
+                    let inner_enum = cgen_find_enum(prog, fld.ty);
+                    if (inner_enum.name != "" && inner_enum.name != decl.name) {
+                        let inner_fn = f"cr_enum_cmp_{sanitize(inner_enum.name)}";
+                        push(inout g, f"      {{ int32_t c = {inner_fn}(a.u.obj->fields[{fi}], b.u.obj->fields[{fi}]); if (c) return c; }}");
+                    } else {
+                        push(inout g, f"      {{ int c = cr_compare(a.u.obj->fields[{fi}], b.u.obj->fields[{fi}]); if (c) return c; }}");
+                    }
+                    fi += 1;
+                }
+                push(inout g, "      return 0;");
+                vi += 1;
+            }
+            push(inout g, "    default: return 0;");
+            push(inout g, "  }");
+            push(inout g, "}");
+        }
+    }
+}
+
+fn cgen_is_intrinsic_fn(mod: ast.Module, fn_name: Text) -> bool {
+    for (fd in mod.foreigns) {
+        if (fd.abi == "intrinsic") {
+            for (ff in fd.fns) {
+                if (ff.name == fn_name) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn cgen_intrinsic_match(prog: ast.Program, mod: ast.Module, callee: ast.Ex) -> Text {
+    if (callee.kind != "path" || callee.names.len() == 0) {
+        return "";
+    }
+    let expanded = index.expand(mod, callee.names);
+    let last = callee.names.get(callee.names.len() - 1) ?? "";
+    for (m in prog.modules) {
+        for (fd in m.foreigns) {
+            if (fd.abi != "intrinsic") {
+                continue;
+            }
+            for (ff in fd.fns) {
+                if (ff.name != last) {
                     continue;
                 }
-                push(inout g, raw_code_body(raw));
-            }
-            for (decl in fdecl.fns) {
-                var params = "";
-                var i: usize = 0;
-                while (i < decl.params.len()) {
-                    let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
-                    if (i > 0) {
-                        params = f"{params}, ";
-                    }
-                    params = f"{params}{ffi_ctype(param.ty)}";
-                    i += 1;
+                let full_key = f"{m.name}.{fd.name}.{ff.name}";
+                if (expanded == full_key || (m.name == mod.name && (expanded == f"{fd.name}.{ff.name}" || (callee.names.len() >= 2 && (callee.names.get(callee.names.len() - 2) ?? "") == fd.name)))) {
+                    return f"{fd.name}|{ff.name}";
                 }
-                if (params == "") {
-                    params = "void";
-                }
-                push(inout g, f"extern {ffi_ctype(decl.ret)} {decl.name}({params});");
             }
-            push(inout g, "");
         }
-        mi += 1;
     }
+    return "";
+}
+
+fn cgen_intrinsic_arg_decls(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex) -> Text {
+    var out = "";
+    var i: usize = 0;
+    while (i < call.args.len()) {
+        let arg = call.args.get(i) ?? ast.new_ex("unit", call.start, call.end, call.line, call.col);
+        let value = emit_expr(inout g, mod, prog, idx, inout ctx, arg);
+        out = f"{out} CrValue _a{i} = {value};";
+        i += 1;
+    }
+    return out;
+}
+
+fn cgen_raw_intrinsic_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, call: ast.Ex, ns: Text, method: Text) -> Text {
+    let decls = cgen_intrinsic_arg_decls(inout g, mod, prog, idx, inout ctx, call);
+    if (ns == "raw") {
+        if (method == "load_u8") { return f"({{ {decls} cr_from_u64((uint64_t)(*(const uint8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "load_i8") { return f"({{ {decls} cr_from_i64((int64_t)(*(const int8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "store_u8") { return f"({{ {decls} *(uint8_t *)(uintptr_t)cr_to_u64(_a0) = (uint8_t)cr_to_u64(_a1); cr_unit(); }})"; }
+        if (method == "load_u16_le") { return f"({{ {decls} cr_from_u64((uint64_t)(*(const uint16_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "load_u16_be") { return f"({{ {decls} cr_from_u64((uint64_t)__builtin_bswap16(*(const uint16_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "load_i16_le") { return f"({{ {decls} cr_from_i64((int64_t)(*(const int16_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "store_u16_le") { return f"({{ {decls} *(uint16_t *)(uintptr_t)cr_to_u64(_a0) = (uint16_t)cr_to_u64(_a1); cr_unit(); }})"; }
+        if (method == "store_u16_be") { return f"({{ {decls} *(uint16_t *)(uintptr_t)cr_to_u64(_a0) = __builtin_bswap16((uint16_t)cr_to_u64(_a1)); cr_unit(); }})"; }
+        if (method == "store_i16_le") { return f"({{ {decls} *(int16_t *)(uintptr_t)cr_to_u64(_a0) = (int16_t)cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "load_u32_le") { return f"({{ {decls} cr_from_u64((uint64_t)(*(const uint32_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "load_u32_be") { return f"({{ {decls} cr_from_u64((uint64_t)__builtin_bswap32(*(const uint32_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "load_i32_le") { return f"({{ {decls} cr_from_i64((int64_t)(*(const int32_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "store_u32_le") { return f"({{ {decls} *(uint32_t *)(uintptr_t)cr_to_u64(_a0) = (uint32_t)cr_to_u64(_a1); cr_unit(); }})"; }
+        if (method == "store_u32_be") { return f"({{ {decls} *(uint32_t *)(uintptr_t)cr_to_u64(_a0) = __builtin_bswap32((uint32_t)cr_to_u64(_a1)); cr_unit(); }})"; }
+        if (method == "store_i32_le") { return f"({{ {decls} *(int32_t *)(uintptr_t)cr_to_u64(_a0) = (int32_t)cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "load_u64_le") {
+            return f"({{ {decls} cr_from_u64(*(const uint64_t *)(uintptr_t)cr_to_u64(_a0)); }})";
+        }
+        if (method == "load_u64_be") {
+            return f"({{ {decls} cr_from_u64(__builtin_bswap64(*(const uint64_t *)(uintptr_t)cr_to_u64(_a0))); }})";
+        }
+        if (method == "load_i64_le") { return f"({{ {decls} cr_from_i64(*(const int64_t *)(uintptr_t)cr_to_u64(_a0)); }})"; }
+        if (method == "store_u64_le") { return f"({{ {decls} *(uint64_t *)(uintptr_t)cr_to_u64(_a0) = (uint64_t)cr_to_u64(_a1); cr_unit(); }})"; }
+        if (method == "store_u64_be") { return f"({{ {decls} *(uint64_t *)(uintptr_t)cr_to_u64(_a0) = __builtin_bswap64((uint64_t)cr_to_u64(_a1)); cr_unit(); }})"; }
+        if (method == "store_i64_le") { return f"({{ {decls} *(int64_t *)(uintptr_t)cr_to_u64(_a0) = (int64_t)cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "load_f32_le") { return f"({{ {decls} float _v; memcpy(&_v, (const void *)(uintptr_t)cr_to_u64(_a0), 4); cr_from_f32(_v); }})"; }
+        if (method == "load_f64_le") { return f"({{ {decls} double _v; memcpy(&_v, (const void *)(uintptr_t)cr_to_u64(_a0), 8); cr_from_f64(_v); }})"; }
+        if (method == "store_f32_le") { return f"({{ {decls} float _v = cr_to_f32(_a1); memcpy((void *)(uintptr_t)cr_to_u64(_a0), &_v, 4); cr_unit(); }})"; }
+        if (method == "store_f64_le") { return f"({{ {decls} double _v = cr_to_f64(_a1); memcpy((void *)(uintptr_t)cr_to_u64(_a0), &_v, 8); cr_unit(); }})"; }
+        if (method == "f32_from_bits") { return f"({{ {decls} cr_f32_from_bits(_a0); }})"; }
+        if (method == "f32_to_bits") { return f"({{ {decls} cr_f32_to_bits(_a0); }})"; }
+        if (method == "f64_from_bits") { return f"({{ {decls} cr_f64_from_bits(_a0); }})"; }
+        if (method == "f64_to_bits") { return f"({{ {decls} cr_f64_to_bits(_a0); }})"; }
+        if (method == "ptr_to_addr") { return f"({{ {decls} cr_from_u64((uint64_t)(uintptr_t)cr_to_ptr(_a0)); }})"; }
+        if (method == "addr_to_ptr") { return f"({{ {decls} cr_from_ptr((void *)(uintptr_t)cr_to_u64(_a0)); }})"; }
+        if (method == "byte_offset") { return f"({{ {decls} cr_from_ptr((void *)((intptr_t)cr_to_ptr(_a0) + (intptr_t)cr_to_i64(_a1))); }})"; }
+        if (method == "alloc") { return f"({{ {decls} cr_from_ptr(cr_alloc((size_t)cr_to_u64(_a0))); }})"; }
+        if (method == "dealloc") { return f"({{ {decls} free(cr_to_ptr(_a0)); cr_unit(); }})"; }
+        if (method == "atomic_load_u64") { return f"({{ {decls} cr_from_u64(__atomic_load_n((const uint64_t *)(uintptr_t)cr_to_u64(_a0), __ATOMIC_SEQ_CST)); }})"; }
+        if (method == "atomic_store_u64") { return f"({{ {decls} __atomic_store_n((uint64_t *)(uintptr_t)cr_to_u64(_a0), cr_to_u64(_a1), __ATOMIC_SEQ_CST); cr_unit(); }})"; }
+        if (method == "atomic_fetch_add_u64") { return f"({{ {decls} cr_from_u64(__atomic_fetch_add((uint64_t *)(uintptr_t)cr_to_u64(_a0), cr_to_u64(_a1), __ATOMIC_SEQ_CST)); }})"; }
+        if (method == "atomic_compare_exchange_u64") { return f"({{ {decls} uint64_t _exp = cr_to_u64(_a1); cr_from_bool(__atomic_compare_exchange_n((uint64_t *)(uintptr_t)cr_to_u64(_a0), &_exp, cr_to_u64(_a2), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)); }})"; }
+    }
+    if (ns == "machine") {
+        if (method == "m_alloc") { return f"({{ {decls} cr_from_i64((int64_t)(intptr_t)cr_alloc((size_t)cr_to_i64(_a0))); }})"; }
+        if (method == "m_free") { return f"({{ {decls} free((void *)(intptr_t)cr_to_i64(_a0)); cr_unit(); }})"; }
+        if (method == "m_load_u8") { return f"({{ {decls} cr_from_i64((int64_t)(*(const uint8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "m_load_u16") { return f"({{ {decls} cr_from_i64((int64_t)(*(const uint16_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "m_load_u32") { return f"({{ {decls} cr_from_i64((int64_t)(*(const uint32_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
+        if (method == "m_load_i64") { return f"({{ {decls} cr_from_i64(*(const int64_t *)(uintptr_t)cr_to_u64(_a0)); }})"; }
+        if (method == "m_store_u8") { return f"({{ {decls} *(uint8_t *)(uintptr_t)cr_to_u64(_a0) = (uint8_t)cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "m_store_u32") { return f"({{ {decls} *(uint32_t *)(uintptr_t)cr_to_u64(_a0) = (uint32_t)cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "m_store_i64") { return f"({{ {decls} *(int64_t *)(uintptr_t)cr_to_u64(_a0) = cr_to_i64(_a1); cr_unit(); }})"; }
+        if (method == "m_load_f32") { return f"({{ {decls} const float *_p = (const float *)(uintptr_t)(cr_to_i64(_a0) + cr_to_i64(_a1) * 4); float _v; memcpy(&_v, _p, 4); cr_from_f32(_v); }})"; }
+        if (method == "m_store_f32") { return f"({{ {decls} float *_p = (float *)(uintptr_t)(cr_to_i64(_a0) + cr_to_i64(_a1) * 4); float _v = (float)cr_to_f64(_a2); memcpy(_p, &_v, 4); cr_unit(); }})"; }
+        if (method == "m_fill_f32") { return f"({{ {decls} float *_p = (float *)(uintptr_t)cr_to_i64(_a0); float _v = (float)cr_to_f64(_a1); int64_t _n = cr_to_i64(_a2); for (int64_t _i = 0; _i < _n; _i++) _p[_i] = _v; cr_unit(); }})"; }
+        if (method == "m_f32_from_bits") { return f"({{ {decls} uint32_t _b = (uint32_t)cr_to_i64(_a0); float _v; memcpy(&_v, &_b, 4); cr_from_f32(_v); }})"; }
+        if (method == "m_f32_bits") { return f"({{ {decls} float _v = cr_to_f32(_a0); uint32_t _b; memcpy(&_b, &_v, 4); cr_from_u64((uint64_t)_b); }})"; }
+        if (method == "m_sqrt") { return f"({{ {decls} cr_from_f64(sqrt(cr_to_f64(_a0))); }})"; }
+        if (method == "m_exp") { return f"({{ {decls} cr_from_f64(exp(cr_to_f64(_a0))); }})"; }
+        if (method == "m_sigmoid") { return f"({{ {decls} double _x = cr_to_f64(_a0); cr_from_f64(1.0 / (1.0 + exp(-_x))); }})"; }
+        if (method == "m_silu") { return f"({{ {decls} double _x = cr_to_f64(_a0); cr_from_f64(_x / (1.0 + exp(-_x))); }})"; }
+        if (method == "m_dot_f32") { return f"({{ {decls} const float *_l = (const float *)(uintptr_t)cr_to_i64(_a0); const float *_r = (const float *)(uintptr_t)cr_to_i64(_a1); int64_t _n = cr_to_i64(_a2); float _sum = 0.0f; for (int64_t _i = 0; _i < _n; _i++) _sum += _l[_i] * _r[_i]; cr_from_f32(_sum); }})"; }
+    }
+    diag.error(inout ctx, "E0809", f"intrinsic `{ns}.{method}` is not supported by the C backend", mod.path, call.start, call.end, call.line, call.col);
+    return "cr_unit()";
 }
 
 fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx) {
@@ -1651,9 +4107,12 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         for (fdecl in mod.foreigns) {
-            let abi = fdecl.abi;
-            if (abi != "c" && abi != "C" && abi != "c++" && abi != "C++") {
-                diag.error(inout ctx, "E0809", f"native backend supports C and C++ foreign modules only; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+            let abi = fdecl.abi.clone();
+            if (abi != "c" && abi != "C" && abi != "c++" && abi != "C++" && abi != "rust" && abi != "Rust" && abi != "asm" && abi != "Asm" && abi != "intrinsic") {
+                diag.error(inout ctx, "E0809", f"native backend supports C, C++, Rust, assembly, and intrinsic foreign modules; `{fdecl.name}` uses `{fdecl.abi}`", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                continue;
+            }
+            if (abi == "intrinsic") {
                 continue;
             }
             for (lib in fdecl.links) {
@@ -1673,16 +4132,57 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
                     cxx_source = f"{cxx_source}{raw_code_body(raw)}\n";
                 }
                 g.cxx.push(cxx_source);
-            } else {
-                for (include in fdecl.includes) {
-                    push(inout g, f"#include <{include}>");
-                }
+            } else if (abi == "rust" || abi == "Rust") {
+                var rust_source = "";
                 for (raw in fdecl.code) {
-                    if (raw_code_lang(raw) != "C") {
-                        diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                    let lang = raw_code_lang(raw);
+                    if (lang != "Rust") {
+                        diag.error(inout ctx, "E0809", f"Rust foreign module `{fdecl.name}` contains `{lang}` code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
                         continue;
                     }
-                    push(inout g, raw_code_body(raw));
+                    rust_source = f"{rust_source}{raw_code_body(raw)}\n";
+                }
+                if (rust_source != "") {
+                    g.rust.push(rust_source);
+                }
+            } else if (abi == "asm" || abi == "Asm") {
+                var asm_source = "";
+                for (raw in fdecl.code) {
+                    let lang = raw_code_lang(raw);
+                    if (lang != "Asm") {
+                        diag.error(inout ctx, "E0809", f"assembly foreign module `{fdecl.name}` contains `{lang}` code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                        continue;
+                    }
+                    asm_source = f"{asm_source}{raw_code_body(raw)}\n";
+                }
+                if (asm_source != "") {
+                    g.asm_sources.push(asm_source);
+                }
+            } else {
+                if (fdecl.code.is_empty()) {
+                    for (include in fdecl.includes) {
+                        push(inout g, f"#include <{include}>");
+                    }
+                } else {
+                    var c_include_lines = "";
+                    for (include in fdecl.includes) {
+                        c_include_lines = f"{c_include_lines}#include <{include}>\n";
+                    }
+                    var c_raw = "";
+                    for (raw in fdecl.code) {
+                        if (raw_code_lang(raw) != "C") {
+                            diag.error(inout ctx, "E0809", f"native backend cannot compile `{raw_code_lang(raw)}` foreign code", mod.path, fdecl.start, fdecl.end, fdecl.line, fdecl.col);
+                            continue;
+                        }
+                        c_raw = f"{c_raw}{raw_code_body(raw)}\n";
+                    }
+                    if (c_raw != "") {
+                        var c_prelude = "";
+                        if (!c_raw.contains("typedef") && !c_raw.contains("struct ") && !c_raw.contains("#include \"")) {
+                            c_prelude = f"#include <stdint.h>\n{abi_structs_text(prog)}";
+                        }
+                        g.c_sources.push(f"{c_include_lines}{c_prelude}{c_raw}");
+                    }
                 }
             }
             for (decl in fdecl.fns) {
@@ -1693,13 +4193,13 @@ fn emit_foreign_prelude(g: inout Emitter, prog: ast.Program, ctx: inout diag.Ctx
                     if (i > 0) {
                         params = f"{params}, ";
                     }
-                    params = f"{params}{ffi_ctype(param.ty)}";
+                    params = f"{params}{ffi_type(prog, mod, param.ty)}";
                     i += 1;
                 }
                 if (params == "") {
                     params = "void";
                 }
-                push(inout g, f"extern {ffi_ctype(decl.ret)} {decl.name}({params});");
+                push(inout g, f"extern {ffi_type(prog, mod, decl.ret)} {decl.name}({params});");
             }
             push(inout g, "");
         }
@@ -1804,11 +4304,11 @@ fn emit_impl_method(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
     while (i < decl.params.len()) {
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", decl.start, decl.end, decl.line, decl.col);
         if (param.name == "self") {
-            push_binding(inout g, "self", "recv", false, param.ty);
+            push_binding(inout g, "self", "recv", false, param.ty, false);
         } else {
             let pname = f"p{i}_{sanitize(param.name)}";
             push(inout g, f"  CrValue {pname} = argc > {arg_index} ? args[{arg_index}] : cr_unit();");
-            push_binding(inout g, param.name, pname, false, param.ty);
+            push_binding(inout g, param.name, pname, false, param.ty, false);
             arg_index += 1;
         }
         i += 1;
@@ -1825,6 +4325,19 @@ fn emit_impl_method(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: i
         i += 1;
     }
     push(inout g, f"  {g.end_label}: ;");
+    let inv_decl = struct_decl_by_name(prog, target);
+    if (inv_decl.name != "" && inv_decl.invariant_expr.kind != "unit" && decl.name != "drop") {
+        var mutates_self = false;
+        for (param in decl.params) {
+            if (param.name == "self" && (param.mode == "inout" || param.mode == "take")) {
+                mutates_self = true;
+            }
+        }
+        if (mutates_self) {
+            let cond = invariant_condition(inout g, mod, prog, idx, inout ctx, "recv", inv_decl);
+            push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: invariant in {sanitize(inv_decl.name)}\");");
+        }
+    }
     push(inout g, "  return cr_ret;");
     push(inout g, "}");
     push(inout g, "");
@@ -1866,12 +4379,19 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
         let param = decl.params.get(i) ?? ast.new_param("", "unknown", "", 0, 0, 0, 0);
         let pname = f"p{i}_{sanitize(param.name)}";
         push(inout g, f"  (void){pname};");
-        push_binding(inout g, param.name, pname, param.mode == "inout", param.ty);
+        if (param.mode == "take") {
+            let owned = fresh(inout g, f"owned_{sanitize(param.name)}_");
+            push(inout g, f"  CrValue {owned} __attribute__((cleanup(cr_cleanup_value))) = {pname};");
+            push_binding(inout g, param.name, owned, false, param.ty, true);
+        } else {
+            push_binding(inout g, param.name, pname, param.mode == "inout", param.ty, false);
+        }
         i += 1;
     }
     let old_mark = g.old_keys.len();
+    let skip_contracts = attr_named_cgen(decl.attrs, "unchecked");
     i = 0;
-    while (i < decl.ensures_exprs.len()) {
+    while (!skip_contracts && i < decl.ensures_exprs.len()) {
         let clause = decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0);
         var olds: List[ast.Ex] = List.new();
         collect_old_calls(clause, inout olds);
@@ -1888,7 +4408,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
         i += 1;
     }
     i = 0;
-    while (i < decl.requires_exprs.len()) {
+    while (!skip_contracts && i < decl.requires_exprs.len()) {
         let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.requires_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0));
         push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: requires in {sanitize(key)}\");");
         i += 1;
@@ -1899,6 +4419,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
             push(inout g, f"  cr_ret = {value};");
+            clear_moved_local(inout g, stmt.target);
             push(inout g, f"  goto {g.end_label};");
         } else {
             emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
@@ -1907,7 +4428,7 @@ fn emit_function(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: inde
     }
     push(inout g, f"  {g.end_label}: ;");
     i = 0;
-    while (i < decl.ensures_exprs.len()) {
+    while (!skip_contracts && i < decl.ensures_exprs.len()) {
         let cond = emit_expr(inout g, mod, prog, idx, inout ctx, decl.ensures_exprs.get(i) ?? ast.new_ex("unit", 0, 0, 0, 0));
         push(inout g, f"  if (!cr_truth({cond})) cr_fail(\"R0001\", \"contract violated: ensures in {sanitize(key)}\");");
         i += 1;
@@ -1975,83 +4496,379 @@ pub fn generate_tests(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: ino
     return generate_impl(caps, prog, runtime_dir, inout ctx, true);
 }
 
-fn sample_value(ty: Text, slot: usize, sample: Text) -> Text {
-    let shift = slot * 2;
-    if (ty == "bool") {
-        return f"cr_bool((({sample} >> {shift}) & 1) == 1)";
+fn cgen_list_has_i64(items: List[i64], value: i64) -> bool {
+    for (item in items) {
+        if (item == value) {
+            return true;
+        }
     }
-    if (ty == "f32" || ty == "f64") {
-        return f"cr_float((double)(({sample} >> {shift}) & 3))";
-    }
-    if (ty == "Text") {
-        return "cr_text(\"sample\")";
-    }
-    return f"cr_int((long long)(({sample} >> {shift}) & 3))";
+    return false;
 }
 
+fn cgen_collect_test_ints_expr(e: ast.Ex, out: inout List[i64]) {
+    if (e.kind == "int" && cgen_int_suffix(e.text) == "") {
+        if (!cgen_list_has_i64(out, e.value)) {
+            out.push(e.value);
+        }
+    }
+    if (e.kind == "unary" && e.op == "-" && e.kids.len() > 0) {
+        let kid = e.kids.get(0) ?? e;
+        if (kid.kind == "int" && cgen_int_suffix(kid.text) == "") {
+            let neg = 0 - kid.value;
+            if (!cgen_list_has_i64(out, neg)) {
+                out.push(neg);
+            }
+        }
+    }
+    for (kid in e.kids) {
+        cgen_collect_test_ints_expr(kid, inout out);
+    }
+    for (arg in e.args) {
+        cgen_collect_test_ints_expr(arg, inout out);
+    }
+    for (hole in e.holes) {
+        cgen_collect_test_ints_expr(hole, inout out);
+    }
+    for (arm in e.arms) {
+        cgen_collect_test_ints_expr(arm.guard, inout out);
+        cgen_collect_test_ints_expr(arm.body, inout out);
+    }
+    for (stmt in e.stmts) {
+        cgen_collect_test_ints_stmt(stmt, inout out);
+    }
+}
+
+fn cgen_collect_test_ints_stmt(stmt: ast.St, out: inout List[i64]) {
+    cgen_collect_test_ints_expr(stmt.expr, inout out);
+    cgen_collect_test_ints_expr(stmt.init, inout out);
+    cgen_collect_test_ints_expr(stmt.target, inout out);
+    cgen_collect_test_ints_expr(stmt.value, inout out);
+    cgen_collect_test_ints_expr(stmt.iter, inout out);
+    cgen_collect_test_ints_expr(stmt.cond, inout out);
+    cgen_collect_test_ints_expr(stmt.tail, inout out);
+    for (item in stmt.body) {
+        cgen_collect_test_ints_stmt(item, inout out);
+    }
+    for (item in stmt.other) {
+        cgen_collect_test_ints_stmt(item, inout out);
+    }
+}
+
+fn cgen_sample_abs(value: i64) -> i64 {
+    if (value < 0) {
+        return 0 - value;
+    }
+    return value;
+}
+
+fn cgen_sample_candidates(tdecl: ast.TestDecl) -> List[i64] {
+    var out: List[i64] = List.new();
+    var collected: List[i64] = List.new();
+    for (stmt in tdecl.body) {
+        cgen_collect_test_ints_stmt(stmt, inout collected);
+    }
+    var raw: List[i64] = List.new();
+    raw.push(0i64);
+    raw.push(1i64);
+    raw.push(-1i64);
+    raw.push(2i64);
+    raw.push(-2i64);
+    raw.push(3i64);
+    raw.push(4i64);
+    raw.push(5i64);
+    raw.push(10i64);
+    raw.push(11i64);
+    raw.push(12i64);
+    raw.push(20i64);
+    raw.push(21i64);
+    raw.push(63i64);
+    raw.push(64i64);
+    raw.push(100i64);
+    raw.push(127i64);
+    raw.push(128i64);
+    raw.push(255i64);
+    raw.push(256i64);
+    raw.push(1000i64);
+    for (value in collected) {
+        if (value > -1000000000i64 && value < 1000000000i64) {
+            raw.push(value);
+            raw.push(value - 1i64);
+            raw.push(value + 1i64);
+        }
+    }
+    for (value in raw) {
+        if (out.len() >= 64) {
+            break;
+        }
+        if (cgen_list_has_i64(out, value)) {
+            continue;
+        }
+        var at = out.len();
+        var j: usize = 0;
+        while (j < out.len()) {
+            let existing = out.get(j) ?? 0i64;
+            let av = cgen_sample_abs(value);
+            let ae = cgen_sample_abs(existing);
+            if (av < ae || (av == ae && value < existing)) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        out.insert(at, value);
+    }
+    return out;
+}
+
+fn cgen_is_int_name(ty: Text) -> bool {
+    return ty == "i8" || ty == "i16" || ty == "i32" || ty == "i64" || ty == "u8" || ty == "u16" || ty == "u32" || ty == "u64" || ty == "isize" || ty == "usize";
+}
+
+fn cgen_sample_prng(_ty: Text, slot: usize, sample: Text, samples_name: Text, samples_len: Text) -> Text {
+    let idx = f"((({sample}) + {slot * 11}) % {samples_len})";
+    return f"((long long){samples_name}[{idx}])";
+}
+
+fn sample_value(prog: ast.Program, ty: Text, depth: usize, slot: usize, sample: Text, samples_name: Text, samples_len: Text) -> Text {
+    let t = asm_trim(ty);
+    let scalar = cgen_sample_prng(t, slot, sample.clone(), samples_name.clone(), samples_len.clone());
+    if (t == "bool") {
+        return f"cr_bool(((({sample}) + {slot}) % 2) == 0)";
+    }
+    if (t == "char") {
+        return f"cr_char(65 + ((({sample}) + {slot}) % 26))";
+    }
+    if (t == "f32" || t == "f64") {
+        return f"cr_float((double){scalar})";
+    }
+    if (t == "Text" || t == "CStr" || t == "CString") {
+        return "cr_text(\"sample\")";
+    }
+    if (t == "Bytes") {
+        return "cr_bytes((const unsigned char[]){65, 66, 67}, 3)";
+    }
+    if (t == "unknown") {
+        return f"cr_unknown(\"Int\", cr_int({scalar}))";
+    }
+    if (cgen_is_int_name(t)) {
+        return f"cr_int({scalar})";
+    }
+    let opt = cgen_option_inner(t);
+    if (opt != "") {
+        let inner = sample_value(prog, opt, depth + 1, slot + 7, sample.clone(), samples_name.clone(), samples_len.clone());
+        return f"(((({sample}) + {slot}) % 2) == 0 ? cr_none() : cr_some({inner}))";
+    }
+    if (t.starts_with("Result[") && t.ends_with("]")) {
+        let ok_ty = cgen_result_ok(t);
+        let err_ty = cgen_result_err(t);
+        let ok_v = if (ok_ty != "") { sample_value(prog, ok_ty, depth + 1, slot + 3, sample.clone(), samples_name.clone(), samples_len.clone()) } else { "cr_unit()" };
+        let err_v = if (err_ty != "") { sample_value(prog, err_ty, depth + 1, slot + 5, sample.clone(), samples_name.clone(), samples_len.clone()) } else { "cr_unit()" };
+        return f"(((({sample}) + {slot}) % 2) == 0 ? cr_ok({ok_v}) : cr_err({err_v}))";
+    }
+    if (t.starts_with("Map[") && t.ends_with("]")) {
+        let inner = slice_text_cgen(t, 4, t.len() - 1);
+        let parts = cgen_split_top(inner, 44u8);
+        let k_ty = asm_trim(parts.get(0) ?? "Text");
+        let v_ty = asm_trim(parts.get(1) ?? "i64");
+        let k_expr = sample_value(prog, k_ty, depth + 1, slot + 1, sample.clone(), samples_name.clone(), samples_len.clone());
+        let v_expr = sample_value(prog, v_ty, depth + 1, slot + 2, sample.clone(), samples_name.clone(), samples_len.clone());
+        let id = f"{depth}_{slot}";
+        return f"({{ CrValue _m{id} = cr_map_new(); CrValue _k{id} = {k_expr}; CrValue _v{id} = {v_expr}; CrValue _o{id} = cr_unit(); cr_map_insert_value(_m{id}, _k{id}, _v{id}, &_o{id}); _m{id}; }})";
+    }
+    if (t.starts_with("Set[") && t.ends_with("]")) {
+        let inner = slice_text_cgen(t, 4, t.len() - 1);
+        let k_expr = sample_value(prog, inner, depth + 1, slot + 1, sample.clone(), samples_name.clone(), samples_len.clone());
+        let id = f"{depth}_{slot}";
+        return f"({{ CrValue _s{id} = cr_set_new(); cr_set_insert_value(_s{id}, {k_expr}); _s{id}; }})";
+    }
+    if (t == "List" || t == "Set" || t == "Map") {
+        return "cr_seq_new()";
+    }
+    if (t.starts_with("List[") || t.starts_with("[")) {
+        var elem = cgen_list_elem(t);
+        var count: usize = 2;
+        if (t.starts_with("[") && t.ends_with("]")) {
+            let inner = slice_text_cgen(t, 1, t.len() - 1);
+            let parts = inner.split(";");
+            if (parts.len() >= 2) {
+                let parsed = asm_usize(asm_trim(parts.get(1) ?? "2"));
+                if (parsed <= 3) {
+                    count = parsed;
+                }
+            }
+        }
+        if (elem == "") {
+            elem = "i64";
+        }
+        if (count == 0) {
+            return "cr_seq_new()";
+        }
+        var vals: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < count) {
+            vals.push(sample_value(prog, elem, depth + 1, slot + i, sample.clone(), samples_name.clone(), samples_len.clone()));
+            i += 1;
+        }
+        return f"cr_seq_from({count}, {args_array(vals)})";
+    }
+    if (t.starts_with("(") && t.ends_with(")")) {
+        let inner = asm_trim(slice_text_cgen(t, 1, t.len() - 1));
+        if (inner == "") {
+            return "cr_unit()";
+        }
+        let parts = cgen_split_top(inner, 44u8);
+        var vals: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < parts.len()) {
+            let pty = asm_trim(parts.get(i) ?? "");
+            if (pty != "") {
+                vals.push(sample_value(prog, pty, depth + 1, slot + i, sample.clone(), samples_name.clone(), samples_len.clone()));
+            }
+            i += 1;
+        }
+        if (vals.is_empty()) {
+            return "cr_unit()";
+        }
+        return f"cr_tuple_new({vals.len()}, {args_array(vals)})";
+    }
+    let sd = struct_decl_by_name(prog, t);
+    if (sd.name != "") {
+        var names: List[Text] = List.new();
+        var vals: List[Text] = List.new();
+        var i: usize = 0;
+        while (i < sd.fields.len()) {
+            let fld = sd.fields.get(i) ?? ast.new_field("", "i64", 0, 0, 0, 0);
+            names.push(fld.name);
+            vals.push(sample_value(prog, fld.ty, depth + 1, slot + i, sample.clone(), samples_name.clone(), samples_len.clone()));
+            i += 1;
+        }
+        return f"cr_obj_new_static({quote(sd.name)}, NULL, {vals.len()}, {names_array(names)}, {args_array(vals)})";
+    }
+    let ed = cgen_find_enum(prog, t);
+    if (ed.name != "") {
+        if (ed.variants.is_empty()) {
+            return "cr_unit()";
+        }
+        var out = "";
+        var vi: usize = 0;
+        while (vi < ed.variants.len()) {
+            let variant = ed.variants.get(vi) ?? ast.new_variant("", false, 0, 0, 0, 0);
+            var names: List[Text] = List.new();
+            var vals: List[Text] = List.new();
+            var fi: usize = 0;
+            while (fi < variant.fields.len()) {
+                let fld = variant.fields.get(fi) ?? ast.new_field("", "i64", 0, 0, 0, 0);
+                if (!variant.positional) {
+                    names.push(fld.name);
+                }
+                vals.push(sample_value(prog, fld.ty, depth + 1, slot + fi, sample.clone(), samples_name.clone(), samples_len.clone()));
+                fi += 1;
+            }
+            let expr = f"cr_enum_new_static({quote(ed.name)}, {quote(variant.name)}, {vals.len()}, {names_array(names)}, {args_array(vals)})";
+            if (vi == 0) {
+                out = expr;
+            } else {
+                out = f"(((({sample}) + {slot}) % {ed.variants.len()}) == {vi} ? {expr} : ({out}))";
+            }
+            vi += 1;
+        }
+        return out;
+    }
+    return f"cr_int({scalar})";
+}
 fn emit_test(g: inout Emitter, mod: ast.Module, prog: ast.Program, idx: index.Index, ctx: inout diag.Ctx, number: usize, tdecl: ast.TestDecl) {
     let name = f"ceru_test_{number}";
+    let samples_name = f"ceru_samples_{number}";
+    let samples_len = f"ceru_samples_{number}_len";
     let saved_ret = g.ret_var;
     let saved_end = g.end_label;
     let mark = g.bindings.len();
     g.ret_var = "cr_ret";
     g.end_label = fresh_label(inout g, "test_end_");
-    push(inout g, f"static void {name}(void) {{");
+    let candidates = cgen_sample_candidates(tdecl);
+    var sample_items = "";
+    var ci: usize = 0;
+    while (ci < candidates.len()) {
+        if (ci > 0) {
+            sample_items = f"{sample_items}, ";
+        }
+        sample_items = f"{sample_items}{candidates.get(ci) ?? 0}LL";
+        ci += 1;
+    }
+    if (sample_items == "") {
+        sample_items = "0LL";
+    }
+    push(inout g, f"static int {name}(void) {{");
     push(inout g, "  CrValue cr_ret = cr_unit();");
     push(inout g, "  (void)cr_ret;");
-    var samples: usize = 1;
-    var si: usize = 0;
-    while (si < tdecl.params.len()) {
-        samples *= 4;
-        si += 1;
-    }
-    if (samples > 64) {
-        samples = 64;
-    }
-    var looped = false;
-    if (tdecl.is_property && tdecl.params.len() > 0) {
-        push(inout g, f"  for (int ceru_sample = 0; ceru_sample < {samples}; ceru_sample++) {{");
-        looped = true;
-    }
+    push(inout g, f"  static const long long {samples_name}[] = {{ {sample_items} }};");
+    push(inout g, f"  static const int {samples_len} = {candidates.len()};");
+    push(inout g, "  volatile int ceru_sample = 0;");
+    push(inout g, "  volatile int ceru_failed = 0;");
+    let sample_count = if (tdecl.is_property && tdecl.params.len() > 0) { candidates.len() } else { 1 };
+    push(inout g, f"  for (ceru_sample = 0; ceru_sample < {sample_count}; ceru_sample++) {{");
+    push(inout g, "    if (setjmp(cr_test_jmp) != 0) {");
+    push(inout g, "      cr_test_active = 0;");
+    push(inout g, "      ceru_failed = 1;");
+    push(inout g, "      break;");
+    push(inout g, "    }");
+    push(inout g, "    cr_test_active = 1;");
     var i: usize = 0;
     while (i < tdecl.params.len()) {
         let param = tdecl.params.get(i) ?? ast.new_param("", "unknown", "", tdecl.start, tdecl.end, tdecl.line, tdecl.col);
         let pname = f"p{i}_{sanitize(param.name)}";
-        let sample_text = if (looped) {
-            "ceru_sample"
-        } else {
-            "0"
-        };
-        let sample_expr = sample_value(param.ty, i, sample_text);
-        if (looped) {
-            push(inout g, f"    CrValue {pname} = {sample_expr};");
-        } else {
-            push(inout g, f"  CrValue {pname} = {sample_expr};");
-        }
-        push_binding(inout g, param.name, pname, false, param.ty);
+        let sample_expr = sample_value(prog, param.ty, 0, i, "ceru_sample", samples_name, samples_len);
+        push(inout g, f"    CrValue {pname} = {sample_expr};");
+        push_binding(inout g, param.name, pname, false, param.ty, false);
         i += 1;
     }
-    let saved_assume = g.assume_label;
-    if (looped) {
-        g.assume_label = fresh_label(inout g, "assume_skip_");
-    }
+    let saved_assume = g.assume_label.clone();
+    g.assume_label = fresh_label(inout g, "assume_skip_");
     i = 0;
     while (i < tdecl.body.len()) {
         let stmt = tdecl.body.get(i) ?? ast.new_st("expr", tdecl.start, tdecl.end, tdecl.line, tdecl.col);
         if (stmt.kind == "tail") {
             let value = emit_expr(inout g, mod, prog, idx, inout ctx, stmt.target);
-            push(inout g, f"  cr_ret = {value};");
+            push(inout g, f"    cr_ret = {value};");
         } else {
             emit_stmt(inout g, mod, prog, idx, inout ctx, stmt);
         }
         i += 1;
     }
-    if (looped) {
-        push(inout g, f"  {g.assume_label}: ;");
-        push(inout g, "  }");
-    }
+    push(inout g, f"    {g.assume_label}: ;");
+    push(inout g, "    cr_test_active = 0;");
+    push(inout g, "  }");
     g.assume_label = saved_assume;
+    push(inout g, "  if (ceru_failed) {");
+    push(inout g, f"    printf(\"failed: %s\\n\", {quote(tdecl.name)});");
+    push(inout g, "    printf(\"  %s\\n\", cr_test_error);");
+    if (tdecl.params.len() > 0) {
+        push(inout g, "    printf(\"  minimized:\");");
+        var pi: usize = 0;
+        while (pi < tdecl.params.len()) {
+            let param = tdecl.params.get(pi) ?? ast.new_param("", "unknown", "", tdecl.start, tdecl.end, tdecl.line, tdecl.col);
+            let sname = sanitize(param.name);
+            let idx_expr = f"(((ceru_sample) + {pi * 11}) % {samples_len})";
+            if (param.ty == "bool") {
+                push(inout g, f"    printf(\" {sname}=%s\", (((ceru_sample + {pi}) % 2) == 0) ? \"true\" : \"false\");");
+            } else if (param.ty == "f32" || param.ty == "f64") {
+                push(inout g, f"    printf(\" {sname}=%g\", (double){samples_name}[{idx_expr}]);");
+            } else if (param.ty == "Text") {
+                push(inout g, f"    printf(\" {sname}=sample\");");
+            } else {
+                push(inout g, f"    printf(\" {sname}=%lld\", (long long){samples_name}[{idx_expr}]);");
+            }
+            pi += 1;
+        }
+        push(inout g, "    printf(\"\\n\");");
+    }
+    push(inout g, "    return 1;");
+    push(inout g, "  }");
+    push(inout g, f"  printf(\"passed: %s\\n\", {quote(tdecl.name)});");
+    push(inout g, "  return 0;");
     push(inout g, f"  {g.end_label}: ;");
+    push(inout g, "  cr_test_active = 0;");
+    push(inout g, "  return 0;");
     push(inout g, "}");
     push(inout g, "");
     pop_to(inout g, mark);
@@ -2063,19 +4880,21 @@ fn emit_test_main(g: inout Emitter, prog: ast.Program) {
     push(inout g, "int main(int argc, char **argv) {");
     push(inout g, "    (void)argc; (void)argv;");
     push(inout g, "    cr_set_args(argc > 0 ? argc - 1 : 0, argc > 0 ? argv + 1 : argv);");
+    push(inout g, "    ceru_init_statics();");
+    push(inout g, "    int ceru_passed = 0;");
+    push(inout g, "    int ceru_failures = 0;");
     var number: usize = 0;
     var mi: usize = 0;
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
         for (tdecl in mod.tests) {
-            push(inout g, f"    printf(\"passed: %s\\n\", {quote(tdecl.name)});");
-            push(inout g, f"    ceru_test_{number}();");
+            push(inout g, f"    if (ceru_test_{number}() == 0) ceru_passed++; else ceru_failures++;");
             number += 1;
         }
         mi += 1;
     }
-    push(inout g, f"    printf(\"%d passed, 0 failed\\n\", {number});");
-    push(inout g, "    return 0;");
+    push(inout g, "    printf(\"%d passed, %d failed\\n\", ceru_passed, ceru_failures);");
+    push(inout g, "    return ceru_failures ? 1 : 0;");
     push(inout g, "}");
 }
 
@@ -2101,9 +4920,12 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
     let header = read_runtime(caps, runtime_dir, "cruntime.h", inout ctx);
     let runtime_impl = read_runtime(caps, runtime_dir, "cruntime.c", inout ctx);
     if (ctx.failed) {
-        return Generated { source: "", libs: List.new(), cxx: List.new() };
+        return Generated { source: "", libs: List.new(), cxx: List.new(), rust: List.new(), asm_sources: List.new(), c_sources: List.new() };
     }
     push(inout g, "/* generated by the Cerulean bootstrap compiler; do not edit */");
+    if (test_mode) {
+        push(inout g, "#define CERU_TESTING 1");
+    }
     for (line in header.split("\n")) {
         push(inout g, line);
     }
@@ -2113,6 +4935,8 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
     push(inout g, "#include <string.h>");
     push(inout g, "#include <stdio.h>");
     push(inout g, "");
+    emit_abi_structs(inout g, prog);
+    emit_enum_ord_helpers(inout g, prog);
     emit_foreign_prelude(inout g, prog, inout ctx);
     var mi: usize = 0;
     while (mi < prog.modules.len()) {
@@ -2123,6 +4947,9 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
             let key = f"{mod.name}.{decl.name}";
             push(inout g, f"static CrValue {fn_cname(key)}({param_types(decl)});");
             fi += 1;
+        }
+        for (sdecl in mod.statics) {
+            push(inout g, f"static CrValue {static_cname(mod.name, sdecl.name)};");
         }
         mi += 1;
     }
@@ -2139,7 +4966,9 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         while (fi < mod.fns.len()) {
             let decl = mod.fns.get(fi) ?? ast.new_fn("", 0, 0, 0, 0);
             if (decl.is_foreign) {
-                emit_foreign_wrapper(inout g, mod, f"{mod.name}.{decl.name}", decl, inout ctx);
+                if (!cgen_is_intrinsic_fn(mod, decl.name)) {
+                    emit_foreign_wrapper(inout g, mod, prog, f"{mod.name}.{decl.name}", decl, inout ctx);
+                }
             } else {
                 emit_function(inout g, mod, prog, idx, inout ctx, f"{mod.name}.{decl.name}", decl);
             }
@@ -2154,6 +4983,21 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
     }
     let function_bodies = capture_end(inout g, 0);
     g.lines = saved_lines;
+    var initg = new_gen();
+    var has_statics = false;
+    var imi: usize = 0;
+    while (imi < prog.modules.len()) {
+        let imod = prog.modules.get(imi) ?? ast.new_module("", "");
+        var isi: usize = 0;
+        while (isi < imod.statics.len()) {
+            let sdecl = imod.statics.get(isi) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+            has_statics = true;
+            let sval = emit_expr(inout initg, imod, prog, idx, inout ctx, sdecl.value);
+            push(inout initg, f"    {static_cname(imod.name, sdecl.name)} = {sval};");
+            isi += 1;
+        }
+        imi += 1;
+    }
     var ci: usize = 0;
     while (ci < g.closure_decls.len()) {
         let decl = g.closure_decls.get(ci) ?? "";
@@ -2167,6 +5011,11 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         ci += 1;
     }
     push(inout g, function_bodies);
+    push(inout g, "static void ceru_init_statics(void) {");
+    for (line in initg.lines) {
+        push(inout g, line);
+    }
+    push(inout g, "}");
     if (test_mode) {
         var tn: usize = 0;
         var tmi: usize = 0;
@@ -2180,18 +5029,18 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         }
         emit_test_main(inout g, prog);
         let source = join_lines(g.lines);
-        return Generated { source: source, libs: g.libs, cxx: g.cxx };
+        return Generated { source: source, libs: g.libs, cxx: g.cxx, rust: g.rust, asm_sources: g.asm_sources, c_sources: g.c_sources };
     }
     let entry_at = index.module_at(prog, prog.entry);
     if (entry_at < 0) {
         diag.error(inout ctx, "E0101", f"entry module `{prog.entry}` is missing", prog.entry, 0, 0, 0, 0);
-        return Generated { source: "", libs: List.new(), cxx: List.new() };
+        return Generated { source: "", libs: List.new(), cxx: List.new(), rust: List.new(), asm_sources: List.new(), c_sources: List.new() };
     }
     let entry_mod = prog.modules.get(entry_at as? usize ?? 0) ?? ast.new_module(prog.entry, "");
     let main_at = find_fn_decl(entry_mod.fns, "main");
     if (main_at < 0) {
         diag.error(inout ctx, "E0101", "no `main` function in the entry module", entry_mod.path, 0, 0, 0, 0);
-        return Generated { source: "", libs: List.new(), cxx: List.new() };
+        return Generated { source: "", libs: List.new(), cxx: List.new(), rust: List.new(), asm_sources: List.new(), c_sources: List.new() };
     }
     let main_decl = entry_mod.fns.get(main_at as? usize ?? 0) ?? ast.new_fn("main", 0, 0, 0, 0);
     var call_args = "";
@@ -2216,6 +5065,7 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
         push(inout g, f"    {registration}");
         regi += 1;
     }
+    push(inout g, "    ceru_init_statics();");
     let main_key = f"{entry_mod.name}.main";
     push(inout g, f"    CrValue cr_main_result = {fn_cname(main_key)}({call_args});");
     push(inout g, "    if (cr_main_result.tag == CR_OBJ && strcmp(cr_main_result.u.obj->type, \"Result\") == 0) {");
@@ -2227,5 +5077,5 @@ fn generate_impl(caps: Caps, prog: ast.Program, runtime_dir: Text, ctx: inout di
     push(inout g, "    return 0;");
     push(inout g, "}");
     let source = join_lines(g.lines);
-    return Generated { source: source, libs: g.libs, cxx: g.cxx };
+    return Generated { source: source, libs: g.libs, cxx: g.cxx, rust: g.rust, asm_sources: g.asm_sources, c_sources: g.c_sources };
 }

@@ -9,11 +9,11 @@ pub fn success(output: Output) -> bool {
 }
 
 pub fn stdout(output: Output) -> Text {
-    return output.stdout;
+    return output.stdout.clone();
 }
 
 pub fn stderr(output: Output) -> Text {
-    return output.stderr;
+    return output.stderr.clone();
 }
 
 pub fn scoped(proc: Proc, allowed: [Text]) -> Proc {

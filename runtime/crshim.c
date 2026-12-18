@@ -419,6 +419,14 @@ CrH crh_call_method(CrH receiver, const char *name, CrH *args, size_t argc) {
     free(values);
     return crh_box(out);
 }
+CrH crh_int_arith_typed(CrH receiver, const char *name, CrH *args, size_t argc, const char *type) {
+    CrValue *values = crh_values(args, argc);
+    CrValue rhs = (values != NULL && argc > 0) ? values[0] : cr_unit();
+    CrValue out = cr_int_arith_typed(receiver ? *receiver : cr_unit(), name, rhs, type);
+    free(values);
+    return crh_box(out);
+}
+
 CrH crh_optional_method(CrH receiver, const char *name, CrH *args, size_t argc) {
     CrH handled = crh_dispatch_handle_method(receiver, name, args, argc);
     if (handled) return handled;

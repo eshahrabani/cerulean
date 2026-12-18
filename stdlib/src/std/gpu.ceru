@@ -1,0 +1,95 @@
+module std.gpu;
+
+// Optional accelerator wrappers behind the Gpu capability.  The reference
+// implementation uses deterministic CPU fallback storage and never probes
+// host drivers or devices implicitly.
+pub struct Buffer {
+    pub len: usize,
+    pub data: List[f32],
+}
+
+pub fn available(gpu: Gpu) -> bool {
+    return gpu.available();
+}
+
+pub fn scope(gpu: Gpu, memory_bytes: u64) -> Result[Gpu, GpuError] {
+    return gpu.scope(memory_bytes);
+}
+
+pub fn alloc(gpu: Gpu, len: usize) -> Result[Buffer, GpuError] {
+    let _available = gpu.available();
+    var data: List[f32] = List.new();
+    var i: usize = 0;
+    while (i < len) {
+        data.push(0.0f32);
+        i += 1;
+    }
+    return Ok(Buffer { len: len, data: data });
+}
+
+pub fn free(gpu: Gpu, buffer: Buffer) {
+    let _available = gpu.available();
+    let _len = buffer.len;
+}
+
+pub fn upload(gpu: Gpu, buffer: inout Buffer, values: [f32]) -> Result[(), GpuError] {
+    let _available = gpu.available();
+    buffer.data.clear();
+    var i: usize = 0;
+    while (i < values.len() && i < buffer.len) {
+        buffer.data.push(values[i]);
+        i += 1;
+    }
+    while (buffer.data.len() < buffer.len) {
+        buffer.data.push(0.0f32);
+    }
+    return Ok(());
+}
+
+pub fn download(gpu: Gpu, buffer: Buffer) -> Result[List[f32], GpuError] {
+    let _available = gpu.available();
+    return Ok(buffer.data.clone());
+}
+
+pub fn sum(gpu: Gpu, values: [f32]) -> f32 {
+    let _available = gpu.available();
+    var total: f32 = 0.0f32;
+    var i: usize = 0;
+    while (i < values.len()) {
+        total = total + values[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn dot(gpu: Gpu, left: [f32], right: [f32]) -> f32 {
+    let _available = gpu.available();
+    let n = if (left.len() < right.len()) {
+        left.len()
+    } else {
+        right.len()
+    };
+    var total: f32 = 0.0f32;
+    var i: usize = 0;
+    while (i < n) {
+        total = total + left[i] * right[i];
+        i += 1;
+    }
+    return total;
+}
+
+pub fn relu(gpu: Gpu, values: [f32]) -> List[f32] {
+    let _available = gpu.available();
+    var out: List[f32] = List.new();
+    var i: usize = 0;
+    while (i < values.len()) {
+        let value = values[i];
+        if (value > 0.0f32) {
+            out.push(value);
+        } else {
+            out.push(0.0f32);
+        }
+        i += 1;
+    }
+    return out;
+}

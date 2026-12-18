@@ -1,0 +1,194 @@
+module intrinsics;
+
+// Published compiler/runtime intrinsic registry.  The checker, code
+// generators, diagnostics, and documentation all consult this table; no
+// ambient intrinsic namespace exists.
+
+pub struct IntrinsicEntry {
+    pub namespace: Text,
+    pub name: Text,
+    pub params: Text,
+    pub ret: Text,
+    pub effect: Text,
+    pub target: Text,
+    pub may_trap: bool,
+    pub precondition: Text,
+    pub return_error_convention: Text,
+}
+
+fn precondition_for(effect: Text, name: Text, may_trap: bool) -> Text {
+    if (effect == "mem.read") {
+        return "address is live, readable for the operand width, and aligned unless an unaligned intrinsic is selected";
+    }
+    if (effect == "mem.write") {
+        return "address is live, writable for the operand width, and aligned unless an unaligned intrinsic is selected";
+    }
+    if (effect == "alloc") {
+        if (name == "dealloc" || name == "m_free") {
+            return "pointer and size identify a live allocation returned by the matching allocator and no longer used";
+        }
+        return "requested size is representable and the returned allocation is checked before use";
+    }
+    if (effect == "sync") {
+        return "pointer is aligned and points to a live object with the required synchronization lifetime";
+    }
+    if (effect == "target") {
+        return "profile-specific arguments and descriptors are validated by the safe wrapper before the call";
+    }
+    if (may_trap) {
+        return "operands satisfy the documented bounds and validity requirements";
+    }
+    return "none; operation is total for all operand bit patterns";
+}
+
+fn convention_for(namespace: Text, name: Text, ret: Text, may_trap: bool) -> Text {
+    if (may_trap) {
+        return f"returns `{ret}` on success and traps with a catalogued R0xxx runtime error when a precondition is violated";
+    }
+    if (name == "addr_to_ptr" || name == "ptr_to_addr" || name == "byte_offset") {
+        return f"returns `{ret}` preserving provenance within the documented allocation";
+    }
+    if (effect_is_target(namespace)) {
+        return f"returns raw `{ret}` status; safe wrappers translate sentinel/errno values into Result";
+    }
+    return f"total return `{ret}` with no error channel";
+}
+
+fn effect_is_target(namespace: Text) -> bool {
+    return namespace == "machine";
+}
+
+fn entry(namespace: Text, name: Text, params: Text, ret: Text, effect: Text, target: Text, may_trap: bool) -> IntrinsicEntry {
+    return IntrinsicEntry { namespace: namespace, name: name, params: params, ret: ret, effect: effect, target: target, may_trap: may_trap, precondition: precondition_for(effect, name, may_trap), return_error_convention: convention_for(namespace, name, ret, may_trap) };
+}
+
+pub fn all() -> List[IntrinsicEntry] {
+    var out: List[IntrinsicEntry] = List.new();
+    // Endian-explicit integer and IEEE-754 memory operations.
+    out.push(entry("raw", "load_u8", "usize", "u8", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_u8", "usize|u8", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "load_u16_le", "usize", "u16", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_u16_be", "usize", "u16", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_u16_le", "usize|u16", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_u16_be", "usize|u16", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "load_u32_le", "usize", "u32", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_u32_be", "usize", "u32", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_u32_le", "usize|u32", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_u32_be", "usize|u32", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "load_u64_le", "usize", "u64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_u64_be", "usize", "u64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_u64_le", "usize|u64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_u64_be", "usize|u64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "load_i8", "usize", "i8", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_i16_le", "usize", "i16", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_i32_le", "usize", "i32", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_i64_le", "usize", "i64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_i16_le", "usize|i16", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_i32_le", "usize|i32", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_i64_le", "usize|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "load_f32_le", "usize", "f32", "mem.read", "x86_64", true));
+    out.push(entry("raw", "load_f64_le", "usize", "f64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "store_f32_le", "usize|f32", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "store_f64_le", "usize|f64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "f32_from_bits", "u32", "f32", "pure", "x86_64", false));
+    out.push(entry("raw", "f32_to_bits", "f32", "u32", "pure", "x86_64", false));
+    out.push(entry("raw", "f64_from_bits", "u64", "f64", "pure", "x86_64", false));
+    out.push(entry("raw", "f64_to_bits", "f64", "u64", "pure", "x86_64", false));
+    // Pointer conversion and allocation.
+    out.push(entry("raw", "ptr_to_addr", "*const u8", "usize", "pure", "x86_64", false));
+    out.push(entry("raw", "addr_to_ptr", "usize", "*const u8", "pure", "x86_64", false));
+    out.push(entry("raw", "byte_offset", "*const u8|i64", "*const u8", "pure", "x86_64", false));
+    out.push(entry("raw", "alloc", "usize", "*mut u8", "alloc", "x86_64", true));
+    out.push(entry("raw", "dealloc", "*mut u8|usize", "()", "alloc", "x86_64", true));
+    // Synchronization intrinsics.
+    out.push(entry("raw", "atomic_load_u64", "*const u64", "u64", "sync", "x86_64", false));
+    out.push(entry("raw", "atomic_store_u64", "*mut u64|u64", "()", "sync", "x86_64", false));
+    out.push(entry("raw", "atomic_fetch_add_u64", "*mut u64|u64", "u64", "sync", "x86_64", false));
+    out.push(entry("raw", "atomic_compare_exchange_u64", "*mut u64|u64|u64", "bool", "sync", "x86_64", false));
+    // Machine-profile extension intrinsics backing std.raw and std.gpu.
+    out.push(entry("machine", "m_alloc", "i64", "i64", "alloc", "x86_64", true));
+    out.push(entry("machine", "m_free", "i64|i64", "()", "alloc", "x86_64", true));
+    out.push(entry("machine", "m_open", "i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_close", "i64", "()", "target", "x86_64", true));
+    out.push(entry("machine", "m_size", "i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_mmap", "i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_munmap", "i64|i64", "()", "target", "x86_64", true));
+    out.push(entry("machine", "m_pread", "i64|i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_pwrite", "i64|i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_write", "i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("machine", "m_exit", "i64", "()", "target", "x86_64", true));
+    out.push(entry("machine", "m_load_u8", "usize", "i64", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_load_u16", "usize", "i64", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_load_u32", "usize", "i64", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_load_i64", "usize", "i64", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_store_u8", "usize|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_store_u32", "usize|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_store_i64", "usize|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_load_f32", "i64|i64", "f32", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_load_bf16", "i64|i64", "f32", "mem.read", "x86_64", true));
+    out.push(entry("machine", "m_store_f32", "i64|i64|f64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_fill_f32", "i64|f64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_dot_f32", "i64|i64|i64", "f32", "pure", "x86_64", false));
+    out.push(entry("machine", "m_f32_from_bits", "i64", "f32", "pure", "x86_64", false));
+    out.push(entry("machine", "m_f32_bits", "f32", "u32", "pure", "x86_64", false));
+    out.push(entry("machine", "m_dequant", "i64|i64|i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_sqrt", "f64", "f64", "pure", "x86_64", false));
+    out.push(entry("machine", "m_exp", "f64", "f64", "pure", "x86_64", false));
+    out.push(entry("machine", "m_sigmoid", "f64", "f64", "pure", "x86_64", false));
+    out.push(entry("machine", "m_silu", "f64", "f64", "pure", "x86_64", false));
+    out.push(entry("machine", "m_sigmoid_vec", "i64|i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_silu_vec", "i64|i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("machine", "m_lin2", "i64|i64|i64|f64|f64|i64", "()", "mem.write", "x86_64", true));
+    return out;
+}
+
+pub fn find(namespace: Text, name: Text) -> IntrinsicEntry {
+    for (item in all()) {
+        if (item.namespace == namespace && item.name == name) {
+            return item;
+        }
+    }
+    return IntrinsicEntry { namespace: "", name: "", params: "", ret: "", effect: "", target: "", may_trap: false, precondition: "", return_error_convention: "" };
+}
+
+pub fn target_supported(target: Text, requested: Text) -> bool {
+    if (target == "" || target == "any") {
+        return true;
+    }
+    if (requested == "" || requested == "x86_64-unknown-linux-gnu") {
+        return target == "x86_64";
+    }
+    return target == requested || requested.starts_with(f"{target}-");
+}
+
+pub fn signature_text(params: List[Text], ret: Text) -> Text {
+    var out = "";
+    for (param in params) {
+        if (out != "") {
+            out = f"{out}|";
+        }
+        out = f"{out}{param}";
+    }
+    return f"{out}->{ret}";
+}
+
+pub fn render_json_target(requested: Text) -> Text {
+    var out = "[\n";
+    var first = true;
+    for (item in all()) {
+        if (!target_supported(item.target, requested)) {
+            continue;
+        }
+        if (!first) {
+            out = f"{out},\n";
+        }
+        first = false;
+        let trap = if (item.may_trap) { "true" } else { "false" };
+        out = f"{out}  {{\"namespace\": \"{item.namespace}\", \"module\": \"{item.namespace}\", \"name\": \"{item.name}\", \"signature\": \"{item.namespace}.{item.name}({item.params})->{item.ret}\", \"params\": \"{item.params}\", \"ret\": \"{item.ret}\", \"effect\": \"{item.effect}\", \"target\": \"{item.target}\", \"precondition\": \"{item.precondition}\", \"return_error_convention\": \"{item.return_error_convention}\", \"may_trap\": {trap}}}";
+    }
+    return f"{out}\n]";
+}
+
+pub fn render_json() -> Text {
+    return render_json_target("");
+}

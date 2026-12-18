@@ -15,6 +15,7 @@ pub struct Sym {
 pub struct Index {
     pub fns: List[Sym],
     pub consts: List[Sym],
+    pub statics: List[Sym],
     pub structs: List[Sym],
     pub enums: List[Sym],
     pub variants: List[Sym],
@@ -25,7 +26,7 @@ pub fn new_sym(key: Text, mi: usize, si: usize, variant: Text) -> Sym {
 }
 
 pub fn build(prog: ast.Program) -> Index {
-    var idx = Index { fns: List.new(), consts: List.new(), structs: List.new(), enums: List.new(), variants: List.new() };
+    var idx = Index { fns: List.new(), consts: List.new(), statics: List.new(), structs: List.new(), enums: List.new(), variants: List.new() };
     var mi: usize = 0;
     while (mi < prog.modules.len()) {
         let mod = prog.modules.get(mi) ?? ast.new_module("", "");
@@ -61,6 +62,12 @@ pub fn build(prog: ast.Program) -> Index {
             let decl = mod.consts.get(ci) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
             idx.consts.push(new_sym(f"{mod.name}.{decl.name}", mi, ci, ""));
             ci += 1;
+        }
+        var sti: usize = 0;
+        while (sti < mod.statics.len()) {
+            let decl = mod.statics.get(sti) ?? ast.new_const("", "()", ast.new_ex("unit", 0, 0, 0, 0), 0, 0, 0, 0);
+            idx.statics.push(new_sym(f"{mod.name}.{decl.name}", mi, sti, ""));
+            sti += 1;
         }
         var si: usize = 0;
         while (si < mod.structs.len()) {

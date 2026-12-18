@@ -368,28 +368,6 @@ pub fn parse(text: Text) -> Result[Json, JsonError] {
     return Ok(value);
 }
 
-fn hex_digit(value: u8) -> Text {
-    if (value < 10) {
-        return f"{value}";
-    }
-    if (value == 10) {
-        return "a";
-    }
-    if (value == 11) {
-        return "b";
-    }
-    if (value == 12) {
-        return "c";
-    }
-    if (value == 13) {
-        return "d";
-    }
-    if (value == 14) {
-        return "e";
-    }
-    return "f";
-}
-
 fn quote(value: Text) -> Text {
     var out = "\"";
     for (ch in value.chars()) {

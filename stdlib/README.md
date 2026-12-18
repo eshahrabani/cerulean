@@ -43,10 +43,11 @@ libraries, or native runtime bindings in this tree.
 | `std.log` | clock-stamped stderr logging |
 | `std.testing` | small assertion helpers |
 | `std.gui` | pure software raster canvas, drawing primitives, PNG writer, and headless event/handle helpers |
-
-The 2026-12 specification also names `std.simd`, `std.sys`/`std.raw`, and
-`std.gpu` as library profiles; they are not yet present as source modules under
-this tree.
+| `std.simd` | portable scalar reference vector arithmetic and reductions |
+| `std.gpu` | optional accelerator wrappers behind the `Gpu` capability with deterministic CPU fallback |
+| `std.sys` | capability-aware wrappers for filesystem, environment, clock, randomness, process, network, and stdin services |
+| `std.raw` | registry-backed low-level intrinsic wrappers behind explicit unsafe contracts |
+| `std.platform` | declared compiler/runtime intrinsic signatures for target profiles |
 
 ## Runtime capabilities
 

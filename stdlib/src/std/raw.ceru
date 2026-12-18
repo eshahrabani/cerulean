@@ -1,0 +1,238 @@
+module std.raw;
+
+// Raw memory and machine-profile operations.  The implementation intrinsics
+// are declared in this standard-library module and wrapped here with the
+// required unsafe reasons; application code uses these checked wrappers.
+foreign "intrinsic" machine {
+    pub fn m_alloc(size: i64) -> i64;
+    pub fn m_free(ptr: i64, size: i64);
+    pub fn m_open(path: i64, flags: i64) -> i64;
+    pub fn m_close(fd: i64);
+    pub fn m_size(fd: i64) -> i64;
+    pub fn m_mmap(fd: i64, offset: i64, length: i64) -> i64;
+    pub fn m_munmap(addr: i64, length: i64);
+    pub fn m_pread(fd: i64, buf: i64, count: i64, offset: i64) -> i64;
+    pub fn m_pwrite(fd: i64, buf: i64, count: i64, offset: i64) -> i64;
+    pub fn m_write(fd: i64, buf: i64, count: i64) -> i64;
+    pub fn m_exit(code: i64);
+    pub fn m_load_u8(addr: usize) -> i64;
+    pub fn m_load_u16(addr: usize) -> i64;
+    pub fn m_load_u32(addr: usize) -> i64;
+    pub fn m_load_i64(addr: usize) -> i64;
+    pub fn m_store_u8(addr: usize, value: i64);
+    pub fn m_store_u32(addr: usize, value: i64);
+    pub fn m_store_i64(addr: usize, value: i64);
+    pub fn m_load_f32(base: i64, index: i64) -> f32;
+    pub fn m_load_bf16(base: i64, index: i64) -> f32;
+    pub fn m_store_f32(base: i64, index: i64, value: f64);
+    pub fn m_fill_f32(base: i64, value: f64, count: i64);
+    pub fn m_dot_f32(left: i64, right: i64, count: i64) -> f32;
+    pub fn m_f32_from_bits(bits: i64) -> f32;
+    pub fn m_f32_bits(value: f32) -> u32;
+    pub fn m_dequant(typ: i64, src: i64, dst: i64, count: i64);
+    pub fn m_sqrt(x: f64) -> f64;
+    pub fn m_exp(x: f64) -> f64;
+    pub fn m_sigmoid(x: f64) -> f64;
+    pub fn m_silu(x: f64) -> f64;
+    pub fn m_sigmoid_vec(dst: i64, src: i64, count: i64);
+    pub fn m_silu_vec(dst: i64, src: i64, count: i64);
+    pub fn m_lin2(dst: i64, src1: i64, src2: i64, w1: f64, w2: f64, count: i64);
+}
+
+pub fn alloc(size: i64) -> i64 {
+    return unsafe "allocator returns a live aligned allocation of at least size bytes" {
+        machine.m_alloc(size)
+    };
+}
+
+pub fn free(ptr: i64, size: i64) {
+    unsafe "ptr was returned by alloc with this size and is not used afterwards" {
+        machine.m_free(ptr, size);
+    }
+}
+
+pub fn open(path: i64, flags: i64) -> i64 {
+    return unsafe "path points to a NUL-terminated string valid for the call" {
+        machine.m_open(path, flags)
+    };
+}
+
+pub fn close(fd: i64) {
+    unsafe "fd is an open descriptor owned by this call" {
+        machine.m_close(fd);
+    }
+}
+
+pub fn size(fd: i64) -> i64 {
+    return unsafe "fd is an open descriptor" {
+        machine.m_size(fd)
+    };
+}
+
+pub fn mmap(fd: i64, offset: i64, length: i64) -> i64 {
+    return unsafe "fd is open and offset/length describe a valid mapping" {
+        machine.m_mmap(fd, offset, length)
+    };
+}
+
+pub fn munmap(addr: i64, length: i64) {
+    unsafe "addr and length describe a live mapping owned by this call" {
+        machine.m_munmap(addr, length);
+    }
+}
+
+pub fn pread(fd: i64, buf: i64, count: i64, offset: i64) -> i64 {
+    return unsafe "buf is writable for count bytes and fd is open" {
+        machine.m_pread(fd, buf, count, offset)
+    };
+}
+
+pub fn pwrite(fd: i64, buf: i64, count: i64, offset: i64) -> i64 {
+    return unsafe "buf is readable for count bytes and fd is open" {
+        machine.m_pwrite(fd, buf, count, offset)
+    };
+}
+
+pub fn write(fd: i64, buf: i64, count: i64) -> i64 {
+    return unsafe "buf is readable for count bytes and fd is open" {
+        machine.m_write(fd, buf, count)
+    };
+}
+
+pub fn exit(code: i64) {
+    unsafe "explicit process termination requested by the program" {
+        machine.m_exit(code);
+    }
+}
+
+pub fn load_u8(addr: usize) -> i64 {
+    return unsafe "addr is live, aligned, and readable for one byte" {
+        machine.m_load_u8(addr)
+    };
+}
+
+pub fn load_u16(addr: usize) -> i64 {
+    return unsafe "addr is live, aligned, and readable for two bytes" {
+        machine.m_load_u16(addr)
+    };
+}
+
+pub fn load_u32(addr: usize) -> i64 {
+    return unsafe "addr is live, aligned, and readable for four bytes" {
+        machine.m_load_u32(addr)
+    };
+}
+
+pub fn load_i64(addr: usize) -> i64 {
+    return unsafe "addr is live, aligned, and readable for eight bytes" {
+        machine.m_load_i64(addr)
+    };
+}
+
+pub fn store_u8(addr: usize, value: i64) {
+    unsafe "addr is live, aligned, and writable for one byte" {
+        machine.m_store_u8(addr, value);
+    }
+}
+
+pub fn store_u32(addr: usize, value: i64) {
+    unsafe "addr is live, aligned, and writable for four bytes" {
+        machine.m_store_u32(addr, value);
+    }
+}
+
+pub fn store_i64(addr: usize, value: i64) {
+    unsafe "addr is live, aligned, and writable for eight bytes" {
+        machine.m_store_i64(addr, value);
+    }
+}
+
+pub fn load_f32(base: i64, index: i64) -> f32 {
+    return unsafe "base points to a live f32 array containing index" {
+        machine.m_load_f32(base, index)
+    };
+}
+
+pub fn load_bf16(base: i64, index: i64) -> f32 {
+    return unsafe "base points to a live bf16 array containing index" {
+        machine.m_load_bf16(base, index)
+    };
+}
+
+pub fn store_f32(base: i64, index: i64, value: f64) {
+    unsafe "base points to a live f32 array containing index" {
+        machine.m_store_f32(base, index, value);
+    }
+}
+
+pub fn fill_f32(base: i64, value: f64, count: i64) {
+    unsafe "base points to a live f32 array of at least count entries" {
+        machine.m_fill_f32(base, value, count);
+    }
+}
+
+pub fn dot_f32(left: i64, right: i64, count: i64) -> f32 {
+    return unsafe "left and right point to live f32 arrays of count entries" {
+        machine.m_dot_f32(left, right, count)
+    };
+}
+
+pub fn f32_from_bits(bits: i64) -> f32 {
+    return unsafe "any 32-bit pattern is a valid IEEE-754 f32" {
+        machine.m_f32_from_bits(bits)
+    };
+}
+
+pub fn f32_bits(value: f32) -> u32 {
+    return unsafe "reading the IEEE-754 bit pattern has no side effects" {
+        machine.m_f32_bits(value)
+    };
+}
+
+pub fn dequant(typ: i64, src: i64, dst: i64, count: i64) {
+    unsafe "src is a live quantized block buffer and dst has count f32 slots" {
+        machine.m_dequant(typ, src, dst, count);
+    }
+}
+
+pub fn sqrt(x: f64) -> f64 {
+    return unsafe "x is a finite non-negative real value" {
+        machine.m_sqrt(x)
+    };
+}
+
+pub fn exp(x: f64) -> f64 {
+    return unsafe "IEEE-754 exponential approximation is deterministic for x" {
+        machine.m_exp(x)
+    };
+}
+
+pub fn sigmoid(x: f64) -> f64 {
+    return unsafe "IEEE-754 sigmoid approximation is deterministic for x" {
+        machine.m_sigmoid(x)
+    };
+}
+
+pub fn silu(x: f64) -> f64 {
+    return unsafe "IEEE-754 SiLU approximation is deterministic for x" {
+        machine.m_silu(x)
+    };
+}
+
+pub fn sigmoid_vec(dst: i64, src: i64, count: i64) {
+    unsafe "dst and src are live f32 buffers of at least count entries" {
+        machine.m_sigmoid_vec(dst, src, count);
+    }
+}
+
+pub fn silu_vec(dst: i64, src: i64, count: i64) {
+    unsafe "dst and src are live f32 buffers of at least count entries" {
+        machine.m_silu_vec(dst, src, count);
+    }
+}
+
+pub fn lin2(dst: i64, src1: i64, src2: i64, w1: f64, w2: f64, count: i64) {
+    unsafe "dst, src1, and src2 are live f32 buffers of at least count entries" {
+        machine.m_lin2(dst, src1, src2, w1, w2, count);
+    }
+}

@@ -137,15 +137,18 @@ declares profile **B0**:
 - capability-policy checking for `--deny <cap>` by direct `caps.<cap>` use and
   call-graph propagation.
 
-B0 rejects `async`, inline assembly execution, foreign Rust/assembly execution,
-and `static mut`, and does not perform full alias analysis, capability-type
-flow, least-authority analysis, or unsupported foreign ABI execution. The
-2026-12 intrinsic/ABI/numeric tightening is not yet enforced end-to-end:
-`E0217`/`E0613`/`E0810`, the declared intrinsic registry, absolute `link` path
-rejection, and retirement of ambient `Raw.*` remain pending implementation;
-the Qwen4 example still uses machine `Raw.*` intrinsics and an absolute CUDA
-driver path. Fixed legacy-only deviations (WASM, manifests/lockfiles/packages,
-extra agent methods) are listed in `bootstrap/DEVIATIONS.md`.
+B0 supports synchronous `async`/`await` lowering, inline assembly execution,
+foreign Rust/assembly lowering through the retained native backends, and
+`static mut` behind `unsafe`. Capability-type flow covers aliases, aggregates,
+and impl methods, and least-authority checks cover public functions and
+methods. Remaining gaps are partial alias/lifetime inference beyond last-use
+borrow extents and conservative handling of indirect/dynamic dispatch. The
+2026-12 intrinsic/ABI/numeric rules are enforced end-to-end: `E0217`, `E0613`,
+`E0810`, the declared intrinsic registry, rejection of absolute/path-like
+`link` entries, and retirement of ambient `Raw.*` are implemented; the Qwen4
+example uses declared runtime/device metadata. Fixed legacy-only deviations
+(WASM, manifests/lockfiles/packages, extra agent methods) are listed in
+`bootstrap/DEVIATIONS.md`.
 
 The reference bootstrap compiler publishes its active backend, target ABI
 profile, runtime profile, and declared gaps in `bootstrap/README.md`. The

@@ -4,6 +4,7 @@ module driver;
 import ast;
 import diag;
 import index;
+import manifest;
 import parser;
 import std.collections;
 import std.path;
@@ -13,6 +14,7 @@ pub struct Loader {
     pub prog: ast.Program,
     pub root: Text,
     pub stdlib: Text,
+    pub deps: List[Text],
     pub active: List[Text],
 }
 
@@ -44,7 +46,17 @@ fn read_module(caps: Caps, file: Text, ctx: inout diag.Ctx) -> Text {
 
 fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expected: Text) -> Text {
     if (collections.list_contains_text(l.active, expected)) {
-        diag.error(inout ctx, "E0104", f"import cycle involving `{expected}`", file, 0, 0, 0, 0);
+        var chain = "";
+        var active_i: usize = 0;
+        while (active_i < l.active.len()) {
+            let item = l.active.get(active_i) ?? "";
+            if (chain != "") {
+                chain = f"{chain} -> ";
+            }
+            chain = f"{chain}{item}";
+            active_i += 1;
+        }
+        diag.error(inout ctx, "E0104", f"import cycle: {chain} -> {expected}", file, 0, 0, 0, 0);
         return "";
     }
     let already = index.module_at(l.prog, expected);
@@ -57,7 +69,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
     }
     l.active.push(expected);
     let mod = parser.parse_module(source, file, expected, inout ctx);
-    let name = mod.name;
+    let name = mod.name.clone();
     let duplicate = index.module_at(l.prog, name);
     if (duplicate >= 0) {
         diag.error(inout ctx, "E0108", f"duplicate module `{name}`", file, 0, 0, 0, 0);
@@ -70,7 +82,7 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
     for (imp in current.imports) {
         imports.push(imp);
     }
-    let import_root = path.dirname(file);
+    let import_root = l.root.clone();
     for (imp in imports) {
         var target = "";
         if (imp.path == "std" || imp.path.starts_with("std.")) {
@@ -81,6 +93,44 @@ fn load_file(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, file: Text, expec
             }
         } else {
             target = f"{import_root}/{module_file(imp.path)}";
+            var exists = false;
+            match (caps.fs.read_text(target)) {
+                Ok(_existing) => {
+                    exists = true;
+                },
+                Err(_missing) => {
+                },
+            }
+            if (!exists) {
+                let local_candidate = f"{path.dirname(file)}/{module_file(imp.path)}";
+                match (caps.fs.read_text(local_candidate)) {
+                    Ok(_existing) => {
+                        target = local_candidate;
+                        exists = true;
+                    },
+                    Err(_missing) => {
+                    },
+                }
+            }
+            if (!exists) {
+                var di: usize = 0;
+                while (di < l.deps.len()) {
+                    let candidate = f"{l.deps.get(di) ?? ""}/src/{module_file(imp.path)}";
+                    var found = false;
+                    match (caps.fs.read_text(candidate)) {
+                        Ok(_existing) => {
+                            found = true;
+                        },
+                        Err(_missing) => {
+                        },
+                    }
+                    if (found) {
+                        target = candidate;
+                        break;
+                    }
+                    di += 1;
+                }
+            }
         }
         if (target != "") {
             let _loaded = load_file(inout l, caps, inout ctx, target, imp.path);
@@ -98,13 +148,32 @@ fn find_entry(prog: ast.Program) -> Text {
         for (decl in mod.fns) {
             if (decl.name == "main" && !decl.is_foreign) {
                 if (found == "") {
-                    found = mod.name;
+                    found = mod.name.clone();
                 }
             }
         }
         mi += 1;
     }
     return found;
+}
+
+fn find_src_root(file: Text) -> Text {
+    let data = file.bytes();
+    var found = "";
+    var i: usize = 0;
+    while (i + 5 <= data.len()) {
+        if ((data.get(i) ?? 0) == 47 && (data.get(i + 1) ?? 0) == 115 && (data.get(i + 2) ?? 0) == 114 && (data.get(i + 3) ?? 0) == 99 && (data.get(i + 4) ?? 0) == 47) {
+            found = cfg_slice(file, 0, i + 4);
+        }
+        i += 1;
+    }
+    if (found != "") {
+        return found;
+    }
+    if (file.starts_with("src/")) {
+        return "src";
+    }
+    return "";
 }
 
 fn module_path_under(root: Text, file: Text) -> Text {
@@ -115,7 +184,8 @@ fn module_path_under(root: Text, file: Text) -> Text {
         if (trimmed.ends_with(".ceru")) {
             trimmed = text.prefix(trimmed, trimmed.len() - 5);
         }
-        return text.replace(trimmed, "/", ".");
+        let dotted = text.replace(trimmed, "/", ".");
+        return text.replace(dotted, "-", "_");
     }
     return text.replace(path.stem(file), "-", "_");
 }
@@ -132,13 +202,33 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
         diag.error(inout ctx, "E0101", f"cannot scan `{entry}`: {proc_output.stderr}", entry, 0, 0, 0, 0);
         return "";
     }
-    let files = proc_output.stdout.split("\n");
+    var files: List[Text] = List.new();
+    for (path_line in proc_output.stdout.split("\n")) {
+        if (path_line == "") {
+            continue;
+        }
+        var at = files.len();
+        var sort_i: usize = 0;
+        while (sort_i < files.len()) {
+            if (path_line < (files.get(sort_i) ?? path_line)) {
+                at = sort_i;
+                break;
+            }
+            sort_i += 1;
+        }
+        files.insert(at, path_line);
+    }
     var loaded_any = "";
     for (file in files) {
         if (file == "") {
             continue;
         }
-        let stem = module_path_under(l.root, file);
+        var file_root = l.root.clone();
+        let local_root = find_src_root(file);
+        if (local_root != "") {
+            file_root = local_root;
+        }
+        let stem = module_path_under(file_root, file);
         let loaded = load_file(inout l, caps, inout ctx, file, stem);
         if (loaded != "") {
             loaded_any = loaded;
@@ -156,12 +246,344 @@ fn load_directory(l: inout Loader, caps: Caps, ctx: inout diag.Ctx, entry: Text)
 }
 
 pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.Program {
+    return load_config(caps, entry, stdlib, "", "", "", "", false, inout ctx);
+}
+
+fn list_has_text_manifest(items: List[Text], needle: Text) -> bool {
+    for (item in items) {
+        if (item == needle) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn join_texts(items: List[Text], sep: Text) -> Text {
+    var out = "";
+    for (item in items) {
+        if (out != "") {
+            out = f"{out}{sep}";
+        }
+        out = f"{out}{item}";
+    }
+    return out;
+}
+
+fn cfg_trim(value: Text) -> Text {
+    let data = value.bytes();
+    var start: usize = 0;
+    var end = data.len();
+    while (start < end && (data.get(start) ?? 0) <= 32) {
+        start += 1;
+    }
+    while (end > start && (data.get(end - 1) ?? 0) <= 32) {
+        end -= 1;
+    }
+    var out = Bytes.new();
+    var i = start;
+    while (i < end) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+fn cfg_slice(value: Text, start: usize, end: usize) -> Text {
+    let data = value.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < data.len()) {
+        out.push(data.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
+fn cfg_value_matches(prog: ast.Program, key: Text, value: Text) -> bool {
+    if (key == "target_arch") {
+        return (value == "x86_64" && prog.target.starts_with("x86_64")) || (value == "aarch64" && prog.target.starts_with("aarch64")) || (value == "wasm32" && prog.target.starts_with("wasm32"));
+    }
+    if (key == "target_os") {
+        return (value == "linux" && prog.target.contains("linux")) || (value == "windows" && prog.target.contains("windows")) || (value == "macos" && prog.target.contains("darwin"));
+    }
+    if (key == "target_family") {
+        if (value == "unix") {
+            return prog.target.contains("linux") || prog.target.contains("darwin");
+        }
+        if (value == "wasm") {
+            return prog.target.starts_with("wasm32");
+        }
+        return false;
+    }
+    if (key == "feature") {
+        for (feature in prog.cfg_features) {
+            if (feature == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "debug") {
+        return value == "true";
+    }
+    if (key == "test") {
+        return value == "true";
+    }
+    return false;
+}
+
+fn cfg_attr_active(prog: ast.Program, attr: Text) -> bool {
+    if (!attr.starts_with("cfg:")) {
+        return true;
+    }
+    let rest = cfg_slice(attr, 4, attr.len());
+    for (piece in rest.split(",")) {
+        let item = cfg_trim(piece);
+        if (item == "") {
+            continue;
+        }
+        var eq: usize = item.len();
+        var i: usize = 0;
+        while (i < item.len()) {
+            if ((item.bytes().get(i) ?? 0) == 61) {
+                eq = i;
+                break;
+            }
+            i += 1;
+        }
+        if (eq >= item.len()) {
+            return false;
+        }
+        let key = cfg_trim(cfg_slice(item, 0, eq));
+        let value = cfg_trim(cfg_slice(item, eq + 1, item.len()));
+        if (!cfg_value_matches(prog, key, value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn attrs_cfg_active(prog: ast.Program, attrs: List[Text]) -> bool {
+    for (attr in attrs) {
+        if (!cfg_attr_active(prog, attr)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn active_foreign_fn(fds: List[ast.ForeignDecl], name: Text) -> bool {
+    for (fd in fds) {
+        for (decl in fd.fns) {
+            if (decl.name == name) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn filter_program_cfg(prog: ast.Program) -> ast.Program {
+    var modules: List[ast.Module] = List.new();
+    for (mod in prog.modules) {
+        if (!attrs_cfg_active(prog, mod.attrs)) {
+            continue;
+        }
+        var structs: List[ast.StructDecl] = List.new();
+        for (decl in mod.structs) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                structs.push(decl);
+            }
+        }
+        var enums: List[ast.EnumDecl] = List.new();
+        for (decl in mod.enums) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                enums.push(decl);
+            }
+        }
+        var consts: List[ast.ConstDecl] = List.new();
+        for (decl in mod.consts) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                consts.push(decl);
+            }
+        }
+        var statics: List[ast.ConstDecl] = List.new();
+        for (decl in mod.statics) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                statics.push(decl);
+            }
+        }
+        var aliases: List[ast.AliasDecl] = List.new();
+        for (decl in mod.aliases) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                aliases.push(decl);
+            }
+        }
+        var interfaces: List[ast.InterfaceDecl] = List.new();
+        for (decl in mod.interfaces) {
+            if (!attrs_cfg_active(prog, decl.attrs)) {
+                continue;
+            }
+            var methods: List[ast.FnDecl] = List.new();
+            for (method in decl.methods) {
+                if (attrs_cfg_active(prog, method.attrs)) {
+                    methods.push(method);
+                }
+            }
+            var ni = ast.new_interface(decl.name, decl.start, decl.end, decl.line, decl.col);
+            ni.type_params = decl.type_params;
+            ni.pub_visibility = decl.pub_visibility;
+            ni.attrs = decl.attrs;
+            ni.methods = methods;
+            interfaces.push(ni);
+        }
+        var impls: List[ast.ImplDecl] = List.new();
+        for (decl in mod.impls) {
+            if (!attrs_cfg_active(prog, decl.attrs)) {
+                continue;
+            }
+            var methods: List[ast.FnDecl] = List.new();
+            for (method in decl.methods) {
+                if (attrs_cfg_active(prog, method.attrs)) {
+                    methods.push(method);
+                }
+            }
+            var ni = ast.new_impl(decl.target, decl.interface_name, decl.start, decl.end, decl.line, decl.col);
+            ni.attrs = decl.attrs;
+            ni.methods = methods;
+            impls.push(ni);
+        }
+        var foreigns: List[ast.ForeignDecl] = List.new();
+        for (decl in mod.foreigns) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                foreigns.push(decl);
+            }
+        }
+        var fns: List[ast.FnDecl] = List.new();
+        for (decl in mod.fns) {
+            if (decl.is_foreign) {
+                if (active_foreign_fn(foreigns, decl.name)) {
+                    fns.push(decl);
+                }
+            } else if (attrs_cfg_active(prog, decl.attrs)) {
+                fns.push(decl);
+            }
+        }
+        var tests: List[ast.TestDecl] = List.new();
+        for (decl in mod.tests) {
+            if (attrs_cfg_active(prog, decl.attrs)) {
+                tests.push(decl);
+            }
+        }
+        var nm = ast.new_module(mod.name, mod.path);
+        nm.source = mod.source;
+        nm.attrs = mod.attrs;
+        nm.start = mod.start;
+        nm.imports = mod.imports;
+        nm.structs = structs;
+        nm.enums = enums;
+        nm.consts = consts;
+        nm.statics = statics;
+        nm.aliases = aliases;
+        nm.interfaces = interfaces;
+        nm.impls = impls;
+        nm.foreigns = foreigns;
+        nm.fns = fns;
+        nm.tests = tests;
+        modules.push(nm);
+    }
+    var out = prog;
+    out.modules = modules;
+    return out;
+}
+
+pub fn load_config(caps: Caps, entry: Text, stdlib: Text, manifest_opt: Text, runtime_opt: Text, target_opt: Text, features_text: Text, fast_math_opt: bool, ctx: inout diag.Ctx) -> ast.Program {
+    var manifest_file = manifest_opt;
+    if (manifest_file == "") {
+        manifest_file = manifest.find_for_entry(caps, entry);
+    }
+    var selected_target = "x86_64-unknown-linux-gnu";
+    if (target_opt != "") {
+        selected_target = target_opt;
+    }
+    var selected_runtime = "freestanding";
+    if (runtime_opt != "") {
+        selected_runtime = runtime_opt;
+    }
+    var policy_deny = "";
+    var require_least_authority = false;
+    var lock_hash = "";
+    var manifest_hash = "";
+    var package_name = "";
+    var package_version = "";
+    var features: List[Text] = List.new();
+    for (feature in features_text.split(",")) {
+        if (feature != "") {
+            features.push(feature);
+        }
+    }
+    var foreign_meta: List[Text] = List.new();
+    var deps: List[Text] = List.new();
+    if (manifest_file != "") {
+        match (manifest.load(caps, manifest_file)) {
+            Ok(mf) => {
+                manifest_hash = mf.manifest_hash.clone();
+                package_name = mf.name.clone();
+                package_version = mf.version.clone();
+                policy_deny = join_texts(mf.deny, ",");
+                require_least_authority = mf.require_least_authority;
+                for (requested in features) {
+                    if (!list_has_text_manifest(mf.features, requested)) {
+                        diag.error_fix(inout ctx, "E0805", f"feature `{requested}` is not declared in the manifest", manifest_file, 0, 1, 1, 1, "declare the feature in [features]", 0, 0, "");
+                    }
+                }
+                for (spec in mf.foreigns) {
+                    let dyn_text = if (spec.dynamic) { "true" } else { "false" };
+                    let opt_text = if (spec.optional) { "true" } else { "false" };
+                    foreign_meta.push(f"{spec.name}|{spec.lang}|{spec.runtime}|{spec.abi}|{spec.target}|{spec.trust}|{dyn_text}|{opt_text}|{spec.soname}|{join_texts(spec.link, ",")}|{join_texts(spec.symbols, ",")}|{join_texts(spec.sources, ",")}|{join_texts(spec.headers, ",")}|{join_texts(spec.include, ",")}");
+                }
+                match (manifest.resolve(caps, mf, true)) {
+                    Ok(res) => {
+                        lock_hash = res.lockfile_hash;
+                        var ri: usize = 1;
+                        while (ri < res.roots.len()) {
+                            deps.push(res.roots.get(ri) ?? "");
+                            ri += 1;
+                        }
+                    },
+                    Err(error) => {
+                        diag.error(inout ctx, error.code, error.message, manifest_file, 0, 1, 1, 1);
+                    },
+                }
+            },
+            Err(error) => {
+                diag.error(inout ctx, error.code, error.message, manifest_file, 0, 1, 1, 1);
+            },
+        }
+    }
+    if (manifest_file == "" && !features.is_empty()) {
+        for (requested in features) {
+            diag.error_fix(inout ctx, "E0805", f"feature `{requested}` is not declared because no manifest is present", entry, 0, 1, 1, 1, "declare the feature in a manifest", 0, 0, "");
+        }
+    }
     var root = path.dirname(entry);
     var expected = text.replace(path.stem(entry), "-", "_");
-    if (entry.ends_with(".ceru") && stdlib != "") {
-        expected = module_path_under(f"{stdlib}/src", entry);
+    if (entry.ends_with(".ceru")) {
+        let src_root = find_src_root(entry);
+        if (src_root != "") {
+            root = src_root;
+            expected = module_path_under(root, entry);
+        } else if (stdlib != "") {
+            expected = module_path_under(f"{stdlib}/src", entry);
+        }
     }
-    var file = entry;
+    var file = entry.clone();
     var directory = false;
     if (!entry.ends_with(".ceru")) {
         let main_src = f"{entry}/src/main.ceru";
@@ -169,12 +591,12 @@ pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.P
         var probe = "";
         match (caps.fs.read_text(main_src)) {
             Ok(_) => {
-                probe = main_src;
+                probe = main_src.clone();
             },
             Err(_) => {
                 match (caps.fs.read_text(main_alt)) {
                     Ok(_) => {
-                        probe = main_alt;
+                        probe = main_alt.clone();
                     },
                     Err(_) => {
                         probe = "";
@@ -184,30 +606,95 @@ pub fn load(caps: Caps, entry: Text, stdlib: Text, ctx: inout diag.Ctx) -> ast.P
         }
         if (probe == "") {
             directory = true;
-            root = f"{entry}/src";
+            root = entry.clone();
             expected = "";
             if (stdlib != "" && entry == stdlib) {
                 root = f"{stdlib}/src";
             }
         } else {
-            file = probe;
+            file = probe.clone();
             if (probe == main_src) {
                 root = f"{entry}/src";
             } else {
-                root = entry;
+                root = entry.clone();
             }
             expected = "main";
         }
     }
     var prog = ast.new_program(expected, stdlib);
-    var loader = Loader { prog: prog, root: root, stdlib: stdlib, active: List.new() };
+    var loader = Loader { prog: prog, root: root, stdlib: stdlib, deps: deps, active: List.new() };
     let loaded = if (directory) {
         load_directory(inout loader, caps, inout ctx, entry)
     } else {
         load_file(inout loader, caps, inout ctx, file, expected)
     };
     prog = loader.prog;
+    if (manifest_file != "") {
+        match (manifest.load(caps, manifest_file)) {
+            Ok(mf2) => {
+                var mi2: usize = 0;
+                while (mi2 < prog.modules.len()) {
+                    var mod2 = prog.modules.get(mi2) ?? ast.new_module("", "");
+                    var fi2: usize = 0;
+                    while (fi2 < mod2.foreigns.len()) {
+                        var fd2 = mod2.foreigns.get(fi2) ?? ast.new_foreign("", "", 0, 0, 0, 0);
+                        for (spec2 in mf2.foreigns) {
+                            if (spec2.name == fd2.name) {
+                                var links2: List[Text] = List.new();
+                                for (link in fd2.links) {
+                                    links2.push(link);
+                                }
+                                for (link in spec2.link) {
+                                    links2.push(link);
+                                }
+                                if (spec2.soname != "" && links2.is_empty()) {
+                                    links2.push(spec2.soname);
+                                }
+                                fd2.links = links2;
+                                mod2.foreigns.set(fi2, fd2);
+                            }
+                        }
+                        fi2 += 1;
+                    }
+                    prog.modules.set(mi2, mod2);
+                    mi2 += 1;
+                }
+            },
+            Err(_) => {
+            },
+        }
+    }
     prog.entry = loaded;
     prog.stdlib = stdlib;
-    return prog;
+    prog.target = selected_target;
+    prog.runtime_profile = selected_runtime;
+    var attr_fastmath = false;
+    var module_fastmath = false;
+    for (mod in prog.modules) {
+        for (attr in mod.attrs) {
+            if (attr == "fastmath" || attr.starts_with("fastmath:")) {
+                attr_fastmath = true;
+                module_fastmath = true;
+            }
+        }
+        for (decl in mod.fns) {
+            for (attr in decl.attrs) {
+                if (attr == "fastmath" || attr.starts_with("fastmath:")) {
+                    attr_fastmath = true;
+                }
+            }
+        }
+    }
+    prog.fast_math = fast_math_opt || attr_fastmath;
+    prog.fast_math_global = fast_math_opt || module_fastmath;
+    prog.manifest_path = manifest_file;
+    prog.manifest_hash = manifest_hash;
+    prog.lockfile_hash = lock_hash;
+    prog.package_name = package_name;
+    prog.package_version = package_version;
+    prog.policy_deny = policy_deny;
+    prog.require_least_authority = require_least_authority;
+    prog.cfg_features = features;
+    prog.foreign_meta = foreign_meta;
+    return filter_program_cfg(prog);
 }

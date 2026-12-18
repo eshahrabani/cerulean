@@ -54,33 +54,103 @@ pub fn round(x: f64) -> f64 {
     return ceil(x - 0.5);
 }
 
-pub fn sqrt(x: f64) -> f64
-  requires x >= 0.0
-{
-    if (x == 0.0) {
-        return 0.0;
+fn floor_div2(value: i64) -> i64 {
+    if (value >= 0) {
+        return value / 2;
     }
-    var mantissa = x;
-    var scale = 1.0;
-    while (mantissa >= 4.0) {
-        mantissa /= 4.0;
-        scale *= 2.0;
+    if ((value % 2) != 0) {
+        return value / 2 - 1;
     }
-    while (mantissa < 0.25) {
-        mantissa *= 4.0;
-        scale *= 0.5;
+    return value / 2;
+}
+
+fn sqrt_shift_bit(mantissa: u64, shift: u64, index: u64) -> u64 {
+    if (index < shift) {
+        return 0u64;
     }
-    var estimate = if (mantissa >= 1.0) {
-        mantissa
+    let bit = index - shift;
+    if (bit >= 64u64) {
+        return 0u64;
+    }
+    return (mantissa >> bit) & 1u64;
+}
+
+fn sqrt_from_bits(bits: u64) -> f64 {
+    let exp_field = (bits >> 52u64) & 2047u64;
+    let frac = bits & ((1u64 << 52u64) - 1u64);
+    if (exp_field == 2047u64) {
+        return f64.from_bits(bits);
+    }
+    var mantissa: u64 = frac;
+    var e_unbiased: i64 = 0;
+    if (exp_field == 0u64) {
+        var k: i64 = 51;
+        var found: u64 = 0u64;
+        while (k >= 0) {
+            let kk = k as? u64 ?? 0u64;
+            if (((frac >> kk) & 1u64) != 0u64) {
+                found = kk;
+                break;
+            }
+            k -= 1;
+        }
+        mantissa = frac << (52u64 - found);
+        e_unbiased = -1074 + (found as? i64 ?? 0i64);
     } else {
-        1.0
-    };
-    var iteration: usize = 0;
-    while (iteration < 32) {
-        estimate = (estimate + mantissa / estimate) / 2.0;
-        iteration += 1;
+        mantissa = (1u64 << 52u64) | frac;
+        e_unbiased = (exp_field as? i64 ?? 0i64) - 1023;
     }
-    return estimate * scale;
+    let e_r = floor_div2(e_unbiased);
+    let shift_i = e_unbiased + 52 - 2 * e_r;
+    let shift = shift_i as? u64 ?? 52u64;
+    var root: u64 = 0u64;
+    var rem: u64 = 0u64;
+    var pair_i: i64 = 52;
+    while (pair_i >= 0) {
+        let base = (pair_i * 2) as? u64 ?? 0u64;
+        let high_bit = sqrt_shift_bit(mantissa, shift, base + 1u64);
+        let low_bit = sqrt_shift_bit(mantissa, shift, base);
+        let pair = (high_bit << 1u64) | low_bit;
+        rem = (rem << 2u64) | pair;
+        root = root << 1u64;
+        let candidate = (root << 1u64) + 1u64;
+        if (rem >= candidate) {
+            rem = rem - candidate;
+            root = root + 1u64;
+        }
+        pair_i -= 1;
+    }
+    var q = root;
+    if (rem > root) {
+        q = q + 1u64;
+    }
+    var out_exp = e_r;
+    if (q >= (1u64 << 53u64)) {
+        q = q >> 1u64;
+        out_exp = out_exp + 1;
+    }
+    let biased = out_exp + 1023;
+    let result_bits = ((biased as? u64 ?? 0u64) << 52u64) | (q & ((1u64 << 52u64) - 1u64));
+    return f64.from_bits(result_bits);
+}
+
+pub fn sqrt(x: f64) -> f64 {
+    if (x != x) {
+        return x;
+    }
+    if (x == 0.0) {
+        return x;
+    }
+    if (x < 0.0) {
+        let zero = 0.0;
+        return zero / zero;
+    }
+    let bits = x.to_bits();
+    let exp_field = (bits >> 52u64) & 2047u64;
+    if (exp_field == 2047u64) {
+        return x;
+    }
+    return sqrt_from_bits(bits);
 }
 
 fn scale_pow2(value: f64, exponent: i64) -> f64 {
@@ -102,6 +172,20 @@ fn scale_pow2(value: f64, exponent: i64) -> f64 {
 }
 
 pub fn exp(x: f64) -> f64 {
+    if (x != x) {
+        return x;
+    }
+    if (x > 709.782712893384) {
+        let one = 1.0;
+        let zero = 0.0;
+        return one / zero;
+    }
+    if (x < -745.1332191019411) {
+        return 0.0;
+    }
+    if (x == 0.0) {
+        return 1.0;
+    }
     let parts = round(x / LN2);
     let exponent = match (parts as? i64) {
         Some(value) => value,
@@ -119,9 +203,22 @@ pub fn exp(x: f64) -> f64 {
     return scale_pow2(total, exponent);
 }
 
-pub fn log(x: f64) -> f64
-  requires x > 0.0
-{
+pub fn log(x: f64) -> f64 {
+    if (x != x) {
+        return x;
+    }
+    if (x < 0.0) {
+        let zero = 0.0;
+        return zero / zero;
+    }
+    if (x == 0.0) {
+        let one = 1.0;
+        let zero = 0.0;
+        return -one / zero;
+    }
+    if (x > 1.7976931348623157e308) {
+        return x;
+    }
     var mantissa = x;
     var exponent: i64 = 0;
     while (mantissa >= 2.0) {
@@ -146,6 +243,13 @@ pub fn log(x: f64) -> f64
 }
 
 fn reduce_angle(x: f64) -> f64 {
+    if (x != x) {
+        return x;
+    }
+    if (x > 1000000000000000.0 || x < -1000000000000000.0) {
+        let zero = 0.0;
+        return zero / zero;
+    }
     let turns_value = round(x / TAU);
     let turns = match (turns_value as? i64) {
         Some(value) => value,
@@ -213,7 +317,7 @@ pub fn tan(x: f64) -> f64 {
 
 pub fn atan(x: f64) -> f64 {
     if (x == 0.0) {
-        return 0.0;
+        return x;
     }
     if (x < 0.0) {
         return -atan(-x);
@@ -301,17 +405,23 @@ pub fn pow(x: f64, y: f64) -> f64 {
         None => {
         },
     }
+    if (x < 0.0) {
+        let zero = 0.0;
+        return zero / zero;
+    }
     if (y == 0.5) {
         return sqrt(x);
     }
     if (y == -0.5) {
         return 1.0 / sqrt(x);
     }
-    if (x < 0.0) {
-        return 0.0;
-    }
     if (x == 0.0) {
-        return 0.0;
+        if (y > 0.0) {
+            return 0.0;
+        }
+        let one = 1.0;
+        let zero = 0.0;
+        return one / zero;
     }
     return exp(y * log(x));
 }
@@ -326,6 +436,9 @@ pub fn hypot(x: f64, y: f64) -> f64 {
     }
     if (large == 0.0) {
         return 0.0;
+    }
+    if (large > 1.7976931348623157e308) {
+        return large;
     }
     let ratio = small / large;
     return large * sqrt(1.0 + ratio * ratio);
@@ -370,4 +483,31 @@ pub fn degrees(radians: f64) -> f64 {
 
 pub fn radians(degrees_value: f64) -> f64 {
     return degrees_value * PI / 180.0;
+}
+
+pub fn sinh(x: f64) -> f64 {
+    if (x == 0.0) {
+        return x;
+    }
+    let positive = exp(x);
+    return (positive - 1.0 / positive) / 2.0;
+}
+
+pub fn cosh(x: f64) -> f64 {
+    let positive = exp(abs_f64(x));
+    return (positive + 1.0 / positive) / 2.0;
+}
+
+pub fn tanh(x: f64) -> f64 {
+    if (x != x) {
+        return x;
+    }
+    if (x > 20.0) {
+        return 1.0;
+    }
+    if (x < -20.0) {
+        return -1.0;
+    }
+    let twice = exp(2.0 * x);
+    return (twice - 1.0) / (twice + 1.0);
 }
