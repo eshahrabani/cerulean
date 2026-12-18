@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Cerulean is the v0.1 specification of an agent-first systems programming language plus a self-hosted compiler under `bootstrap/` and the retained first-generation Python implementation under `legacy/compiler/`. The product of the specification is normative design text plus machine-readable contracts; the reference implementations are non-normative and declare their supported subsets. Read `README.md`, `bootstrap/README.md`, `legacy/compiler/README.md`, and `spec/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan.
+Cerulean is the v0.1 specification of an agent-first systems programming language plus a self-hosted compiler under `bootstrap/` and the retained first-generation Python implementation under `legacy/compiler/`. The product of the specification is normative design text plus machine-readable contracts; the reference implementations are non-normative and declare their supported subsets. Read `README.md`, `bootstrap/README.md`, `legacy/compiler/README.md`, `spec/README.md`, and `docs/ai/README.md` before editing. `docs/IMPLEMENTATION.md` is an informative build plan.
 
 ## Project Overview
 
@@ -44,14 +44,15 @@ Resolved self-hosted replacement deviations are recorded in `bootstrap/DEVIATION
 | `spec/` | Normative specification: chapters, grammar, schemas, catalog, conformance. |
 | `spec/diagnostics/` | Stable diagnostic code catalog and ranges. |
 | `spec/fixtures/` | Deterministic fixtures for normative JSON schemas. |
-| `docs/` | Informative design/implementation notes and canonical benchmark index. |
+| `docs/` | Informative design/implementation notes, canonical benchmark index, and `docs/ai/` agent documentation (cheat sheet, language/ownership/capabilities/contracts guides, cookbook, generated stdlib API, MCP guide). |
+| `mcp/` | Zero-dependency Python stdlib MCP stdio server (`server.py`) and stdlib API extractor (`stdlib_docs.py`) exposing docs, examples, diagnostics, and compiler tools to AI agents. |
 | `examples/` | Illustrative `.ceru` programs, kept canonical; not conformance fixtures. Includes `gui_studio/`, `vlc_cerulean/` (header/state self-tests, no codec decode), and `qwen4_infer/` (`std.raw` wrappers plus optional `foreign "c" cuda` block; no manifest). |
 | `stdlib/` | Cerulean source standard library (`stdlib/src/std/`, 27 modules), loaded for `std.*` imports; only foreign declarations are registry-backed `foreign "intrinsic"` blocks in `std.raw` and `std.platform` behind unsafe wrappers. |
 | `bootstrap/` | Self-hosted compiler written in Cerulean, fixpoint/install script, positive corpus, negative checker fixtures, resolved deviations (count 0) and replacement matrix. |
 | `legacy/` | Retained first-generation Python compiler, typed-AST interpreter and parity oracle, its CLI entry point, and historical test suite. |
 | `runtime/` | Checked-in C runtime, LLVM handle shim, and freestanding runtime. |
 | `benchmark/` | Native, comparative, compiler, and legacy reference-LLVM benchmark suites, runners, schemas, and results. |
-| `tests/` | Self-hosted acceptance tests, differential parity gate, spec-fixture checks, and four C-free gates. |
+| `tests/` | Self-hosted acceptance tests, differential parity gate, spec-fixture checks, four C-free gates, MCP protocol/tool tests (`test_mcp_server.py`), and documentation-program compilation/API-drift tests (`test_agent_docs.py`). |
 | `.idea/` | Local IDE state, gitignored. Do not edit or commit. |
 
 ## Development Commands
@@ -74,6 +75,8 @@ bootstrap/bootstrap.sh
 ./build/gui-studio --self-test
 ./ceru build examples/qwen4_infer --out build/qwen4_infer
 python3 -m unittest discover -s tests -v
+python3 -m unittest tests.test_mcp_server tests.test_agent_docs -v
+python3 mcp/server.py --print-stdlib-api > docs/ai/STDLIB_API.md
 python3 tests/parity/run_parity.py
 
 # Retained legacy compiler (typed-AST interpreter and parity reference)
@@ -133,6 +136,7 @@ python3 -m unittest tests.test_spec_fixtures -v
 - Function parameters are shared borrows by default; `inout` is exclusive; `take` moves. Views from `&place` are second-class and cannot escape.
 - Capabilities are values (`Caps`, `Fs`, `Net`, `Proc`, `Env`, `Clock`, `Rng`, `Spawn`, `Args`, `Stdin`, `Gpu`); safe code has no ambient authority over them except documented stdout/stderr, allocation, and panic.
 - Canonical form is `ceru fmt` output; formatting is deterministic and idempotent.
+- AI-agent docs under `docs/ai/` document the actual B0 compiler behavior; complete `cerulean` code blocks starting with a `module` declaration are compiled by `tests/test_agent_docs.py`. Regenerate `docs/ai/STDLIB_API.md` with `python3 mcp/server.py --print-stdlib-api > docs/ai/STDLIB_API.md` when public stdlib APIs change. The MCP server uses only the Python standard library and must keep stdout pure protocol JSON.
 
 ## Important Files
 
@@ -155,8 +159,11 @@ python3 -m unittest tests.test_spec_fixtures -v
 | `bootstrap/README.md` | B0 subset, bootstrap commands, backend coverage, memory/output bounds, tests; links `fixpoint.md`. |
 | `bootstrap/DEVIATIONS.md` | Resolved replacement deviations (count 0) and gap pointers. |
 | `bootstrap/fixpoint.md` | Recorded self-hosted fixpoint measurements (current module/function counts, ELF sizes, SHA-256). |
-| `docs/BENCHMARKS.md` | Canonical benchmark index, provenance, and reproduction caveats. |
-| `docs/IMPLEMENTATION.md` | Informative compiler blueprint, milestones, risks. |
+ | `docs/BENCHMARKS.md` | Canonical benchmark index, provenance, and reproduction caveats. |
+ | `docs/IMPLEMENTATION.md` | Informative compiler blueprint, milestones, risks. |
+ | `docs/ai/README.md` | Entry point for AI-agent docs and `docs/ai/` reading order. |
+ | `mcp/server.py` | Zero-dependency MCP stdio server (18 tools, resources, prompts) wrapping docs and compiler commands. |
+ | `mcp/stdlib_docs.py` | Extracts exact public stdlib API from `stdlib/src/std/` for docs and MCP. |
 
 ## Runtime/Tooling Preferences
 
@@ -168,7 +175,7 @@ python3 -m unittest tests.test_spec_fixtures -v
 
 ## Testing & QA
 
-The product gate is `python3 -m unittest discover -s tests -v`: 12 tests in `tests/test_selfhost.py` (self-hosted acceptance, static C-free ELF checks, and the four C-free gates) and 2 in `tests/test_spec_fixtures.py`, plus `python3 tests/parity/run_parity.py` (168-case differential parity against the legacy compiler). The parity corpus covers check 6, check_json 63, fmt_check 2, fmt_bytes 14, run 6, test 1, verify 6, cli 67, build 1, and patch_apply 2; it does not cover WASM, manifest/package commands, agent RPC, or execution of Rust/asm/inline asm. `tests/parity/run_parity.py` and `tests/test_selfhost.py` require the installed `build/selfhost/ceru-self`; run `bootstrap/bootstrap.sh` first. `bootstrap/tests/` holds 40 `err_*.ceru` negative fixtures and 10 `ok_*.ceru` positive programs.
+The product gate is `python3 -m unittest discover -s tests -v`: 12 tests in `tests/test_selfhost.py` (self-hosted acceptance, static C-free ELF checks, and the four C-free gates), 2 in `tests/test_spec_fixtures.py`, 11 in `tests/test_mcp_server.py` (MCP protocol, resources, prompts, and compiler tools), and 7 in `tests/test_agent_docs.py` (compiles every complete program embedded in `docs/ai/`, runs embedded test/property programs, validates links/no local paths, and checks `STDLIB_API.md` freshness), plus `python3 tests/parity/run_parity.py` (168-case differential parity against the legacy compiler). The parity corpus covers check 6, check_json 63, fmt_check 2, fmt_bytes 14, run 6, test 1, verify 6, cli 67, build 1, and patch_apply 2; it does not cover WASM, manifest/package commands, agent RPC, or execution of Rust/asm/inline asm. `tests/parity/run_parity.py` and `tests/test_selfhost.py` require the installed `build/selfhost/ceru-self`; run `bootstrap/bootstrap.sh` first. `bootstrap/tests/` holds 40 `err_*.ceru` negative fixtures and 10 `ok_*.ceru` positive programs.
 
 The retained legacy suite runs with `python3 -m unittest discover -s legacy/compiler/tests -v` (23 test modules; bootstrap tests can be skipped with `CERULEAN_SKIP_BOOTSTRAP=1`). It covers the legacy lexer/parser/formatter, checker, ownership, contracts/capabilities, interpreter, C/C++/WASM builds, ten-language process interop, manifest/lockfile resolution, contract proving, native parallel execution, benchmark report schemas, stdlib, media/GUI apps, and trust tooling. Its implementation limits include 10 agent methods (no `checkpoint`/`restore`), no `Drop` execution or full field-granular move tracking, no Rust/assembly foreign execution, inline asm checked but not executed, and no enforcement of the newest intrinsic/ABI/numeric rules. Some legacy GUI/host-library checks skip when their historical prerequisites are absent.
 

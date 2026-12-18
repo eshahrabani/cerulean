@@ -117,8 +117,26 @@ Poor fits today:
 | Language designer / reviewer | [`spec/00-scope-and-claims.md`](spec/00-scope-and-claims.md), [`spec/01-evidence.md`](spec/01-evidence.md), [`spec/02-principles.md`](spec/02-principles.md) |
 | Parser / tooling implementer | [`spec/grammar.ebnf`](spec/grammar.ebnf), [`spec/04-lexical-and-syntax.md`](spec/04-lexical-and-syntax.md), [`spec/diagnostics.schema.json`](spec/diagnostics.schema.json) |
 | Runtime / FFI implementer | [`spec/06-ownership.md`](spec/06-ownership.md), [`spec/10-foreign-and-asm.md`](spec/10-foreign-and-asm.md), [`spec/appendix-d-abi-and-runtime.md`](spec/appendix-d-abi-and-runtime.md) |
-| Agent-integration implementer | [`spec/11-agent-interface.md`](spec/11-agent-interface.md), [`spec/18-agent-trust.md`](spec/18-agent-trust.md), [`spec/diagnostics/catalog.md`](spec/diagnostics/catalog.md) |
+| Agent-integration implementer | [`spec/11-agent-interface.md`](spec/11-agent-interface.md), [`spec/18-agent-trust.md`](spec/18-agent-trust.md), [`spec/diagnostics/catalog.md`](spec/diagnostics/catalog.md), [`mcp/README.md`](mcp/README.md) |
+| AI agent writing Cerulean (no prior Cerulean training) | [`docs/ai/CHEATSHEET.md`](docs/ai/CHEATSHEET.md), [`docs/ai/README.md`](docs/ai/README.md), then the MCP server in [`mcp/server.py`](mcp/server.py) and [`docs/ai/MCP.md`](docs/ai/MCP.md) |
 | Evaluator | [`spec/13-evaluation.md`](spec/13-evaluation.md), [`benchmark/README.md`](benchmark/README.md) |
+
+## AI agent documentation and MCP server
+
+`docs/ai/` is a complete onboarding and working manual for AI agents with no
+Cerulean training: a one-page cheat sheet, quickstart, full language reference,
+ownership, capabilities, contracts, curated and generated standard-library API
+references, compiler-checked cookbook, diagnostics repair guide, expert
+workflow, and a drop-in system prompt. `mcp/server.py` is a zero-dependency MCP
+stdio server exposing those docs, the standard library, examples, diagnostics,
+and compiler tools (`check`, `format`, `run`, `test`, `verify`, `fix`, `explain`,
+`context`, `capabilities`, `impact`, `audit`, `doc`, `intrinsics`, `doctor`).
+
+```bash
+python3 mcp/server.py                      # MCP stdio server; see docs/ai/MCP.md
+python3 mcp/server.py --print-stdlib-api > docs/ai/STDLIB_API.md
+python3 -m unittest tests.test_mcp_server tests.test_agent_docs -v
+```
 
 ## Repository layout
 
@@ -137,7 +155,12 @@ Poor fits today:
 │   └── fixtures/                 schema and diagnostic fixtures
 ├── docs/
 │   ├── IMPLEMENTATION.md         informative compiler/toolchain plan
-│   └── BENCHMARKS.md             canonical benchmark index and provenance
+│   ├── BENCHMARKS.md             canonical benchmark index and provenance
+│   └── ai/                       AI-agent guide, cheat sheet, cookbook, stdlib API, MCP guide
+├── mcp/
+│   ├── server.py                 zero-dependency MCP stdio server for docs + compiler tools
+│   ├── stdlib_docs.py            stdlib public-API extractor
+│   └── README.md                 MCP quick start and client configuration
 ├── examples/                     illustrative Cerulean programs and source-first apps
 │   ├── gui_studio/               software-rendered dashboard and PNG export
 │   ├── vlc_cerulean/             software media cockpit and PNG screenshots
