@@ -1,9 +1,9 @@
 module vlc_main;
 
+import std.gui;
 import vlc_app;
 import vlc_canvas;
 import vlc_model;
-import vlc_x11;
 
 fn has_flag(values: [Text], flag: Text) -> bool {
     for (value in values) {
@@ -65,21 +65,6 @@ fn number_argument(caps: Caps, flag: Text, fallback: i64) -> i64 {
     };
 }
 
-fn i64_to_f64(value: i64) -> f64 {
-    return unsafe "window coordinate is finite" {
-        value as! f64
-    };
-}
-
-fn i64_to_usize(value: i64) -> usize {
-    if (value < 0) {
-        return 0;
-    }
-    return unsafe "window dimension is nonnegative" {
-        value as! usize
-    };
-}
-
 fn nanos_to_ms(value: i64) -> i64 {
     if (value <= 0) {
         return 0;
@@ -87,17 +72,15 @@ fn nanos_to_ms(value: i64) -> i64 {
     return value / 1000000;
 }
 
-fn drag_zone(x: i64, y: i64) -> i64 {
-    if (y >= 620 && y <= 655 && x >= 292 && x <= 1112) {
-        return 1;
-    }
-    if (y >= 608 && y <= 656 && x >= 1100 && x <= 1240) {
-        return 2;
-    }
-    return 0;
-}
-
 fn run_headless(state: inout vlc_model.AppState, caps: Caps, screenshot: Text, frame_limit: i64) -> bool {
+    let handle = gui.init("Cerulean VLC", 1280, 800);
+    if (handle == 0u64) {
+        print("vlc: cannot create headless framebuffer");
+        return false;
+    }
+    gui.set_viewport(handle, 1280.0, 800.0);
+    let _ = gui.load_default_font(caps.fs, handle);
+    var surface = vlc_canvas.from_handle(handle);
     let opened = vlc_model.open_current(inout state, caps.fs);
     let total = if (frame_limit > 0) {
         frame_limit
@@ -107,10 +90,9 @@ fn run_headless(state: inout vlc_model.AppState, caps: Caps, screenshot: Text, f
     var frame: i64 = 0;
     while (frame < total) {
         vlc_model.refresh(inout state);
-        var surface = vlc_canvas.new_canvas(1280, 800, 0x070b14ffu32);
         vlc_app.draw(inout surface, state);
         if (frame + 1 >= total) {
-            let saved = vlc_canvas.save_png(caps.fs, screenshot, surface);
+            let saved = gui.save_screenshot(caps.fs, screenshot, handle);
             print(f"vlc: screenshot {screenshot} saved={saved}");
         }
         frame += 1;
@@ -118,27 +100,26 @@ fn run_headless(state: inout vlc_model.AppState, caps: Caps, screenshot: Text, f
     if (!opened) {
         print(f"vlc: {vlc_model.state_label(state)}");
     }
+    gui.close(handle);
     vlc_model.close(inout state);
     print("Cerulean VLC closed cleanly");
     return true;
 }
 
 fn run_gui(caps: Caps, state: inout vlc_model.AppState) -> bool {
-    var window = match (vlc_x11.open(caps.net, caps.fs, caps.env, "Cerulean VLC", 1280, 800)) {
+    let handle = match (gui.open(caps.net, caps.env, "Cerulean VLC", 1280, 800)) {
         Ok(value) => value,
-        Err(message) => {
-            print(f"vlc: {message}");
+        Err(error) => {
+            print(f"vlc: {error.message}");
             return false;
         },
     };
+    gui.set_viewport(handle, 1280.0, 800.0);
+    gui.set_min_size(handle, 1280, 800);
+    let _ = gui.load_default_font(caps.fs, handle);
+    var surface = vlc_canvas.from_handle(handle);
     vlc_model.open_current(inout state, caps.fs);
-    var surface = vlc_canvas.new_canvas(i64_to_usize(window.width), i64_to_usize(window.height), 0x070b14ffu32);
     vlc_app.draw(inout surface, state);
-    if (!vlc_x11.present(inout window, surface)) {
-        print("vlc: X11 frame presentation failed");
-        vlc_x11.close(inout window);
-        return false;
-    }
     var running = true;
     var dirty = false;
     var drag_mode: i64 = 0;
@@ -150,45 +131,46 @@ fn run_gui(caps: Caps, state: inout vlc_model.AppState) -> bool {
     var last_tick = last_draw;
     var pending_ms: i64 = 0;
     while (running) {
-        let event = vlc_x11.poll_event(inout window);
-        if (event.kind == vlc_x11.EV_CLOSE) {
+        let events = gui.poll(handle);
+        if ((events & gui.EVENT_CLOSE) != 0u64) {
             running = false;
-        } else if (event.kind == vlc_x11.EV_KEY) {
-            if (vlc_app.key(inout state, event.key, caps.fs)) {
-                running = false;
-            }
-            dirty = true;
-        } else if (event.kind == vlc_x11.EV_BUTTON_DOWN) {
-            if (event.button == 1) {
-                drag_mode = drag_zone(event.x, event.y);
-                vlc_app.click(inout state, i64_to_f64(event.x), i64_to_f64(event.y), caps.fs);
+        }
+        if ((events & gui.EVENT_KEY) != 0u64) {
+            loop {
+                let key = gui.take_key(handle);
+                if (key == 0u32) {
+                    break;
+                }
+                if (vlc_app.key(inout state, key, caps.fs)) {
+                    running = false;
+                }
                 dirty = true;
             }
-        } else if (event.kind == vlc_x11.EV_BUTTON_UP) {
+        }
+        if ((events & gui.EVENT_PRESS) != 0u64) {
+            let lx = gui.click_x(handle);
+            let ly = gui.click_y(handle);
+            drag_mode = vlc_app.drag_zone(lx, ly);
+            vlc_app.click(inout state, lx, ly, caps.fs);
+            dirty = true;
+        }
+        if ((events & gui.EVENT_RELEASE) != 0u64) {
             drag_mode = 0;
-        } else if (event.kind == vlc_x11.EV_MOTION) {
-            if (drag_mode != 0) {
-                vlc_app.click(inout state, i64_to_f64(event.x), i64_to_f64(event.y), caps.fs);
-                dirty = true;
-            }
-        } else if (event.kind == vlc_x11.EV_EXPOSE) {
+        }
+        if ((events & gui.EVENT_MOVE) != 0u64 && drag_mode != 0) {
+            let lx = gui.mouse_x(handle);
+            vlc_app.drag(inout state, drag_mode, lx);
             dirty = true;
-        } else if (event.kind == vlc_x11.EV_RESIZE) {
-            if (event.width > 0 && event.height > 0 && event.width * event.height <= 4000000) {
-                surface = vlc_canvas.new_canvas(i64_to_usize(event.width), i64_to_usize(event.height), 0x070b14ffu32);
-                dirty = true;
-            }
+        }
+        if ((events & (gui.EVENT_RESIZE | gui.EVENT_REDRAW)) != 0u64) {
+            dirty = true;
         }
         if (running) {
             if (state.fullscreen != fullscreen_shown) {
                 let target = state.fullscreen;
-                if (vlc_x11.set_fullscreen(inout window, target)) {
-                    fullscreen_shown = target;
-                    dirty = true;
-                } else {
-                    state.fullscreen = fullscreen_shown;
-                    print("vlc: fullscreen unavailable at this display size");
-                }
+                gui.set_fullscreen(handle, target);
+                fullscreen_shown = target;
+                dirty = true;
             }
             let instant = caps.clock.now();
             let now = unsafe "monotonic clock fits signed nanoseconds" {
@@ -208,16 +190,13 @@ fn run_gui(caps: Caps, state: inout vlc_model.AppState) -> bool {
             }
             if (dirty) {
                 vlc_app.draw(inout surface, state);
-                if (!vlc_x11.present(inout window, surface)) {
-                    print("vlc: X11 frame presentation failed");
-                    running = false;
-                }
                 dirty = false;
                 last_draw = now;
             }
+            gui.wait(8);
         }
     }
-    vlc_x11.close(inout window);
+    gui.close(handle);
     vlc_model.close(inout state);
     print("Cerulean VLC closed cleanly");
     return true;

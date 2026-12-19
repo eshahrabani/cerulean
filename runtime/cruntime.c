@@ -19,6 +19,9 @@ static void cr_pool_init(void);
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/time.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
 #include <sys/types.h>
 #include <netdb.h>
 #include <arpa/inet.h>
@@ -2676,6 +2679,153 @@ int64_t platform_host_write(int64_t fd, int64_t addr, int64_t count) {
         total += (size_t)n;
     }
     return (int64_t)total;
+}
+
+void platform_host_store_u64(int64_t addr, int64_t value) {
+    uint64_t v = (uint64_t)value;
+    memcpy((void *)(uintptr_t)addr, &v, 8);
+}
+
+int64_t platform_host_load_u64(int64_t addr) {
+    uint64_t v = 0;
+    memcpy(&v, (const void *)(uintptr_t)addr, 8);
+    return (int64_t)v;
+}
+
+void platform_host_store_f64(int64_t addr, double value) {
+    memcpy((void *)(uintptr_t)addr, &value, 8);
+}
+
+double platform_host_load_f64(int64_t addr) {
+    double value = 0.0;
+    memcpy(&value, (const void *)(uintptr_t)addr, 8);
+    return value;
+}
+
+void platform_host_fill_u32(int64_t addr, int64_t count, int64_t value) {
+    uint32_t *dst = (uint32_t *)(uintptr_t)addr;
+    uint32_t v = (uint32_t)value;
+    for (int64_t i = 0; i < count; i++) dst[i] = v;
+}
+
+int64_t platform_host_send_fd(int64_t fd, int64_t addr, int64_t count, int64_t pass_fd) {
+    if (count <= 0) return 0;
+    struct iovec iov;
+    iov.iov_base = (void *)(uintptr_t)addr;
+    iov.iov_len = (size_t)count;
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    union {
+        struct cmsghdr align;
+        unsigned char buf[CMSG_SPACE(sizeof(int))];
+    } control;
+    memset(&control, 0, sizeof(control));
+    if (pass_fd >= 0) {
+        msg.msg_control = control.buf;
+        msg.msg_controllen = sizeof(control.buf);
+        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+        int descriptor = (int)pass_fd;
+        memcpy(CMSG_DATA(cmsg), &descriptor, sizeof(int));
+    }
+    ssize_t n;
+    do {
+        n = sendmsg((int)fd, &msg, MSG_NOSIGNAL);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return -(int64_t)errno;
+    return (int64_t)n;
+}
+
+int64_t platform_host_recv_fd(int64_t fd, int64_t addr, int64_t count, int64_t fd_out_addr) {
+    if (fd_out_addr) *(int64_t *)(uintptr_t)fd_out_addr = -1;
+    struct iovec iov;
+    iov.iov_base = (void *)(uintptr_t)addr;
+    iov.iov_len = (size_t)count;
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    union {
+        struct cmsghdr align;
+        unsigned char buf[128];
+    } control;
+    memset(&control, 0, sizeof(control));
+    msg.msg_control = control.buf;
+    msg.msg_controllen = sizeof(control.buf);
+    ssize_t n;
+    do {
+        n = recvmsg((int)fd, &msg, MSG_CMSG_CLOEXEC);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return -(int64_t)errno;
+    if (fd_out_addr && msg.msg_controllen >= sizeof(struct cmsghdr)) {
+        for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+            if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
+                size_t payload = cmsg->cmsg_len - CMSG_LEN(0);
+                size_t nfds = payload / sizeof(int);
+                if (nfds > 0) {
+                    int received[8];
+                    if (nfds > 8) nfds = 8;
+                    memcpy(received, CMSG_DATA(cmsg), nfds * sizeof(int));
+                    *(int64_t *)(uintptr_t)fd_out_addr = (int64_t)received[0];
+                    for (size_t i = 1; i < nfds; i++) close(received[i]);
+                    break;
+                }
+            }
+        }
+    }
+    return (int64_t)n;
+}
+
+int64_t platform_host_memfd(int64_t size) {
+    if (size <= 0) return -(int64_t)EINVAL;
+    const char *name = "cerulean-shm";
+    long result;
+    __asm__ volatile("syscall"
+                     : "=a"(result)
+                     : "a"(319L), "D"(name), "S"(1L)
+                     : "rcx", "r11", "memory");
+    if (result < 0) return (int64_t)result;
+    int fd = (int)result;
+    if (ftruncate(fd, (off_t)size) != 0) {
+        int saved = errno;
+        close(fd);
+        return -(int64_t)saved;
+    }
+    return (int64_t)fd;
+}
+
+int64_t platform_host_mmap(int64_t fd, int64_t length) {
+    if (length <= 0) return -(int64_t)EINVAL;
+    void *mapped = mmap(NULL, (size_t)length, PROT_READ | PROT_WRITE, MAP_SHARED, (int)fd, 0);
+    if (mapped == MAP_FAILED) return -(int64_t)errno;
+    return (int64_t)(intptr_t)mapped;
+}
+
+void platform_host_munmap(int64_t addr, int64_t length) {
+    if (addr && length > 0) munmap((void *)(uintptr_t)addr, (size_t)length);
+}
+
+void platform_host_close(int64_t fd) {
+    if (fd >= 0) close((int)fd);
+}
+
+int64_t platform_host_set_nonblocking(int64_t fd) {
+    int flags = fcntl((int)fd, F_GETFL, 0);
+    if (flags < 0) return -(int64_t)errno;
+    if (fcntl((int)fd, F_SETFL, flags | O_NONBLOCK) < 0) return -(int64_t)errno;
+    return 0;
+}
+
+void platform_host_sleep_ms(int64_t milliseconds) {
+    if (milliseconds <= 0) return;
+    struct timespec ts;
+    ts.tv_sec = (time_t)(milliseconds / 1000);
+    ts.tv_nsec = (long)((milliseconds % 1000) * 1000000);
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
 }
 
 static CrValue net_connect_value(const char *address) {

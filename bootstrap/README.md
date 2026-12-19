@@ -95,8 +95,8 @@ stage2 == stage3 (byte-identical ELF fixpoint evidence)
 No C source or C runtime participates in stages 1–3. The script verifies the
 stage2/stage3 binary fixpoint, rejects `stage2.c`/`stage3.c`, and uses stage 3
 to compile and run the feature fixture and negative checker fixtures. The
-recorded fixpoint is 26 modules and 1,934 functions; identical stage 1/2/3
-static ELFs are 4,782,944 bytes (SHA-256 `2578d932…`). See
+recorded fixpoint is 26 modules and 1,935 functions; identical stage 1/2/3
+static ELFs are 4,788,056 bytes (SHA-256 `8024f4aa…`). See
 [`fixpoint.md`](fixpoint.md) for the canonical measurements and reproduction.
 
 ## Commands

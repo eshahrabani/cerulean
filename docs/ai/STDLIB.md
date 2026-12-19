@@ -47,7 +47,7 @@ name. This page is the task-oriented map.
 | `std.sys` | Capability-aware wrappers for sys services |
 | `std.raw` | Low-level intrinsic wrappers (unsafe; avoid in app code) |
 | `std.platform` | Declared intrinsic signatures for target profiles (unsafe boundary) |
-| `std.gui` | Pure software raster `Canvas`, drawing, PNG writer, headless handles |
+| `std.gui` | Raster `Canvas`, decorated Wayland windows, drawing, input events, viewport scaling, TrueType fonts, PNG writer |
 | `std.media` | Pure container header inspection and deterministic playback model |
 
 ## Core, text, collections, sort, path, encoding
@@ -274,18 +274,36 @@ fn main(caps: Caps) -> Result[(), dyn Error] {
 
 - `std.testing`: `assert_true`, `assert_false`, `assert_eq_i64`,
   `assert_eq_text`, `assert_ne_i64`.
-- `std.gui`: pure software raster. `Canvas { width, height, pixels: List[u32] }`;
-  `new_canvas(width, height, background)`, `clear(inout c, color)`,
+- `std.gui`: software raster and native Wayland windows in one module.
+  `Canvas { width, height, pixels: List[u32] }`; `new_canvas`, `clear`,
   `canvas_rect`, `canvas_round_rect`, `canvas_line`, `canvas_circle`,
-  `canvas_text`, `canvas_text_center`, `save_png(fs, path, c) -> bool`,
-  `crop_png`; headless handle API (`init`, `poll`, `should_close`, `begin`,
-  `end`, `rect`, `image`, `round_rect`, `circle`, `line`, `text`,
-  `text_center`, `width`, `height`, `mouse_x/y`, `mouse_down`, `take_key`,
-  `scroll_y`, `click_x/y`, `wait`, `set_title`, `request_close`, `present`,
-  `screenshot`, `screenshot_to`). `EVENT_*` constants are `u64`. The `std.gui`
-  surface needs no display server or native toolkit and its headless CLI apps
-  do not read live input; applications such as `examples/vlc_cerulean/` can
-  layer their own native window protocol over `std.platform` and `Net`.
+  `canvas_text`, `canvas_text_center`, `save_png(fs, path, c) -> bool`, and
+  `crop_png` render or export offscreen software canvases. Window handles come
+  from `init(title, width, height)` (software framebuffer) or
+  `open(net, env, title, width, height) -> Result[u64, GuiError]` (live Wayland
+  xdg-shell window with wl_shm buffers, pointer/keyboard input, and a software
+  cursor). Both support `poll`, `should_close`, `begin`, `end`, `rect`,
+  `image`, `round_rect`, `circle`, `line`, `text`, `text_center`, `width`,
+  `height`, `set_viewport(logical_width, logical_height)`, `mouse_x/y`,
+  `mouse_down`, `take_key`, `scroll_y`, `click_x/y`, `wait`, `set_title`,
+  `set_min_size`, `set_maximized`, `set_fullscreen`, `request_close`, `close`,
+  `present`, and `save_screenshot(fs, path, handle)`. Wayland windows also
+  provide a client-side titlebar with minimize, maximize, and close controls;
+  dragging the titlebar moves the window, edge presses call
+  `begin_resize(handle, edges)` internally, and `begin_move`, `minimize`, and
+  `is_maximized` are exposed for custom chrome. `preferred_buffer_scale` is
+  honored for HiDPI output. `load_font(fs, handle, path) -> bool` loads a
+  TrueType `.ttf` font (`glyf` outlines rasterized with antialiasing, including
+  composite glyphs); `load_default_font(fs, handle) -> bool` tries DejaVu Sans,
+  Liberation Sans, Lato, Ubuntu, FreeSans, Noto Sans, and Arial. Without a
+  loaded font, window text uses the built-in 5×7 bitmap font. `set_viewport`
+  scales drawing and pointer coordinates uniformly with letterboxing, so apps
+  can lay out in logical units and resize live. `EVENT_*` constants are `u64`
+  (`EVENT_RESIZE` for size changes, `EVENT_REDRAW` for titlebar/hover/title
+  repaint requests). Headless use needs no display server; Wayland mode
+  requires `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` and uses only `std.platform`
+  host-memory/descriptor primitives plus the `Net` and `Env` capabilities.
+  `examples/vlc_cerulean/` is the full Wayland application example.
 - `std.media`: software media model, not a codec. `Media`, `MediaError`,
   `STATE_*` constants; `load_text(path, content, width, height, headless)`,
   `load(fs, path, width, height, headless)`,

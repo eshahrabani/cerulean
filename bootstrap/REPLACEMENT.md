@@ -42,9 +42,9 @@ replacement deviations in [`DEVIATIONS.md`](DEVIATIONS.md) (count 0).
 - The Python implementation under `legacy/` is retained as the
   first-generation compiler, optional stage-0 seed, and differential parity
   oracle (`python3 legacy/ceru ...`).
-- The bootstrap fixpoint is 26 modules and 1,934 functions; stages 1, 2, and 3
-  are byte-identical 4,782,944-byte static x86-64 Linux ELFs with SHA-256
-  `2578d932873c1ae3296388c056e313108c8e73e1205c35394c738bbed5ae3107`.
+- The bootstrap fixpoint is 26 modules and 1,935 functions; stages 1, 2, and 3
+  are byte-identical 4,788,056-byte static x86-64 Linux ELFs with SHA-256
+  `8024f4aa88d5b2d9413d6397cbaac68b0258ef1e6b4ae47c381b91a9ed437b5f`.
   `bootstrap/bootstrap.sh` asserts stage2 == stage3 and rejects `stage2.c` /
   `stage3.c`; the checked-in stage1/stage2/stage3 artifacts also compare
   equal. See [`fixpoint.md`](fixpoint.md).

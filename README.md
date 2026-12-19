@@ -163,7 +163,7 @@ python3 -m unittest tests.test_mcp_server tests.test_agent_docs -v
 │   └── README.md                 MCP quick start and client configuration
 ├── examples/                     illustrative Cerulean programs and source-first apps
 │   ├── gui_studio/               software-rendered dashboard and PNG export
-│   ├── vlc_cerulean/             native X11 media cockpit and PNG screenshots
+│   ├── vlc_cerulean/             native Wayland media cockpit and PNG screenshots
 │   └── qwen4_infer/              GGUF/Qwen4 inference engine with optional CUDA path
 ├── stdlib/src/std/               Cerulean source standard library (`std.*`; registry-backed intrinsic declarations in `std.raw` and `std.platform`)
 ├── bootstrap/                    self-hosted compiler written in Cerulean
@@ -287,10 +287,11 @@ python3 -m unittest discover -s legacy/compiler/tests -v
   blocks behind unsafe wrappers. It covers core utilities, math, text,
   collections, sorting, encoding, paths, IO/FS, time, randomness,
   environment/args, processes, networking/HTTP, JSON, logging, testing,
-  interop, SIMD/GPU/sys/platform wrappers, a pure software media model, and a
-  pure software GUI canvas/PNG writer.
+  interop, SIMD/GPU/sys/platform wrappers, a pure software media model, a
+  software raster canvas, a decorated HiDPI Wayland window backend with
+  anti-aliased TrueType font support, and an RGB PNG writer.
 - The checked-in applications under `examples/` are `gui_studio/` (software
-  dashboard), `vlc_cerulean/` (pure Cerulean native X11 media cockpit with live
+  dashboard), `vlc_cerulean/` (pure Cerulean native Wayland media cockpit with live
   input, playback-model checks, header/state self-tests, and headless PNG
   screenshots; no codec decode), and `qwen4_infer/` (GGUF/Qwen4 inference
   engine with `std.raw` wrappers, an optional `foreign "c" cuda` block linked

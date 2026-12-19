@@ -144,7 +144,7 @@ fn draw_topbar(c: inout gui_canvas.Canvas, state: model.AppState, width: f64) {
     let accent = model.theme_accent(state);
     gui_canvas.rect(inout c, 236.0, 0.0, width - 236.0, 72.0, surface);
     gui_canvas.line(inout c, 236.0, 72.0, width, 72.0, border);
-    gui_canvas.round_rect(inout c, 260.0, 18.0, 360.0, 36.0, model.theme_surface_alt(state));
+    gui_canvas.round_rect(inout c, 260.0, 18.0, 400.0, 36.0, model.theme_surface_alt(state));
     let search_color = if (state.search.is_empty()) {
         muted
     } else {
@@ -513,7 +513,7 @@ fn draw_palette(c: inout gui_canvas.Canvas, state: model.AppState, width: f64, h
     gui_canvas.text(inout c, px + 292.0, py + 114.0, 10.0, muted, "ACTIONS");
     gui_canvas.text(inout c, px + 292.0, py + 138.0, 12.0, accent, "  Toggle theme");
     gui_canvas.text(inout c, px + 292.0, py + 162.0, 12.0, text, "  Run verification");
-    gui_canvas.text(inout c, px + 292.0, py + 186.0, 12.0, text, "  Open build certificate");
+    gui_canvas.text(inout c, px + 292.0, py + 186.0, 12.0, text, "  Build certificate");
     gui_canvas.text(inout c, px + 22.0, py + 254.0, 10.0, muted, "Esc closes  /  Enter accepts");
 }
 

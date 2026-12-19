@@ -4039,9 +4039,22 @@ fn cgen_raw_intrinsic_expr(g: inout Emitter, mod: ast.Module, prog: ast.Program,
         if (method == "platform_host_load_u8") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_load_u8(cr_to_i64(_a0))); }})"; }
         if (method == "platform_host_store_u32") { return f"({{ {decls} platform_host_store_u32(cr_to_i64(_a0), cr_to_i64(_a1)); cr_unit(); }})"; }
         if (method == "platform_host_load_u32") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_load_u32(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_store_u64") { return f"({{ {decls} platform_host_store_u64(cr_to_i64(_a0), cr_to_i64(_a1)); cr_unit(); }})"; }
+        if (method == "platform_host_load_u64") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_load_u64(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_store_f64") { return f"({{ {decls} platform_host_store_f64(cr_to_i64(_a0), cr_to_f64(_a1)); cr_unit(); }})"; }
+        if (method == "platform_host_load_f64") { return f"({{ {decls} cr_from_f64(platform_host_load_f64(cr_to_i64(_a0))); }})"; }
         if (method == "platform_host_read") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_read(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2))); }})"; }
         if (method == "platform_host_write") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_write(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2))); }})"; }
         if (method == "platform_host_conn_fd") { return f"({{ {decls} cr_from_i64((int64_t)cr_to_i64(cr_field(_a0, \"fd\"))); }})"; }
+        if (method == "platform_host_fill_u32") { return f"({{ {decls} platform_host_fill_u32(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2)); cr_unit(); }})"; }
+        if (method == "platform_host_send_fd") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_send_fd(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2), cr_to_i64(_a3))); }})"; }
+        if (method == "platform_host_recv_fd") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_recv_fd(cr_to_i64(_a0), cr_to_i64(_a1), cr_to_i64(_a2), cr_to_i64(_a3))); }})"; }
+        if (method == "platform_host_memfd") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_memfd(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_mmap") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_mmap(cr_to_i64(_a0), cr_to_i64(_a1))); }})"; }
+        if (method == "platform_host_munmap") { return f"({{ {decls} platform_host_munmap(cr_to_i64(_a0), cr_to_i64(_a1)); cr_unit(); }})"; }
+        if (method == "platform_host_close") { return f"({{ {decls} platform_host_close(cr_to_i64(_a0)); cr_unit(); }})"; }
+        if (method == "platform_host_set_nonblocking") { return f"({{ {decls} cr_from_i64((int64_t)platform_host_set_nonblocking(cr_to_i64(_a0))); }})"; }
+        if (method == "platform_host_sleep_ms") { return f"({{ {decls} platform_host_sleep_ms(cr_to_i64(_a0)); cr_unit(); }})"; }
         if (method == "load_u8") { return f"({{ {decls} cr_from_u64((uint64_t)(*(const uint8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
         if (method == "load_i8") { return f"({{ {decls} cr_from_i64((int64_t)(*(const int8_t *)(uintptr_t)cr_to_u64(_a0))); }})"; }
         if (method == "store_u8") { return f"({{ {decls} *(uint8_t *)(uintptr_t)cr_to_u64(_a0) = (uint8_t)cr_to_u64(_a1); cr_unit(); }})"; }

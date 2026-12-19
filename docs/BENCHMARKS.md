@@ -18,7 +18,7 @@ machine backend.
 | [`comparative/results/latest.md`](../benchmark/comparative/results/latest.md) | self-hosted C backend, compiler sha256 `15daa9c189e796f8…`, 1 warmup, 5 rounds, 1 build | 2026-12-04 | **28–34× slower** than C/C++/Rust/Go on the geometric mean (that group's medians are 0.029–0.036× Cerulean's); Python is 1.159× slower than Cerulean (Python/Cerulean = 1.159×), but wins all ten Benchmarks Game kernels |
 | [`comparative/results/llvm-latest.md`](../benchmark/comparative/results/llvm-latest.md) | pre-optimization self-hosted LLVM backend, compiler sha256 `38ef6b141f47928e…` | 2026-12-04 | 6.65× slower than the self-hosted C backend; slower than every baseline |
 | [`native/results/latest.md`](../benchmark/native/results/latest.md) | self-hosted C backend, compiler sha256 `15daa9c189e796f8…` | 2026-12-04 | Cerulean-only 19-workload absolute record plus 3 compiler workloads; total internal kernel time 4,277 ms |
-| [`compiler/results/latest.md`](../benchmark/compiler/results/latest.md) | earlier self-hosted compiler snapshot (C-emission path), compiler sha256 `15daa9c189e796f8…` | pre-machine cutover | Descriptive compiler timings over an earlier 23-module graph: 5 samples per repeated check/emit/build/test domain; one pass over 8 non-startup systems kernels (startup omitted); one historical C-text self-fixpoint measurement. Runner still asserts C-text fixpoint and has not been regenerated for the machine backend. Current fixpoint evidence is in [`bootstrap/fixpoint.md`](../bootstrap/fixpoint.md) (26 modules, 1,934 functions) |
+| [`compiler/results/latest.md`](../benchmark/compiler/results/latest.md) | earlier self-hosted compiler snapshot (C-emission path), compiler sha256 `15daa9c189e796f8…` | pre-machine cutover | Descriptive compiler timings over an earlier 23-module graph: 5 samples per repeated check/emit/build/test domain; one pass over 8 non-startup systems kernels (startup omitted); one historical C-text self-fixpoint measurement. Runner still asserts C-text fixpoint and has not been regenerated for the machine backend. Current fixpoint evidence is in [`bootstrap/fixpoint.md`](../bootstrap/fixpoint.md) (26 modules, 1,935 functions) |
 | [`benchmark/results/latest.md`](../benchmark/results/latest.md) | reference LLVM pipeline (LLVM-default compiler), legacy cross-language suite | 2026-12-03 | **0.942×** best C/Rust median (Cerulean/best, lower is faster), 95% domain-bootstrap interval **[0.795, 1.073]**; point-estimate pass, interval includes parity; 3 of 18 primary paired comparisons significantly faster after Holm correction, 0 significantly slower |
 | [`benchmark/results/selfhost-latest.md`](../benchmark/results/selfhost-latest.md) | self-hosted C backend, 9-domain legacy systems suite | historical | 12.114× slower than best C/Rust (interval [5.000, 24.548]); fails the §13.10.3 target |
 
@@ -58,7 +58,7 @@ machine backend.
   C-text comparison. The runner still asserts the C-text fixpoint and cannot
   run its self-fixpoint against the default machine compiler without an
   explicit C wrapper or runner update. Current fixpoint evidence (26 modules,
-  1,934 functions) is in `spec/17-self-hosting.md` §17.5 and
+  1,935 functions) is in `spec/17-self-hosting.md` §17.5 and
   [`bootstrap/fixpoint.md`](../bootstrap/fixpoint.md).
 
 ## Why the optimized LLVM result improved

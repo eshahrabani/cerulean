@@ -157,11 +157,17 @@ pub struct Buffer {
 
 Source: `stdlib/src/std/gui.ceru`
 
-Pure Cerulean software GUI surface.  The module provides an in-memory
-raster canvas, deterministic drawing primitives, and an indexed-PNG writer
-using stored DEFLATE blocks.  It has no native toolkit, display server, or
-native runtime binding.  The handle-based entry points remain as a small
-headless compatibility surface; real drawing uses the Canvas API below.
+Pure Cerulean GUI surface.  The module provides an in-memory raster canvas,
+deterministic drawing primitives, and an RGB PNG writer using stored
+DEFLATE blocks.  Handles created with `init` render to a software
+framebuffer, while handles created with `open` speak the Wayland wire
+protocol directly over a local Unix socket and present shared-memory
+buffers.  Wayland windows draw a client-side titlebar with minimize,
+maximize, and close controls, support titlebar dragging and edge resizing,
+honor `preferred_buffer_scale` for HiDPI output, and honor an optional
+logical viewport so interfaces scale uniformly with the window.  Windows can
+load TrueType `.ttf` fonts (`glyf` outlines, rasterized with antialiasing)
+through `load_font` or the common system font search in `load_default_font`.
 
 ### Constants
 
@@ -171,8 +177,18 @@ headless compatibility surface; real drawing uses the Canvas API below.
 - `pub const EVENT_RELEASE: u64 = 8;`
 - `pub const EVENT_KEY: u64 = 16;`
 - `pub const EVENT_SCROLL: u64 = 32;`
+- `pub const EVENT_RESIZE: u64 = 64;`
+- `pub const EVENT_REDRAW: u64 = 128;`
 
 ### Structs
+
+**`GuiError`**
+
+```cerulean
+pub struct GuiError {
+    pub message: Text,
+}
+```
 
 **`Canvas`**
 
@@ -198,32 +214,44 @@ pub struct Canvas {
 - `pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool`
 - `pub fn crop_png(fs: Fs, path: Text, c: Canvas) -> bool`
 - `pub fn init(_title: Text, width: i32, height: i32) -> u64`
-- `pub fn poll(_handle: u64) -> u64`
-- `pub fn should_close(_handle: u64) -> bool`
-- `pub fn begin(_handle: u64, _background: u32)`
-- `pub fn end(_handle: u64)`
-- `pub fn rect(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _color: u32)`
-- `pub fn image(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _pixels: u64, _pixel_width: u32, _pixel_height: u32)`
-- `pub fn round_rect(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _radius: f64, _color: u32)`
-- `pub fn circle(_handle: u64, _x: f64, _y: f64, _radius: f64, _color: u32)`
-- `pub fn line(_handle: u64, _x1: f64, _y1: f64, _x2: f64, _y2: f64, _width: f64, _color: u32)`
-- `pub fn text(_handle: u64, _x: f64, _y: f64, _size: f64, _color: u32, _content: Text)`
-- `pub fn text_center(_handle: u64, _x: f64, _y: f64, _w: f64, _size: f64, _color: u32, _content: Text)`
+- `pub fn open(net: Net, env: Env, title: Text, width: i32, height: i32) -> Result[u64, GuiError]`
+- `pub fn poll(handle: u64) -> u64`
+- `pub fn should_close(handle: u64) -> bool`
+- `pub fn begin(handle: u64, background: u32)`
+- `pub fn end(handle: u64)`
+- `pub fn rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32)`
+- `pub fn image(handle: u64, x: f64, y: f64, w: f64, h: f64, pixels: u64, pixel_width: u32, pixel_height: u32)`
+- `pub fn round_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32)`
+- `pub fn circle(handle: u64, x: f64, y: f64, radius: f64, color: u32)`
+- `pub fn line(handle: u64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: u32)`
+- `pub fn text(handle: u64, x: f64, y: f64, size: f64, color: u32, content: Text)`
+- `pub fn text_center(handle: u64, x: f64, y: f64, w: f64, size: f64, color: u32, content: Text)`
 - `pub fn width(handle: u64) -> f64`
 - `pub fn height(handle: u64) -> f64`
-- `pub fn mouse_x(_handle: u64) -> f64`
-- `pub fn mouse_y(_handle: u64) -> f64`
-- `pub fn mouse_down(_handle: u64) -> bool`
-- `pub fn take_key(_handle: u64) -> u32`
-- `pub fn scroll_y(_handle: u64) -> f64`
-- `pub fn click_x(_handle: u64) -> f64`
-- `pub fn click_y(_handle: u64) -> f64`
-- `pub fn wait(_milliseconds: u32)`
-- `pub fn set_title(_handle: u64, _title: Text)`
-- `pub fn request_close(_handle: u64)`
-- `pub fn present(_handle: u64)`
-- `pub fn screenshot(_path: Text, _width: i32, _height: i32) -> bool`
+- `pub fn set_viewport(handle: u64, logical_width: f64, logical_height: f64)`
+- `pub fn set_min_size(handle: u64, width: i32, height: i32)`
+- `pub fn begin_move(handle: u64)`
+- `pub fn begin_resize(handle: u64, edges: i32)`
+- `pub fn minimize(handle: u64)`
+- `pub fn is_maximized(handle: u64) -> bool`
+- `pub fn set_maximized(handle: u64, enabled: bool)`
+- `pub fn set_fullscreen(handle: u64, enabled: bool)`
+- `pub fn mouse_x(handle: u64) -> f64`
+- `pub fn mouse_y(handle: u64) -> f64`
+- `pub fn mouse_down(handle: u64) -> bool`
+- `pub fn take_key(handle: u64) -> u32`
+- `pub fn scroll_y(handle: u64) -> f64`
+- `pub fn click_x(handle: u64) -> f64`
+- `pub fn click_y(handle: u64) -> f64`
+- `pub fn wait(milliseconds: u32)`
+- `pub fn set_title(handle: u64, title: Text)`
+- `pub fn request_close(handle: u64)`
+- `pub fn close(handle: u64)`
+- `pub fn present(handle: u64)`
+- `pub fn save_screenshot(fs: Fs, path: Text, handle: u64) -> bool`
 - `pub fn screenshot_to(fs: Fs, path: Text, width: i32, height: i32, background: u32) -> bool`
+- `pub fn load_font(fs: Fs, handle: u64, path: Text) -> bool`
+- `pub fn load_default_font(fs: Fs, handle: u64) -> bool`
 
 ## `std.http`
 
@@ -568,9 +596,22 @@ and lifetimes in a safe wrapper.
 - `pub fn platform_host_load_u8(addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn platform_host_store_u32(addr: i64, value: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn platform_host_load_u32(addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_store_u64(addr: i64, value: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_load_u64(addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_store_f64(addr: i64, value: f64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_load_f64(addr: i64) -> f64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn platform_host_read(fd: i64, addr: i64, count: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn platform_host_write(fd: i64, addr: i64, count: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn platform_host_conn_fd(conn: Conn) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_fill_u32(addr: i64, count: i64, value: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_send_fd(fd: i64, addr: i64, count: i64, pass_fd: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_recv_fd(fd: i64, addr: i64, count: i64, fd_out_addr: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_memfd(size: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_mmap(fd: i64, length: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_munmap(addr: i64, length: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_close(fd: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_set_nonblocking(fd: i64) -> i64` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
+- `pub fn platform_host_sleep_ms(milliseconds: i64)` — Declared inside a `foreign "intrinsic"` block; call only inside `unsafe` after validating its contract.
 - `pub fn alloc_host_bytes(size: i64) -> i64`
 - `pub fn store_host_u8(addr: i64, value: i64)`
 - `pub fn load_host_u8(addr: i64) -> i64`
@@ -579,6 +620,19 @@ and lifetimes in a safe wrapper.
 - `pub fn read_host_fd(fd: i64, addr: i64, count: i64) -> i64`
 - `pub fn write_host_fd(fd: i64, addr: i64, count: i64) -> i64`
 - `pub fn conn_host_fd(conn: Conn) -> i64`
+- `pub fn store_host_u64(addr: i64, value: i64)`
+- `pub fn load_host_u64(addr: i64) -> i64`
+- `pub fn store_host_f64(addr: i64, value: f64)`
+- `pub fn load_host_f64(addr: i64) -> f64`
+- `pub fn fill_host_u32(addr: i64, count: i64, value: u32)`
+- `pub fn send_host_fd(fd: i64, addr: i64, count: i64, pass_fd: i64) -> i64`
+- `pub fn recv_host_fd(fd: i64, addr: i64, count: i64, fd_out_addr: i64) -> i64`
+- `pub fn create_host_shm(size: i64) -> i64`
+- `pub fn map_host_fd(fd: i64, length: i64) -> i64`
+- `pub fn unmap_host_memory(addr: i64, length: i64)`
+- `pub fn close_host_fd(fd: i64)`
+- `pub fn set_host_nonblocking(fd: i64) -> i64`
+- `pub fn sleep_host_ms(milliseconds: i64)`
 
 ## `std.proc`
 

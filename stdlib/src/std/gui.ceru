@@ -1,10 +1,22 @@
 module std.gui;
 
-// Pure Cerulean software GUI surface.  The module provides an in-memory
-// raster canvas, deterministic drawing primitives, and an indexed-PNG writer
-// using stored DEFLATE blocks.  It has no native toolkit, display server, or
-// native runtime binding.  The handle-based entry points remain as a small
-// headless compatibility surface; real drawing uses the Canvas API below.
+// Pure Cerulean GUI surface.  The module provides an in-memory raster canvas,
+// deterministic drawing primitives, and an RGB PNG writer using stored
+// DEFLATE blocks.  Handles created with `init` render to a software
+// framebuffer, while handles created with `open` speak the Wayland wire
+// protocol directly over a local Unix socket and present shared-memory
+// buffers.  Wayland windows draw a client-side titlebar with minimize,
+// maximize, and close controls, support titlebar dragging and edge resizing,
+// honor `preferred_buffer_scale` for HiDPI output, and honor an optional
+// logical viewport so interfaces scale uniformly with the window.  Windows can
+// load TrueType `.ttf` fonts (`glyf` outlines, rasterized with antialiasing)
+// through `load_font` or the common system font search in `load_default_font`.
+import std.platform;
+
+pub struct GuiError {
+    pub message: Text,
+}
+
 pub const EVENT_CLOSE: u64 = 1;
 
 pub const EVENT_MOVE: u64 = 2;
@@ -16,6 +28,10 @@ pub const EVENT_RELEASE: u64 = 8;
 pub const EVENT_KEY: u64 = 16;
 
 pub const EVENT_SCROLL: u64 = 32;
+
+pub const EVENT_RESIZE: u64 = 64;
+
+pub const EVENT_REDRAW: u64 = 128;
 
 pub struct Canvas {
     pub width: usize,
@@ -114,14 +130,27 @@ pub fn canvas_rect(c: inout Canvas, x: f64, y: f64, w: f64, h: f64, color: u32) 
 }
 
 pub fn canvas_round_rect(c: inout Canvas, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32) {
-    let r = to_i32(radius);
-    if (r <= 0) {
+    let half_w = w / 2.0;
+    let half_h = h / 2.0;
+    let limit = if (half_w < half_h) {
+        half_w
+    } else {
+        half_h
+    };
+    var rf = radius;
+    if (rf > limit) {
+        rf = limit;
+    }
+    if (rf <= 0.0) {
         canvas_rect(inout c, x, y, w, h, color);
         return;
     }
-    canvas_rect(inout c, x + (r as f64), y, w - 2.0 * (r as f64), h, color);
-    canvas_rect(inout c, x, y + (r as f64), w, h - 2.0 * (r as f64), color);
-    canvas_rect(inout c, x + (r as f64), y + (r as f64), w - 2.0 * (r as f64), h - 2.0 * (r as f64), color);
+    canvas_rect(inout c, x + rf, y, w - 2.0 * rf, h, color);
+    canvas_rect(inout c, x, y + rf, w, h - 2.0 * rf, color);
+    canvas_circle(inout c, x + rf, y + rf, rf, color);
+    canvas_circle(inout c, x + w - rf, y + rf, rf, color);
+    canvas_circle(inout c, x + rf, y + h - rf, rf, color);
+    canvas_circle(inout c, x + w - rf, y + h - rf, rf, color);
 }
 
 pub fn canvas_line(c: inout Canvas, x1: f64, y1: f64, x2: f64, y2: f64, color: u32) {
@@ -190,67 +219,119 @@ pub fn canvas_circle(c: inout Canvas, cx: f64, cy: f64, radius: f64, color: u32)
 
 fn glyph(code: i32) -> u64 {
     return match (code) {
-        65 => 0x2E95u64,
-        66 => 0x6B5Au64,
-        67 => 0x3927u64,
-        68 => 0x6B5Au64,
-        69 => 0x79E7u64,
-        70 => 0x79E4u64,
-        71 => 0x3A97u64,
-        72 => 0x5B75u64,
-        73 => 0x74A7u64,
-        74 => 0x12A7u64,
-        75 => 0x5BA6u64,
-        76 => 0x4927u64,
-        77 => 0x5F75u64,
-        78 => 0x5B75u64,
-        79 => 0x2A96u64,
-        80 => 0x6B4Eu64,
-        81 => 0x2B96u64,
-        82 => 0x6BA6u64,
-        83 => 0x3A2Eu64,
-        84 => 0x74A4u64,
-        85 => 0x5297u64,
-        86 => 0x5294u64,
-        87 => 0x5AD7u64,
-        88 => 0x5294u64,
-        89 => 0x52A4u64,
-        90 => 0x79C7u64,
-        48 => 0x7BEFu64,
-        49 => 0x74A7u64,
-        50 => 0x79E7u64,
-        51 => 0x792Eu64,
-        52 => 0x5B75u64,
-        53 => 0x79CFu64,
-        54 => 0x7BCFu64,
-        55 => 0x7924u64,
-        56 => 0x7BEFu64,
-        57 => 0x79EFu64,
-        46 => 0x0004u64,
-        44 => 0x0008u64,
-        58 => 0x0404u64,
-        45 => 0x01C0u64,
-        43 => 0x01C0u64,
-        47 => 0x1248u64,
-        37 => 0x4A52u64,
-        35 => 0x5F75u64,
-        63 => 0x7924u64,
-        33 => 0x74A0u64,
+        32 => 0u64,
+        33 => 0x8021084u64,
+        34 => 0x294Au64,
+        35 => 0x15F57D40u64,
+        36 => 0x1D4715C0u64,
+        37 => 0x10911121u64,
+        38 => 0x14511440u64,
+        39 => 0x1084u64,
+        40 => 0x8210844u64,
+        41 => 0x4421082u64,
+        42 => 0x14471140u64,
+        43 => 0x84F9080u64,
+        44 => 0x88C00000u64,
+        45 => 0x78000u64,
+        46 => 0xC600000u64,
+        47 => 0x111100u64,
+        48 => 0x8A52944u64,
+        49 => 0x1C4210C4u64,
+        50 => 0x1E222126u64,
+        51 => 0xC94190Fu64,
+        52 => 0x84794C4u64,
+        53 => 0xC941C2Fu64,
+        54 => 0xC949C26u64,
+        55 => 0x422110Fu64,
+        56 => 0xC949926u64,
+        57 => 0xC872526u64,
+        58 => 0xC6018C0u64,
+        59 => 0x446018C0u64,
+        60 => 0x10411100u64,
+        61 => 0xF03C00u64,
+        62 => 0x4441040u64,
+        63 => 0x8022144u64,
+        64 => 0xC16B526u64,
+        65 => 0x1297A526u64,
+        66 => 0xE949D27u64,
+        67 => 0xC908526u64,
+        68 => 0xE94A527u64,
+        69 => 0x1E109C2Fu64,
+        70 => 0x2109C2Fu64,
+        71 => 0x1C968526u64,
+        72 => 0x1294BD29u64,
+        73 => 0x1C42108Eu64,
+        74 => 0xC942108u64,
+        75 => 0x12518CA9u64,
+        76 => 0x1E108421u64,
+        77 => 0x1294BDE9u64,
+        78 => 0x12D6AD69u64,
+        79 => 0xC94A526u64,
+        80 => 0x213A527u64,
+        81 => 0x20CB4A526u64,
+        82 => 0x1253A527u64,
+        83 => 0xC920926u64,
+        84 => 0x842108Eu64,
+        85 => 0xC94A529u64,
+        86 => 0xC64A529u64,
+        87 => 0x12F7A529u64,
+        88 => 0x12931929u64,
+        89 => 0x842294Au64,
+        90 => 0x1E11110Fu64,
+        91 => 0x1C21084Eu64,
+        92 => 0x820820u64,
+        93 => 0x1C84210Eu64,
+        94 => 0x144u64,
+        95 => 0x1E000000u64,
+        96 => 0x82u64,
+        97 => 0x14D4B800u64,
+        98 => 0xE949C21u64,
+        99 => 0xC109800u64,
+        100 => 0x1C94B908u64,
+        101 => 0xC369800u64,
+        102 => 0x4238944u64,
+        103 => 0x38264B800u64,
+        104 => 0x12949C21u64,
+        105 => 0x1C421804u64,
+        106 => 0x114842008u64,
+        107 => 0x12519421u64,
+        108 => 0x1C421086u64,
+        109 => 0x12979400u64,
+        110 => 0x12949C00u64,
+        111 => 0xC949800u64,
+        112 => 0x4E949C00u64,
+        113 => 0x21C94B800u64,
+        114 => 0x2149C00u64,
+        115 => 0xEC1B800u64,
+        116 => 0x18211C42u64,
+        117 => 0x1C94A400u64,
+        118 => 0x8A52800u64,
+        119 => 0x1EF4A400u64,
+        120 => 0x12632400u64,
+        121 => 0x88A4A400u64,
+        122 => 0x1E223C00u64,
+        123 => 0x10421888u64,
+        124 => 0x8421084u64,
+        125 => 0x4423082u64,
+        126 => 0xAAu64,
         _ => 0u64,
     };
 }
 
+fn text_scale(size: f64) -> i32 {
+    if (size >= 20.0) {
+        return 3;
+    }
+    if (size >= 12.0) {
+        return 2;
+    }
+    return 1;
+}
+
 pub fn canvas_text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value: Text) {
-    let scale: i32 = if (size >= 20.0) {
-        3
-    } else if (size >= 12.0) {
-        2
-    } else {
-        1
-    };
+    let unit = text_scale(size) as f64;
     let chars = value.chars();
-    var cx = to_i32(x);
-    let cy = to_i32(y);
+    var cx = x;
     var i: usize = 0;
     while (i < chars.len()) {
         let ch = chars.get(i) ?? " ";
@@ -259,24 +340,25 @@ pub fn canvas_text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value
         if (chars_bytes.len() > 0) {
             code = chars_bytes[0] as i32;
         }
-        if (code >= 97 && code <= 122) {
-            code = code - 32;
-        }
         let bits = glyph(code);
         var mask: u64 = 1u64;
         var row: i32 = 0;
-        while (row < 5) {
+        while (row < 7) {
             var col: i32 = 0;
-            while (col < 3) {
+            while (col < 5) {
                 if ((bits & mask) != 0u64) {
-                    var sy: i32 = 0;
-                    while (sy < scale) {
-                        var sx: i32 = 0;
-                        while (sx < scale) {
-                            canvas_put(inout c, cx + col * scale + sx, cy + row * scale + sy, color);
-                            sx += 1;
+                    let px0 = to_i32(cx + (col as f64) * unit);
+                    let py0 = to_i32(y + (row as f64) * unit);
+                    let px1 = to_i32(cx + ((col + 1) as f64) * unit);
+                    let py1 = to_i32(y + ((row + 1) as f64) * unit);
+                    var py = py0;
+                    while (py < py1) {
+                        var px = px0;
+                        while (px < px1) {
+                            canvas_put(inout c, px, py, color);
+                            px += 1;
                         }
-                        sy += 1;
+                        py += 1;
                     }
                 }
                 mask = mask * 2u64;
@@ -284,26 +366,18 @@ pub fn canvas_text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value
             }
             row += 1;
         }
-        cx += 4 * scale;
+        cx += 6.0 * unit;
         i += 1;
     }
 }
 
 pub fn canvas_text_center(c: inout Canvas, x: f64, y: f64, w: f64, size: f64, color: u32, value: Text) {
-    let estimate = usize_f64(value.len()) * 8.0;
+    let estimate = usize_f64(value.chars().len()) * 6.0 * (text_scale(size) as f64);
     var start = x + (w - estimate) / 2.0;
     if (start < x) {
         start = x;
     }
     canvas_text(inout c, start, y, size, color, value);
-}
-
-fn quantize(color: u32) -> u8 {
-    let r = (color >> 24) & 255u32;
-    let g = (color >> 16) & 255u32;
-    let b = (color >> 8) & 255u32;
-    let index = ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6);
-    return to_u8_u32(index);
 }
 
 fn push_be32(out: inout Bytes, value: u32) {
@@ -375,7 +449,10 @@ pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
         raw.push(0u8);
         var x: usize = 0;
         while (x < canvas_width) {
-            raw.push(quantize(c.pixels[y * canvas_width + x]));
+            let color = c.pixels[y * canvas_width + x];
+            raw.push(to_u8_u32((color >> 24) & 255u32));
+            raw.push(to_u8_u32((color >> 16) & 255u32));
+            raw.push(to_u8_u32((color >> 8) & 255u32));
             x += 1;
         }
         y += 1;
@@ -383,22 +460,15 @@ pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
     var z = Bytes.new();
     z.push(0x78u8);
     z.push(0x01u8);
-    let row_bytes = canvas_width + 1;
     let max_block: usize = 65535;
-    var rows_per_block: usize = max_block / row_bytes;
-    if (rows_per_block == 0) {
-        rows_per_block = 1;
-    }
     var off: usize = 0;
-    while (off < canvas_height) {
-        let remaining = canvas_height - off;
-        let count = if (remaining < rows_per_block) {
-            remaining
-        } else {
-            rows_per_block
-        };
-        let block_len = count * row_bytes;
-        let final_block = off + count >= canvas_height;
+    while (off < raw.len()) {
+        let remaining = raw.len() - off;
+        var block_len = max_block;
+        if (remaining < max_block) {
+            block_len = remaining;
+        }
+        let final_block = off + block_len >= raw.len();
         if (final_block) {
             z.push(1u8);
         } else {
@@ -410,14 +480,13 @@ pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
         let nlen32 = to_u32_usize(max_block - block_len);
         z.push(to_u8_u32(nlen32 & 255u32));
         z.push(to_u8_u32((nlen32 >> 8) & 255u32));
-        let start_byte = off * row_bytes;
-        let end_byte = start_byte + block_len;
-        var bi = start_byte;
+        let end_byte = off + block_len;
+        var bi = off;
         while (bi < end_byte) {
             z.push(raw[bi]);
             bi += 1;
         }
-        off += count;
+        off = end_byte;
     }
     push_be32(inout z, adler32(raw));
     var out = Bytes.new();
@@ -439,33 +508,13 @@ pub fn save_png(fs: Fs, path: Text, c: Canvas) -> bool {
     push_be32(inout out, to_u32_usize(canvas_width));
     push_be32(inout out, to_u32_usize(canvas_height));
     out.push(8u8);
-    out.push(3u8);
+    out.push(2u8);
     out.push(0u8);
     out.push(0u8);
     out.push(0u8);
     let ihdr_end = out.len();
     let ihdr_crc = crc_range(out, ihdr_start, ihdr_end, table);
     push_be32(inout out, ihdr_crc);
-    push_be32(inout out, 768u32);
-    let plte_start = out.len();
-    out.push(80u8);
-    out.push(76u8);
-    out.push(84u8);
-    out.push(69u8);
-    var pi: usize = 0;
-    while (pi < 256) {
-        let p = to_u32_usize(pi);
-        let r3 = (p >> 5) & 7u32;
-        let g3 = (p >> 2) & 7u32;
-        let b2 = p & 3u32;
-        out.push(to_u8_u32((r3 * 255u32) / 7u32));
-        out.push(to_u8_u32((g3 * 255u32) / 7u32));
-        out.push(to_u8_u32((b2 * 255u32) / 3u32));
-        pi += 1;
-    }
-    let plte_end = out.len();
-    let plte_crc = crc_range(out, plte_start, plte_end, table);
-    push_be32(inout out, plte_crc);
     push_be32(inout out, to_u32_usize(z.len()));
     let idat_start = out.len();
     out.push(73u8);
@@ -499,114 +548,488 @@ pub fn crop_png(fs: Fs, path: Text, c: Canvas) -> bool {
     return save_png(fs, path, c);
 }
 
-pub fn init(_title: Text, width: i32, height: i32) -> u64 {
+fn new_software_window(width: i32, height: i32) -> u64 {
     if (width <= 0 || height <= 0) {
-        return 0;
+        return 0u64;
     }
-    let w = match (width as? u64) {
-        Some(value) => value,
-        None => 0u64,
-    };
-    let h = match (height as? u64) {
-        Some(value) => value,
-        None => 0u64,
-    };
-    return (w << 32) | (h & 4294967295u64);
+    let h = platform.alloc_host_bytes(ST_STATE_BYTES);
+    if (h <= 0) {
+        return 0u64;
+    }
+    let w = width as i64;
+    let hgt = height as i64;
+    let fb = platform.alloc_host_bytes(w * hgt * 4);
+    if (fb <= 0) {
+        return 0u64;
+    }
+    state_set(h, ST_MAGIC, GUI_MAGIC);
+    state_set(h, ST_MODE, MODE_SOFTWARE);
+    state_set(h, ST_FD, -1);
+    state_set(h, ST_PENDING_FD, -1);
+    state_set(h, ST_DRAW_SLOT, -1);
+    state_set(h, ST_WIN_W, w);
+    state_set(h, ST_WIN_H, hgt);
+    state_set(h, ST_REQ_W, w);
+    state_set(h, ST_REQ_H, hgt);
+    state_set(h, ST_LOGICAL_W, w);
+    state_set(h, ST_LOGICAL_H, hgt);
+    state_set(h, ST_SW_ADDR, fb);
+    state_set(h, ST_DECORATIONS, 0);
+    state_set(h, ST_BUF_SCALE, 1);
+    state_set(h, ST_COMPOSITOR_VER, 1);
+    state_set_f64(h, ST_SCALE, 1.0);
+    state_set_f64(h, ST_ORIGIN_X, 0.0);
+    state_set_f64(h, ST_ORIGIN_Y, 0.0);
+    return i64_to_u64(h);
 }
 
-pub fn poll(_handle: u64) -> u64 {
-    return 0;
+pub fn init(_title: Text, width: i32, height: i32) -> u64 {
+    return new_software_window(width, height);
 }
 
-pub fn should_close(_handle: u64) -> bool {
-    return false;
+@allow(W0201, "native Wayland window setup needs network and environment capabilities")
+pub fn open(net: Net, env: Env, title: Text, width: i32, height: i32) -> Result[u64, GuiError] {
+    return wayland_open(net, env, title, width, height);
 }
 
-pub fn begin(_handle: u64, _background: u32) {
+pub fn poll(handle: u64) -> u64 {
+    let h = handle_addr(handle);
+    if (!state_ok(h)) {
+        return 0u64;
+    }
+    if (state_get(h, ST_MODE) == MODE_WAYLAND) {
+        let _ = wayland_pump(h);
+    }
+    let events = state_get(h, ST_EVENTS);
+    state_set(h, ST_EVENTS, 0);
+    return i64_to_u64(events);
 }
 
-pub fn end(_handle: u64) {
+pub fn should_close(handle: u64) -> bool {
+    let h = handle_addr(handle);
+    if (!state_ok(h)) {
+        return true;
+    }
+    return state_get(h, ST_CLOSED) != 0 || state_get(h, ST_MODE) == MODE_NONE;
 }
 
-pub fn rect(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _color: u32) {
+pub fn begin(handle: u64, background: u32) {
+    let h = handle_addr(handle);
+    if (!state_ok(h)) {
+        return;
+    }
+    if (state_get(h, ST_FRAME_OPEN) != 0) {
+        let addr = state_get(h, ST_DRAW_ADDR);
+        let w = state_get(h, ST_DRAW_W);
+        let hgt = state_get(h, ST_DRAW_H);
+        if (addr > 0 && w > 0 && hgt > 0) {
+            platform.fill_host_u32(addr, w * hgt, native_color(background));
+        }
+        return;
+    }
+    let mode = state_get(h, ST_MODE);
+    var addr: i64 = 0;
+    var w: i64 = 0;
+    var hgt: i64 = 0;
+    if (mode == MODE_SOFTWARE) {
+        addr = state_get(h, ST_SW_ADDR);
+        w = state_get(h, ST_WIN_W);
+        hgt = state_get(h, ST_WIN_H);
+        state_set(h, ST_DRAW_SLOT, -1);
+    } else if (mode == MODE_WAYLAND) {
+        let slot_index = acquire_slot(h);
+        if (slot_index < 0) {
+            return;
+        }
+        let slot = slot_addr(h, slot_index);
+        addr = state_get(slot, SLOT_ADDR);
+        w = state_get(slot, SLOT_W);
+        hgt = state_get(slot, SLOT_H);
+        state_set(h, ST_DRAW_SLOT, slot_index);
+    } else {
+        return;
+    }
+    if (addr <= 0 || w <= 0 || hgt <= 0) {
+        return;
+    }
+    state_set(h, ST_DRAW_ADDR, addr);
+    state_set(h, ST_DRAW_W, w);
+    state_set(h, ST_DRAW_H, hgt);
+    state_set(h, ST_FRAME_OPEN, 1);
+    platform.fill_host_u32(addr, w * hgt, native_color(background));
 }
 
-pub fn image(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _pixels: u64, _pixel_width: u32, _pixel_height: u32) {
+pub fn end(handle: u64) {
+    let h = handle_addr(handle);
+    if (!state_ok(h)) {
+        return;
+    }
+    if (state_get(h, ST_FRAME_OPEN) == 0) {
+        return;
+    }
+    let addr = state_get(h, ST_DRAW_ADDR);
+    let w = state_get(h, ST_DRAW_W);
+    let hgt = state_get(h, ST_DRAW_H);
+    state_set(h, ST_LAST_ADDR, addr);
+    state_set(h, ST_LAST_W, w);
+    state_set(h, ST_LAST_H, hgt);
+    if (state_get(h, ST_MODE) == MODE_WAYLAND) {
+        let slot_index = state_get(h, ST_DRAW_SLOT);
+        if (slot_index >= 0 && slot_index < SLOT_COUNT && w > 0 && hgt > 0) {
+            draw_chrome(h);
+            let slot = slot_addr(h, slot_index);
+            let buffer_id = state_get(slot, SLOT_BUF_ID);
+            let surface_id = i64_to_u64(state_get(h, ST_SURFACE));
+            let ab = req_begin(h);
+            wr_u32(ab, buffer_id);
+            wr_u32(ab + 4, 0);
+            wr_u32(ab + 8, 0);
+            var ok = req_send(h, surface_id, 1u64, 12);
+            if (ok) {
+                let db = req_begin(h);
+                wr_u32(db, 0);
+                wr_u32(db + 4, 0);
+                wr_u32(db + 8, state_get(h, ST_WIN_W));
+                wr_u32(db + 12, state_get(h, ST_WIN_H));
+                ok = req_send(h, surface_id, 2u64, 16);
+            }
+            if (ok) {
+                ok = req_send(h, surface_id, 6u64, 0);
+            }
+            if (ok) {
+                state_set(slot, SLOT_BUSY, 1);
+            }
+        }
+    }
+    state_set(h, ST_FRAME_OPEN, 0);
+    state_set(h, ST_DRAW_SLOT, -1);
 }
 
-pub fn round_rect(_handle: u64, _x: f64, _y: f64, _w: f64, _h: f64, _radius: f64, _color: u32) {
+pub fn rect(handle: u64, x: f64, y: f64, w: f64, h: f64, color: u32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_rect_scaled(state, x, y, w, h, color);
 }
 
-pub fn circle(_handle: u64, _x: f64, _y: f64, _radius: f64, _color: u32) {
+pub fn image(handle: u64, x: f64, y: f64, w: f64, h: f64, pixels: u64, pixel_width: u32, pixel_height: u32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_image_scaled(state, x, y, w, h, pixels, pixel_width, pixel_height);
 }
 
-pub fn line(_handle: u64, _x1: f64, _y1: f64, _x2: f64, _y2: f64, _width: f64, _color: u32) {
+pub fn round_rect(handle: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_round_rect_scaled(state, x, y, w, h, radius, color);
 }
 
-pub fn text(_handle: u64, _x: f64, _y: f64, _size: f64, _color: u32, _content: Text) {
+pub fn circle(handle: u64, x: f64, y: f64, radius: f64, color: u32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_circle_scaled(state, x, y, radius, color);
 }
 
-pub fn text_center(_handle: u64, _x: f64, _y: f64, _w: f64, _size: f64, _color: u32, _content: Text) {
+pub fn line(handle: u64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: u32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_line_scaled(state, x1, y1, x2, y2, width, color);
+}
+
+pub fn text(handle: u64, x: f64, y: f64, size: f64, color: u32, content: Text) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    draw_text_scaled(state, x, y, size, color, content);
+}
+
+pub fn text_center(handle: u64, x: f64, y: f64, w: f64, size: f64, color: u32, content: Text) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    let pixel_scale = state_get_f64(state, ST_SCALE) * i64_to_f64(buf_scale(state));
+    var measured = i64_to_f64(usize_to_i64(content.chars().len())) * 6.0 * (text_scale(size) as f64);
+    if (font_loaded(state) && pixel_scale > 0.0) {
+        measured = measure_font_text_px(state, size * pixel_scale, content) / pixel_scale;
+    }
+    var start = x + (w - measured) / 2.0;
+    if (start < x) {
+        start = x;
+    }
+    draw_text_scaled(state, start, y, size, color, content);
 }
 
 pub fn width(handle: u64) -> f64 {
-    let encoded = (handle >> 32) & 4294967295u64;
-    return match (encoded as? f64) {
-        Some(value) => value,
-        None => 0.0,
-    };
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return i64_to_f64(state_get(state, ST_WIN_W));
 }
 
 pub fn height(handle: u64) -> f64 {
-    let encoded = handle & 4294967295u64;
-    return match (encoded as? f64) {
-        Some(value) => value,
-        None => 0.0,
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return i64_to_f64(state_get(state, ST_WIN_H) - chrome_height(state));
+}
+
+pub fn set_viewport(handle: u64, logical_width: f64, logical_height: f64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    if (logical_width <= 0.0 || logical_height <= 0.0) {
+        state_set_f64(state, ST_LOGICAL_W, 0.0);
+        state_set_f64(state, ST_LOGICAL_H, 0.0);
+    } else {
+        state_set_f64(state, ST_LOGICAL_W, logical_width);
+        state_set_f64(state, ST_LOGICAL_H, logical_height);
+    }
+    recompute_viewport(state);
+}
+
+pub fn set_min_size(handle: u64, width: i32, height: i32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    if (width < 0 || height < 0) {
+        return;
+    }
+    send_min_size(state, width as i64, height as i64 + chrome_height(state));
+}
+
+pub fn begin_move(handle: u64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    send_begin_move(state, state_get(state, ST_BUTTON_SERIAL));
+}
+
+pub fn begin_resize(handle: u64, edges: i32) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    if (edges < 0) {
+        return;
+    }
+    send_begin_resize(state, state_get(state, ST_BUTTON_SERIAL), edges as i64);
+}
+
+pub fn minimize(handle: u64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    send_set_minimized(state);
+}
+
+pub fn is_maximized(handle: u64) -> bool {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return false;
+    }
+    return state_get(state, ST_MAXIMIZED) != 0;
+}
+
+pub fn set_maximized(handle: u64, enabled: bool) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    send_set_maximized(state, enabled);
+}
+
+pub fn set_fullscreen(handle: u64, enabled: bool) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    state_set(state, ST_FULLSCREEN, if (enabled) {
+        1
+    } else {
+        0
+    });
+    send_set_fullscreen(state, enabled);
+}
+
+pub fn mouse_x(handle: u64) -> f64 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return state_get_f64(state, ST_MOUSE_X);
+}
+
+pub fn mouse_y(handle: u64) -> f64 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return state_get_f64(state, ST_MOUSE_Y);
+}
+
+pub fn mouse_down(handle: u64) -> bool {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return false;
+    }
+    return state_get(state, ST_MOUSE_DOWN) != 0;
+}
+
+pub fn take_key(handle: u64) -> u32 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0u32;
+    }
+    let count = state_get(state, ST_KEY_COUNT);
+    if (count <= 0) {
+        return 0u32;
+    }
+    let head = state_get(state, ST_KEY_HEAD);
+    let key = state_get(state, ST_KEY_QUEUE + head * 8);
+    state_set(state, ST_KEY_HEAD, (head + 1) % KEY_QUEUE_CAP);
+    state_set(state, ST_KEY_COUNT, count - 1);
+    return match (key as? u32) {
+        Some(converted) => converted,
+        None => 0u32,
     };
 }
 
-pub fn mouse_x(_handle: u64) -> f64 {
-    return 0.0;
+pub fn scroll_y(handle: u64) -> f64 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    let value = state_get_f64(state, ST_SCROLL_Y);
+    state_set_f64(state, ST_SCROLL_Y, 0.0);
+    return value;
 }
 
-pub fn mouse_y(_handle: u64) -> f64 {
-    return 0.0;
+pub fn click_x(handle: u64) -> f64 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return state_get_f64(state, ST_CLICK_X);
 }
 
-pub fn mouse_down(_handle: u64) -> bool {
-    return false;
+pub fn click_y(handle: u64) -> f64 {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return 0.0;
+    }
+    return state_get_f64(state, ST_CLICK_Y);
 }
 
-pub fn take_key(_handle: u64) -> u32 {
-    return 0;
+pub fn wait(milliseconds: u32) {
+    platform.sleep_host_ms(milliseconds as i64);
 }
 
-pub fn scroll_y(_handle: u64) -> f64 {
-    return 0.0;
+pub fn set_title(handle: u64, title: Text) {
+    let state = handle_addr(handle);
+    if (!state_ok(state) || state_get(state, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    send_set_title(state, title);
 }
 
-pub fn click_x(_handle: u64) -> f64 {
-    return 0.0;
+pub fn request_close(handle: u64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    state_set(state, ST_CLOSED, 1);
+    state_set(state, ST_EVENTS, state_get(state, ST_EVENTS) | 1);
 }
 
-pub fn click_y(_handle: u64) -> f64 {
-    return 0.0;
+pub fn close(handle: u64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    if (state_get(state, ST_MODE) == MODE_WAYLAND) {
+        wayland_close(state);
+    } else {
+        state_set(state, ST_MODE, MODE_NONE);
+        state_set(state, ST_CLOSED, 1);
+        state_set(state, ST_EVENTS, state_get(state, ST_EVENTS) | 1);
+    }
 }
 
-pub fn wait(_milliseconds: u32) {
+pub fn present(handle: u64) {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return;
+    }
+    if (state_get(state, ST_FRAME_OPEN) != 0) {
+        end(handle);
+    }
 }
 
-pub fn set_title(_handle: u64, _title: Text) {
-}
-
-pub fn request_close(_handle: u64) {
-}
-
-pub fn present(_handle: u64) {
-}
-
-pub fn screenshot(_path: Text, _width: i32, _height: i32) -> bool {
-    return false;
+pub fn save_screenshot(fs: Fs, path: Text, handle: u64) -> bool {
+    let state = handle_addr(handle);
+    if (!state_ok(state)) {
+        return false;
+    }
+    let mode = state_get(state, ST_MODE);
+    var addr: i64 = 0;
+    var w: i64 = 0;
+    var hgt: i64 = 0;
+    if (mode == MODE_SOFTWARE) {
+        addr = state_get(state, ST_SW_ADDR);
+        w = state_get(state, ST_WIN_W);
+        hgt = state_get(state, ST_WIN_H);
+    } else if (mode == MODE_WAYLAND) {
+        addr = state_get(state, ST_LAST_ADDR);
+        w = state_get(state, ST_LAST_W);
+        hgt = state_get(state, ST_LAST_H);
+    } else {
+        return false;
+    }
+    if (addr <= 0 || w <= 0 || hgt <= 0) {
+        return false;
+    }
+    var pixels: List[u32] = List.new();
+    var y: i64 = 0;
+    while (y < hgt) {
+        var x: i64 = 0;
+        while (x < w) {
+            let raw = rd_u32(addr + (y * w + x) * 4);
+            let pixel = match (raw as? u32) {
+                Some(converted) => converted,
+                None => 0u32,
+            };
+            pixels.push(canvas_color(pixel));
+            x += 1;
+        }
+        y += 1;
+    }
+    let canvas_w = match (w as? usize) {
+        Some(converted) => converted,
+        None => 0usize,
+    };
+    let canvas_h = match (hgt as? usize) {
+        Some(converted) => converted,
+        None => 0usize,
+    };
+    let c = Canvas { width: canvas_w, height: canvas_h, pixels: pixels };
+    return save_png(fs, path, c);
 }
 
 pub fn screenshot_to(fs: Fs, path: Text, width: i32, height: i32, background: u32) -> bool {
@@ -615,4 +1038,3357 @@ pub fn screenshot_to(fs: Fs, path: Text, width: i32, height: i32, background: u3
     }
     let c = new_canvas(to_usize_i32(width), to_usize_i32(height), background);
     return save_png(fs, path, c);
+}
+
+const GUI_MAGIC: i64 = 1128351561;
+
+const MODE_NONE: i64 = 0;
+
+const MODE_SOFTWARE: i64 = 1;
+
+const MODE_WAYLAND: i64 = 2;
+
+const ST_MAGIC: i64 = 0;
+
+const ST_MODE: i64 = 8;
+
+const ST_FD: i64 = 16;
+
+const ST_RX: i64 = 24;
+
+const ST_RX_CAP: i64 = 32;
+
+const ST_RX_START: i64 = 40;
+
+const ST_RX_END: i64 = 48;
+
+const ST_TX: i64 = 56;
+
+const ST_TX_CAP: i64 = 64;
+
+const ST_NEXT_ID: i64 = 72;
+
+const ST_REGISTRY: i64 = 80;
+
+const ST_COMPOSITOR: i64 = 88;
+
+const ST_SHM: i64 = 96;
+
+const ST_WM_BASE: i64 = 104;
+
+const ST_SURFACE: i64 = 112;
+
+const ST_XDG_SURFACE: i64 = 120;
+
+const ST_TOPLEVEL: i64 = 128;
+
+const ST_SEAT: i64 = 136;
+
+const ST_POINTER: i64 = 144;
+
+const ST_KEYBOARD: i64 = 152;
+
+const ST_CURSOR_SURFACE: i64 = 160;
+
+const ST_CURSOR_BUFFER: i64 = 168;
+
+const ST_CURSOR_ADDR: i64 = 176;
+
+const ST_CURSOR_LEN: i64 = 184;
+
+const ST_SEAT_CAPS: i64 = 192;
+
+const ST_SHM_FORMATS: i64 = 200;
+
+const ST_PENDING_W: i64 = 208;
+
+const ST_PENDING_H: i64 = 216;
+
+const ST_CONFIGURED: i64 = 224;
+
+const ST_SYNC_ID: i64 = 232;
+
+const ST_SYNC_DONE: i64 = 240;
+
+const ST_CLOSED: i64 = 248;
+
+const ST_EVENTS: i64 = 256;
+
+const ST_FRAME_OPEN: i64 = 264;
+
+const ST_DRAW_ADDR: i64 = 272;
+
+const ST_DRAW_W: i64 = 280;
+
+const ST_DRAW_H: i64 = 288;
+
+const ST_DRAW_SLOT: i64 = 296;
+
+const ST_LAST_ADDR: i64 = 304;
+
+const ST_LAST_W: i64 = 312;
+
+const ST_LAST_H: i64 = 320;
+
+const ST_WIN_W: i64 = 328;
+
+const ST_WIN_H: i64 = 336;
+
+const ST_REQ_W: i64 = 344;
+
+const ST_REQ_H: i64 = 352;
+
+const ST_LOGICAL_W: i64 = 360;
+
+const ST_LOGICAL_H: i64 = 368;
+
+const ST_SCALE: i64 = 376;
+
+const ST_ORIGIN_X: i64 = 384;
+
+const ST_ORIGIN_Y: i64 = 392;
+
+const ST_SW_ADDR: i64 = 400;
+
+const ST_LAST_STATE: i64 = 408;
+
+const ST_MOUSE_X: i64 = 416;
+
+const ST_MOUSE_Y: i64 = 424;
+
+const ST_CLICK_X: i64 = 432;
+
+const ST_CLICK_Y: i64 = 440;
+
+const ST_MOUSE_DOWN: i64 = 448;
+
+const ST_SCROLL_Y: i64 = 456;
+
+const ST_KEY_HEAD: i64 = 464;
+
+const ST_KEY_COUNT: i64 = 472;
+
+const ST_MODS: i64 = 480;
+
+const ST_POINTER_SERIAL: i64 = 488;
+
+const ST_PENDING_FD: i64 = 496;
+
+const ST_RECV_FD_SLOT: i64 = 504;
+
+const ST_LAST_ERROR: i64 = 512;
+
+const ST_FULLSCREEN: i64 = 520;
+
+const ST_GLOBAL_COMPOSITOR: i64 = 528;
+
+const ST_GLOBAL_SHM: i64 = 536;
+
+const ST_GLOBAL_WM_BASE: i64 = 544;
+
+const ST_GLOBAL_SEAT: i64 = 552;
+
+const ST_DECORATIONS: i64 = 560;
+
+const ST_MAXIMIZED: i64 = 568;
+
+const ST_FULLSCREEN_ACTIVE: i64 = 576;
+
+const ST_BUTTON_SERIAL: i64 = 584;
+
+const ST_CHROME_HOVER: i64 = 592;
+
+const ST_CHROME_ACTIVE: i64 = 600;
+
+const ST_CHROME_TIME: i64 = 608;
+
+const ST_BUF_SCALE: i64 = 616;
+
+const ST_COMPOSITOR_VER: i64 = 624;
+
+const ST_SURFACE_MOUSE_X: i64 = 1408;
+
+const ST_SURFACE_MOUSE_Y: i64 = 1416;
+
+const ST_TITLE_LEN: i64 = 1424;
+
+const ST_TITLE_BUF: i64 = 1536;
+
+const ST_FONT_ADDR: i64 = 1792;
+
+const ST_FONT_LEN: i64 = 1800;
+
+const ST_FONT_UNITS: i64 = 1808;
+
+const ST_FONT_LOCA_FMT: i64 = 1816;
+
+const ST_FONT_NUM_GLYPHS: i64 = 1824;
+
+const ST_FONT_ASC: i64 = 1832;
+
+const ST_FONT_NUM_HMETRICS: i64 = 1840;
+
+const ST_FONT_CMAP: i64 = 1848;
+
+const ST_FONT_CMAP_FMT: i64 = 1856;
+
+const ST_FONT_LOCA: i64 = 1864;
+
+const ST_FONT_GLYF: i64 = 1872;
+
+const ST_FONT_HMTX: i64 = 1880;
+
+const ST_FONT_CACHE: i64 = 1888;
+
+const ST_FONT_ARENA: i64 = 1896;
+
+const ST_FONT_ARENA_USED: i64 = 1904;
+
+const ST_FONT_ARENA_CAP: i64 = 1912;
+
+const ST_FONT_CACHE_COUNT: i64 = 1920;
+
+const ST_FONT_CACHE_CAP: i64 = 1928;
+
+const ST_FONT_SCRATCH: i64 = 1936;
+
+const FONT_SCRATCH_BYTES: i64 = 262144;
+
+const FONT_CACHE_CAP: i64 = 384;
+
+const FONT_CACHE_ENTRY: i64 = 80;
+
+const FONT_ARENA_BYTES: i64 = 4194304;
+
+const FC_CODE: i64 = 0;
+
+const FC_PX: i64 = 8;
+
+const FC_GID: i64 = 16;
+
+const FC_X0: i64 = 24;
+
+const FC_Y0: i64 = 32;
+
+const FC_W: i64 = 40;
+
+const FC_H: i64 = 48;
+
+const FC_ADVANCE: i64 = 56;
+
+const FC_BITMAP: i64 = 64;
+
+const FC_LEN: i64 = 72;
+
+const SP_PX: i64 = 0;
+
+const SP_PY: i64 = 8192;
+
+const SP_ON: i64 = 16384;
+
+const SP_EDGE: i64 = 24576;
+
+const SP_CROSS: i64 = 155648;
+
+const FONT_MAX_POINTS: i64 = 1024;
+
+const FONT_MAX_EDGES: i64 = 4096;
+
+const FONT_MAX_CROSSINGS: i64 = 4096;
+
+const ST_STATE_BYTES: i64 = 4096;
+
+const CHROME_HEIGHT: i64 = 40;
+
+const CHROME_BUTTON_W: i64 = 46;
+
+const CHROME_BUTTON_MIN: i64 = 1;
+
+const CHROME_BUTTON_MAX: i64 = 2;
+
+const CHROME_BUTTON_CLOSE: i64 = 3;
+
+const ST_KEY_QUEUE: i64 = 640;
+
+const KEY_QUEUE_CAP: i64 = 32;
+
+const ST_SLOT_BASE: i64 = 1024;
+
+const SLOT_STRIDE: i64 = 64;
+
+const SLOT_COUNT: i64 = 6;
+
+const SLOT_BUF_ID: i64 = 0;
+
+const SLOT_ADDR: i64 = 8;
+
+const SLOT_LEN: i64 = 16;
+
+const SLOT_W: i64 = 24;
+
+const SLOT_H: i64 = 32;
+
+const SLOT_BUSY: i64 = 40;
+
+fn handle_addr(handle: u64) -> i64 {
+    return match (handle as? i64) {
+        Some(value) => value,
+        None => 0,
+    };
+}
+
+fn state_get(h: i64, offset: i64) -> i64 {
+    return platform.load_host_u64(h + offset);
+}
+
+fn state_set(h: i64, offset: i64, value: i64) {
+    platform.store_host_u64(h + offset, value);
+}
+
+fn state_get_f64(h: i64, offset: i64) -> f64 {
+    return platform.load_host_f64(h + offset);
+}
+
+fn state_set_f64(h: i64, offset: i64, value: f64) {
+    platform.store_host_f64(h + offset, value);
+}
+
+fn buf_scale(h: i64) -> i64 {
+    let s = state_get(h, ST_BUF_SCALE);
+    if (s < 1) {
+        return 1;
+    }
+    return s;
+}
+
+fn chrome_height(h: i64) -> i64 {
+    if (state_get(h, ST_MODE) == MODE_WAYLAND && state_get(h, ST_DECORATIONS) != 0 && state_get(h, ST_FULLSCREEN_ACTIVE) == 0) {
+        return CHROME_HEIGHT;
+    }
+    return 0;
+}
+
+fn state_ok(h: i64) -> bool {
+    if (h <= 0) {
+        return false;
+    }
+    return state_get(h, ST_MAGIC) == GUI_MAGIC;
+}
+
+fn slot_addr(h: i64, index: i64) -> i64 {
+    return h + ST_SLOT_BASE + index * SLOT_STRIDE;
+}
+
+fn usize_i64(value: i64) -> usize {
+    if (value <= 0) {
+        return 0;
+    }
+    return match (value as? usize) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn usize_to_i64(value: usize) -> i64 {
+    return match (value as? i64) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn u64_to_i64(value: u64) -> i64 {
+    return match (value as? i64) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn i64_to_u64(value: i64) -> u64 {
+    if (value < 0) {
+        return 0u64;
+    }
+    return match (value as? u64) {
+        Some(converted) => converted,
+        None => 0u64,
+    };
+}
+
+fn i64_to_f64(value: i64) -> f64 {
+    return match (value as? f64) {
+        Some(converted) => converted,
+        None => 0.0,
+    };
+}
+
+fn f64_to_i64(value: f64) -> i64 {
+    if (value != value) {
+        return 0;
+    }
+    return match (value as? i64) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn f64_to_i32(value: f64) -> i32 {
+    return match (value as? i32) {
+        Some(converted) => converted,
+        None => 0,
+    };
+}
+
+fn s32_from_bits(bits: i64) -> i64 {
+    if (bits >= 2147483648) {
+        return bits - 4294967296;
+    }
+    return bits;
+}
+
+fn fixed_to_f64(bits: i64) -> f64 {
+    return i64_to_f64(s32_from_bits(bits)) / 256.0;
+}
+
+fn rd_u8(addr: i64) -> i64 {
+    return platform.load_host_u8(addr);
+}
+
+fn rd_u32(addr: i64) -> i64 {
+    return platform.load_host_u32(addr);
+}
+
+fn rd_u64(addr: i64) -> i64 {
+    return platform.load_host_u64(addr);
+}
+
+fn wr_u8(addr: i64, value: i64) {
+    platform.store_host_u8(addr, value);
+}
+
+fn wr_u32(addr: i64, value: i64) {
+    platform.store_host_u32(addr, value);
+}
+
+fn wr_u64(addr: i64, value: i64) {
+    platform.store_host_u64(addr, value);
+}
+
+fn native_color(color: u32) -> u32 {
+    let r = (color >> 24) & 255u32;
+    let g = (color >> 16) & 255u32;
+    let b = (color >> 8) & 255u32;
+    let a = color & 255u32;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+fn canvas_color(pixel: u32) -> u32 {
+    let a = (pixel >> 24) & 255u32;
+    let r = (pixel >> 16) & 255u32;
+    let g = (pixel >> 8) & 255u32;
+    let b = pixel & 255u32;
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+fn fb_addr(h: i64) -> i64 {
+    if (state_get(h, ST_FRAME_OPEN) == 0) {
+        return 0;
+    }
+    return state_get(h, ST_DRAW_ADDR);
+}
+
+fn fb_put(addr: i64, width: i64, height: i64, x: i64, y: i64, color: u32) {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+        return;
+    }
+    platform.store_host_u32(addr + (y * width + x) * 4, color as i64);
+}
+
+fn fb_fill_rect(addr: i64, width: i64, height: i64, x0: i64, y0: i64, x1: i64, y1: i64, color: u32) {
+    var ax0 = x0;
+    var ay0 = y0;
+    var ax1 = x1;
+    var ay1 = y1;
+    if (ax0 < 0) {
+        ax0 = 0;
+    }
+    if (ay0 < 0) {
+        ay0 = 0;
+    }
+    if (ax1 > width) {
+        ax1 = width;
+    }
+    if (ay1 > height) {
+        ay1 = height;
+    }
+    if (ax1 <= ax0 || ay1 <= ay0) {
+        return;
+    }
+    var y = ay0;
+    while (y < ay1) {
+        platform.fill_host_u32(addr + (y * width + ax0) * 4, ax1 - ax0, color);
+        y += 1;
+    }
+}
+
+fn fb_fill_circle(addr: i64, width: i64, height: i64, cx: i64, cy: i64, radius: i64, color: u32) {
+    if (radius <= 0) {
+        return;
+    }
+    let rr = radius * radius;
+    var dy = -radius;
+    while (dy <= radius) {
+        var dx = -radius;
+        while (dx <= radius) {
+            if (dx * dx + dy * dy <= rr) {
+                fb_put(addr, width, height, cx + dx, cy + dy, color);
+            }
+            dx += 1;
+        }
+        dy += 1;
+    }
+}
+
+fn fb_fill_line(addr: i64, width: i64, height: i64, x0: i64, y0: i64, x1: i64, y1: i64, thick: i64, color: u32) {
+    var ax = x0;
+    var ay = y0;
+    let dx = if (x1 >= ax) {
+        x1 - ax
+    } else {
+        ax - x1
+    };
+    let dy = if (y1 >= ay) {
+        y1 - ay
+    } else {
+        ay - y1
+    };
+    let sx: i64 = if (ax < x1) {
+        1
+    } else {
+        -1
+    };
+    let sy: i64 = if (ay < y1) {
+        1
+    } else {
+        -1
+    };
+    var mut_thick = thick;
+    if (mut_thick < 1) {
+        mut_thick = 1;
+    }
+    let half = mut_thick / 2;
+    var err = dx - dy;
+    loop {
+        fb_fill_rect(addr, width, height, ax - half, ay - half, ax - half + mut_thick, ay - half + mut_thick, color);
+        if (ax == x1 && ay == y1) {
+            break;
+        }
+        let e2 = err * 2;
+        if (e2 >= -dy) {
+            err -= dy;
+            ax += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            ay += sy;
+        }
+    }
+}
+
+fn scale_x(h: i64, x: f64) -> f64 {
+    let bs = i64_to_f64(buf_scale(h));
+    return (x * state_get_f64(h, ST_SCALE) + state_get_f64(h, ST_ORIGIN_X)) * bs;
+}
+
+fn scale_y(h: i64, y: f64) -> f64 {
+    let bs = i64_to_f64(buf_scale(h));
+    return (y * state_get_f64(h, ST_SCALE) + state_get_f64(h, ST_ORIGIN_Y)) * bs;
+}
+
+fn recompute_viewport(h: i64) {
+    let lw = state_get_f64(h, ST_LOGICAL_W);
+    let lh = state_get_f64(h, ST_LOGICAL_H);
+    let ww = state_get(h, ST_WIN_W);
+    let wh = state_get(h, ST_WIN_H);
+    let chrome = chrome_height(h);
+    let content_h = wh - chrome;
+    if (lw <= 0.0 || lh <= 0.0 || ww <= 0 || content_h <= 0) {
+        state_set_f64(h, ST_SCALE, 1.0);
+        state_set_f64(h, ST_ORIGIN_X, 0.0);
+        state_set_f64(h, ST_ORIGIN_Y, i64_to_f64(chrome));
+        return;
+    }
+    let sx = i64_to_f64(ww) / lw;
+    let sy = i64_to_f64(content_h) / lh;
+    var s = sx;
+    if (sy < s) {
+        s = sy;
+    }
+    if (s <= 0.0) {
+        s = 1.0;
+    }
+    state_set_f64(h, ST_SCALE, s);
+    state_set_f64(h, ST_ORIGIN_X, (i64_to_f64(ww) - lw * s) / 2.0);
+    state_set_f64(h, ST_ORIGIN_Y, i64_to_f64(chrome) + (i64_to_f64(content_h) - lh * s) / 2.0);
+}
+
+fn surface_to_logical_x(h: i64, value: f64) -> f64 {
+    let s = state_get_f64(h, ST_SCALE);
+    if (s <= 0.0) {
+        return value;
+    }
+    return (value - state_get_f64(h, ST_ORIGIN_X)) / s;
+}
+
+fn surface_to_logical_y(h: i64, value: f64) -> f64 {
+    let s = state_get_f64(h, ST_SCALE);
+    if (s <= 0.0) {
+        return value;
+    }
+    return (value - state_get_f64(h, ST_ORIGIN_Y)) / s;
+}
+
+fn draw_rect_scaled(h: i64, x: f64, y: f64, w: f64, hh: f64, color: u32) {
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let x0 = f64_to_i64(scale_x(h, x));
+    let y0 = f64_to_i64(scale_y(h, y));
+    let x1 = f64_to_i64(scale_x(h, x + w));
+    let y1 = f64_to_i64(scale_y(h, y + hh));
+    fb_fill_rect(addr, bw, bh, x0, y0, x1, y1, native_color(color));
+}
+
+fn draw_round_rect_scaled(h: i64, x: f64, y: f64, w: f64, hh: f64, radius: f64, color: u32) {
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let scale = state_get_f64(h, ST_SCALE) * i64_to_f64(buf_scale(h));
+    let x0 = f64_to_i64(scale_x(h, x));
+    let y0 = f64_to_i64(scale_y(h, y));
+    let x1 = f64_to_i64(scale_x(h, x + w));
+    let y1 = f64_to_i64(scale_y(h, y + hh));
+    let mut_r = f64_to_i64(radius * scale);
+    let half_w = (x1 - x0) / 2;
+    let half_h = (y1 - y0) / 2;
+    var limit = half_w;
+    if (half_h < limit) {
+        limit = half_h;
+    }
+    var r = mut_r;
+    if (r > limit) {
+        r = limit;
+    }
+    let c = native_color(color);
+    if (r <= 0) {
+        fb_fill_rect(addr, bw, bh, x0, y0, x1, y1, c);
+        return;
+    }
+    fb_fill_rect(addr, bw, bh, x0 + r, y0, x1 - r, y1, c);
+    fb_fill_rect(addr, bw, bh, x0, y0 + r, x1, y1 - r, c);
+    fb_fill_circle(addr, bw, bh, x0 + r, y0 + r, r, c);
+    fb_fill_circle(addr, bw, bh, x1 - r, y0 + r, r, c);
+    fb_fill_circle(addr, bw, bh, x0 + r, y1 - r, r, c);
+    fb_fill_circle(addr, bw, bh, x1 - r, y1 - r, r, c);
+}
+
+fn draw_circle_scaled(h: i64, cx: f64, cy: f64, radius: f64, color: u32) {
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let scale = state_get_f64(h, ST_SCALE) * i64_to_f64(buf_scale(h));
+    let icx = f64_to_i64(scale_x(h, cx));
+    let icy = f64_to_i64(scale_y(h, cy));
+    let r = f64_to_i64(radius * scale);
+    fb_fill_circle(addr, bw, bh, icx, icy, r, native_color(color));
+}
+
+fn draw_line_scaled(h: i64, x1: f64, y1: f64, x2: f64, y2: f64, line_width: f64, color: u32) {
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let scale = state_get_f64(h, ST_SCALE) * i64_to_f64(buf_scale(h));
+    let x0 = f64_to_i64(scale_x(h, x1));
+    let y0 = f64_to_i64(scale_y(h, y1));
+    let tx = f64_to_i64(scale_x(h, x2));
+    let ty = f64_to_i64(scale_y(h, y2));
+    var thick = f64_to_i64(line_width * scale);
+    if (thick < 1) {
+        thick = 1;
+    }
+    fb_fill_line(addr, bw, bh, x0, y0, tx, ty, thick, native_color(color));
+}
+
+fn draw_bitmap_text_px(addr: i64, bw: i64, bh: i64, start_x: f64, start_y: f64, unit: f64, color: u32, value: Text) {
+    var cx = start_x;
+    let c = native_color(color);
+    let chars = value.chars();
+    var i: usize = 0;
+    while (i < chars.len()) {
+        let ch = chars.get(i) ?? " ";
+        let ch_bytes = ch.bytes();
+        var code: i32 = 32;
+        if (ch_bytes.len() > 0) {
+            code = (ch_bytes.get(0) ?? 32u8) as i32;
+        }
+        let bits = glyph(code);
+        var mask: u64 = 1u64;
+        var row: i32 = 0;
+        while (row < 7) {
+            var col: i32 = 0;
+            while (col < 5) {
+                if ((bits & mask) != 0u64) {
+                    var px0 = f64_to_i64(cx + (col as f64) * unit);
+                    var px1 = f64_to_i64(cx + ((col + 1) as f64) * unit);
+                    var py0 = f64_to_i64(start_y + (row as f64) * unit);
+                    var py1 = f64_to_i64(start_y + ((row + 1) as f64) * unit);
+                    if (px1 <= px0) {
+                        px1 = px0 + 1;
+                    }
+                    if (py1 <= py0) {
+                        py1 = py0 + 1;
+                    }
+                    fb_fill_rect(addr, bw, bh, px0, py0, px1, py1, c);
+                }
+                mask = mask * 2u64;
+                col += 1;
+            }
+            row += 1;
+        }
+        cx += 6.0 * unit;
+        i += 1;
+    }
+}
+
+fn fs_byte_at(addr: i64) -> i64 {
+    return platform.load_host_u8(addr);
+}
+
+fn fs_be16(addr: i64) -> i64 {
+    return (fs_byte_at(addr) << 8) | fs_byte_at(addr + 1);
+}
+
+fn fs_be32(addr: i64) -> i64 {
+    return (fs_byte_at(addr) << 24) | (fs_byte_at(addr + 1) << 16) | (fs_byte_at(addr + 2) << 8) | fs_byte_at(addr + 3);
+}
+
+fn fs_i16(addr: i64) -> i64 {
+    let value = fs_be16(addr);
+    if (value >= 32768) {
+        return value - 65536;
+    }
+    return value;
+}
+
+fn fs_i8(addr: i64) -> i64 {
+    let value = fs_byte_at(addr);
+    if (value >= 128) {
+        return value - 256;
+    }
+    return value;
+}
+
+fn font_find_table_at(base: i64, len: i64, t0: i64, t1: i64, t2: i64, t3: i64) -> i64 {
+    if (len < 12) {
+        return 0;
+    }
+    let count = fs_be16(base + 4);
+    if (count <= 0 || count > 256) {
+        return 0;
+    }
+    var i: i64 = 0;
+    while (i < count) {
+        let rec = base + 12 + i * 16;
+        if (rec + 16 > base + len) {
+            return 0;
+        }
+        if (fs_byte_at(rec) == t0 && fs_byte_at(rec + 1) == t1 && fs_byte_at(rec + 2) == t2 && fs_byte_at(rec + 3) == t3) {
+            let offset = fs_be32(rec + 8);
+            let tlen = fs_be32(rec + 12);
+            if (offset < 0 || tlen <= 0 || offset + tlen > len) {
+                return 0;
+            }
+            return base + offset;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn font_select_cmap(h: i64, base: i64, len: i64, cmap: i64) -> bool {
+    let end_addr = base + len;
+    if (cmap <= 0 || cmap + 4 > end_addr) {
+        return false;
+    }
+    let count = fs_be16(cmap + 2);
+    var best: i64 = 0;
+    var best_fmt: i64 = 0;
+    var best_score: i64 = -1;
+    var i: i64 = 0;
+    while (i < count) {
+        let rec = cmap + 4 + i * 8;
+        if (rec + 8 > end_addr) {
+            break;
+        }
+        let plat = fs_be16(rec);
+        let enc = fs_be16(rec + 2);
+        let offset = fs_be32(rec + 4);
+        let sub = cmap + offset;
+        if (sub > 0 && sub + 4 <= end_addr) {
+            let fmt = fs_be16(sub);
+            var score: i64 = -1;
+            if (fmt == 12) {
+                score = 30;
+                if (plat == 3 && enc == 10) {
+                    score = 40;
+                } else if (plat == 0) {
+                    score = 35;
+                }
+            } else if (fmt == 4) {
+                score = 10;
+                if (plat == 3 && enc == 1) {
+                    score = 20;
+                } else if (plat == 0) {
+                    score = 15;
+                }
+            }
+            if (score > best_score) {
+                best_score = score;
+                best = sub;
+                best_fmt = fmt;
+            }
+        }
+        i += 1;
+    }
+    if (best == 0) {
+        return false;
+    }
+    state_set(h, ST_FONT_CMAP, best);
+    state_set(h, ST_FONT_CMAP_FMT, best_fmt);
+    return true;
+}
+
+fn font_glyph_index(h: i64, cp: i64) -> i64 {
+    let cmap = state_get(h, ST_FONT_CMAP);
+    let fmt = state_get(h, ST_FONT_CMAP_FMT);
+    if (cmap <= 0) {
+        return 0;
+    }
+    if (fmt == 12) {
+        let groups = fs_be32(cmap + 12);
+        var lo: i64 = 0;
+        var hi = groups - 1;
+        while (lo <= hi) {
+            let mid = (lo + hi) / 2;
+            let g = cmap + 16 + mid * 12;
+            let start = fs_be32(g);
+            let last = fs_be32(g + 4);
+            if (cp < start) {
+                hi = mid - 1;
+            } else if (cp > last) {
+                lo = mid + 1;
+            } else {
+                return fs_be32(g + 8) + (cp - start);
+            }
+        }
+        return 0;
+    }
+    if (fmt == 4) {
+        if (cp > 65535) {
+            return 0;
+        }
+        let segx2 = fs_be16(cmap + 6);
+        if (segx2 < 2) {
+            return 0;
+        }
+        let segs = segx2 / 2;
+        let end_base = cmap + 14;
+        let start_base = end_base + segx2 + 2;
+        let delta_base = start_base + segx2;
+        let range_base = delta_base + segx2;
+        var lo: i64 = 0;
+        var hi = segs - 1;
+        while (lo < hi) {
+            let mid = (lo + hi) / 2;
+            if (fs_be16(end_base + mid * 2) < cp) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let last = fs_be16(end_base + lo * 2);
+        if (cp > last) {
+            return 0;
+        }
+        let start = fs_be16(start_base + lo * 2);
+        if (cp < start) {
+            return 0;
+        }
+        let delta = fs_i16(delta_base + lo * 2);
+        let range = fs_be16(range_base + lo * 2);
+        if (range == 0) {
+            var gid = (cp + delta) % 65536;
+            if (gid < 0) {
+                gid += 65536;
+            }
+            return gid;
+        }
+        let g = fs_be16(range_base + lo * 2 + range + 2 * (cp - start));
+        if (g == 0) {
+            return 0;
+        }
+        var gid = (g + delta) % 65536;
+        if (gid < 0) {
+            gid += 65536;
+        }
+        return gid;
+    }
+    return 0;
+}
+
+fn font_advance_units(h: i64, gid: i64) -> i64 {
+    let metrics = state_get(h, ST_FONT_NUM_HMETRICS);
+    if (metrics <= 0) {
+        return 0;
+    }
+    var index = gid;
+    if (index < 0) {
+        index = 0;
+    }
+    if (index >= metrics) {
+        index = metrics - 1;
+    }
+    return fs_be16(state_get(h, ST_FONT_HMTX) + index * 4);
+}
+
+fn font_loca_off(h: i64, gid: i64) -> i64 {
+    let loca = state_get(h, ST_FONT_LOCA);
+    if (state_get(h, ST_FONT_LOCA_FMT) == 0) {
+        return fs_be16(loca + gid * 2) * 2;
+    }
+    return fs_be32(loca + gid * 4);
+}
+
+pub fn load_font(fs: Fs, handle: u64, path: Text) -> bool {
+    let h = handle_addr(handle);
+    if (!state_ok(h)) {
+        return false;
+    }
+    let content = match (fs.read_text(path)) {
+        Ok(value) => value,
+        Err(_) => {
+            return false;
+        },
+    };
+    let content_len = content.byte_len();
+    if (content_len < 12 || content_len > 67108864) {
+        return false;
+    }
+    let len = usize_to_i64(content_len);
+    let addr = platform.alloc_host_bytes(len);
+    if (addr <= 0) {
+        return false;
+    }
+    let bytes = content.bytes();
+    var i: usize = 0;
+    while (i < content_len) {
+        platform.store_host_u8(addr + usize_to_i64(i), (bytes.get(i) ?? 0u8) as i64);
+        i += 1;
+    }
+    let head = font_find_table_at(addr, len, 104, 101, 97, 100);
+    let maxp = font_find_table_at(addr, len, 109, 97, 120, 112);
+    let hhea = font_find_table_at(addr, len, 104, 104, 101, 97);
+    let hmtx = font_find_table_at(addr, len, 104, 109, 116, 120);
+    let cmap = font_find_table_at(addr, len, 99, 109, 97, 112);
+    let loca = font_find_table_at(addr, len, 108, 111, 99, 97);
+    let glyf = font_find_table_at(addr, len, 103, 108, 121, 102);
+    if (head == 0 || maxp == 0 || hhea == 0 || hmtx == 0 || cmap == 0 || loca == 0 || glyf == 0) {
+        return false;
+    }
+    let units = fs_be16(head + 18);
+    let loca_fmt = fs_i16(head + 50);
+    let num_glyphs = fs_be16(maxp + 4);
+    let asc = fs_i16(hhea + 4);
+    let metrics = fs_be16(hhea + 34);
+    if (units <= 0 || units > 16384 || num_glyphs <= 0 || metrics <= 0 || metrics > num_glyphs || (loca_fmt != 0 && loca_fmt != 1)) {
+        return false;
+    }
+    let scratch = platform.alloc_host_bytes(FONT_SCRATCH_BYTES);
+    let cache = platform.alloc_host_bytes(FONT_CACHE_CAP * FONT_CACHE_ENTRY);
+    let arena = platform.alloc_host_bytes(FONT_ARENA_BYTES);
+    if (scratch <= 0 || cache <= 0 || arena <= 0) {
+        return false;
+    }
+    state_set(h, ST_FONT_ADDR, addr);
+    state_set(h, ST_FONT_LEN, len);
+    state_set(h, ST_FONT_UNITS, units);
+    state_set(h, ST_FONT_LOCA_FMT, loca_fmt);
+    state_set(h, ST_FONT_NUM_GLYPHS, num_glyphs);
+    state_set(h, ST_FONT_ASC, asc);
+    if (asc <= 0) {
+        state_set(h, ST_FONT_ASC, units * 4 / 5);
+    }
+    state_set(h, ST_FONT_NUM_HMETRICS, metrics);
+    state_set(h, ST_FONT_LOCA, loca);
+    state_set(h, ST_FONT_GLYF, glyf);
+    state_set(h, ST_FONT_HMTX, hmtx);
+    state_set(h, ST_FONT_CACHE, cache);
+    state_set(h, ST_FONT_ARENA, arena);
+    state_set(h, ST_FONT_ARENA_CAP, FONT_ARENA_BYTES);
+    state_set(h, ST_FONT_ARENA_USED, 0);
+    state_set(h, ST_FONT_CACHE_COUNT, 0);
+    state_set(h, ST_FONT_CACHE_CAP, FONT_CACHE_CAP);
+    state_set(h, ST_FONT_SCRATCH, scratch);
+    if (!font_select_cmap(h, addr, len, cmap)) {
+        state_set(h, ST_FONT_ADDR, 0);
+        state_set(h, ST_FONT_LEN, 0);
+        return false;
+    }
+    return true;
+}
+
+pub fn load_default_font(fs: Fs, handle: u64) -> bool {
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/lato/Lato-Regular.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/freefont/FreeSans.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf")) {
+        return true;
+    }
+    if (load_font(fs, handle, "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf")) {
+        return true;
+    }
+    return false;
+}
+
+fn font_loaded(h: i64) -> bool {
+    if (!state_ok(h)) {
+        return false;
+    }
+    return state_get(h, ST_FONT_ADDR) > 0 && state_get(h, ST_FONT_SCRATCH) > 0 && state_get(h, ST_FONT_CACHE) > 0 && state_get(h, ST_FONT_ARENA) > 0;
+}
+
+fn floor_i64(value: f64) -> i64 {
+    let truncated = f64_to_i64(value);
+    if (value < 0.0 && i64_to_f64(truncated) > value) {
+        return truncated - 1;
+    }
+    return truncated;
+}
+
+fn ceil_i64(value: f64) -> i64 {
+    let truncated = f64_to_i64(value);
+    if (value > 0.0 && i64_to_f64(truncated) < value) {
+        return truncated + 1;
+    }
+    return truncated;
+}
+
+fn abs_f64(value: f64) -> f64 {
+    if (value < 0.0) {
+        return -value;
+    }
+    return value;
+}
+
+fn min_f64(left: f64, right: f64) -> f64 {
+    if (left < right) {
+        return left;
+    }
+    return right;
+}
+
+fn max_f64(left: f64, right: f64) -> f64 {
+    if (left > right) {
+        return left;
+    }
+    return right;
+}
+
+fn font_point_x(scratch: i64, index: i64, sx: f64, ox: f64) -> f64 {
+    return i64_to_f64(state_get(scratch, SP_PX + index * 8)) * sx + ox;
+}
+
+fn font_point_y(scratch: i64, index: i64, sy: f64, oy: f64) -> f64 {
+    return -i64_to_f64(state_get(scratch, SP_PY + index * 8)) * sy + oy;
+}
+
+fn font_add_edge(h: i64, edges: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> i64 {
+    if (edges >= FONT_MAX_EDGES) {
+        return edges;
+    }
+    if (abs_f64(y1 - y0) < 0.0000001) {
+        return edges;
+    }
+    let base = state_get(h, ST_FONT_SCRATCH) + SP_EDGE + edges * 32;
+    platform.store_host_f64(base, x0);
+    platform.store_host_f64(base + 8, y0);
+    platform.store_host_f64(base + 16, x1);
+    platform.store_host_f64(base + 24, y1);
+    return edges + 1;
+}
+
+fn font_add_quad(h: i64, edges: i64, x0: f64, y0: f64, cx: f64, cy: f64, x1: f64, y1: f64) -> i64 {
+    let length = abs_f64(cx - x0) + abs_f64(cy - y0) + abs_f64(x1 - cx) + abs_f64(y1 - cy);
+    var steps = f64_to_i64(length / 3.0) + 1;
+    if (steps < 2) {
+        steps = 2;
+    }
+    if (steps > 16) {
+        steps = 16;
+    }
+    var px = x0;
+    var py = y0;
+    var out = edges;
+    var s: i64 = 1;
+    while (s <= steps && out < FONT_MAX_EDGES) {
+        let t = i64_to_f64(s) / i64_to_f64(steps);
+        let mt = 1.0 - t;
+        let qx = mt * mt * x0 + 2.0 * mt * t * cx + t * t * x1;
+        let qy = mt * mt * y0 + 2.0 * mt * t * cy + t * t * y1;
+        out = font_add_edge(h, out, px, py, qx, qy);
+        px = qx;
+        py = qy;
+        s += 1;
+    }
+    return out;
+}
+
+fn font_flatten_contour(h: i64, scratch: i64, start_idx: i64, end_idx: i64, sx: f64, sy: f64, ox: f64, oy: f64, edges: i64) -> i64 {
+    var out = edges;
+    let k = end_idx - start_idx + 1;
+    if (k <= 0) {
+        return out;
+    }
+    var first: i64 = -1;
+    var scan: i64 = 0;
+    while (scan < k && first < 0) {
+        let flag = state_get(scratch, SP_ON + (start_idx + scan) * 8);
+        if ((flag & 1) != 0) {
+            first = scan;
+        }
+        scan += 1;
+    }
+    if (first < 0) {
+        let ax = font_point_x(scratch, end_idx, sx, ox);
+        let ay = font_point_y(scratch, end_idx, sy, oy);
+        let bx = font_point_x(scratch, start_idx, sx, ox);
+        let by = font_point_y(scratch, start_idx, sy, oy);
+        var curx = (ax + bx) * 0.5;
+        var cury = (ay + by) * 0.5;
+        var j: i64 = 0;
+        while (j < k && out < FONT_MAX_EDGES) {
+            let pidx = start_idx + j;
+            let nidx = start_idx + ((j + 1) % k);
+            let cx = font_point_x(scratch, pidx, sx, ox);
+            let cy = font_point_y(scratch, pidx, sy, oy);
+            let nx = font_point_x(scratch, nidx, sx, ox);
+            let ny = font_point_y(scratch, nidx, sy, oy);
+            let mx = (cx + nx) * 0.5;
+            let my = (cy + ny) * 0.5;
+            out = font_add_quad(h, out, curx, cury, cx, cy, mx, my);
+            curx = mx;
+            cury = my;
+            j += 1;
+        }
+        return out;
+    }
+    let startx = font_point_x(scratch, start_idx + first, sx, ox);
+    let starty = font_point_y(scratch, start_idx + first, sy, oy);
+    var curx = startx;
+    var cury = starty;
+    var step: i64 = 1;
+    while (step < k && out < FONT_MAX_EDGES) {
+        let idx = start_idx + ((first + step) % k);
+        let flag = state_get(scratch, SP_ON + idx * 8);
+        let px = font_point_x(scratch, idx, sx, ox);
+        let py = font_point_y(scratch, idx, sy, oy);
+        if ((flag & 1) != 0) {
+            out = font_add_edge(h, out, curx, cury, px, py);
+            curx = px;
+            cury = py;
+            step += 1;
+        } else if (step == k - 1) {
+            out = font_add_quad(h, out, curx, cury, px, py, startx, starty);
+            curx = startx;
+            cury = starty;
+            step += 1;
+        } else {
+            let nidx = start_idx + ((first + step + 1) % k);
+            let nflag = state_get(scratch, SP_ON + nidx * 8);
+            let nx = font_point_x(scratch, nidx, sx, ox);
+            let ny = font_point_y(scratch, nidx, sy, oy);
+            if ((nflag & 1) != 0) {
+                out = font_add_quad(h, out, curx, cury, px, py, nx, ny);
+                curx = nx;
+                cury = ny;
+                step += 2;
+            } else {
+                let mx = (px + nx) * 0.5;
+                let my = (py + ny) * 0.5;
+                out = font_add_quad(h, out, curx, cury, px, py, mx, my);
+                curx = mx;
+                cury = my;
+                step += 1;
+            }
+        }
+    }
+    if (curx != startx || cury != starty) {
+        out = font_add_edge(h, out, curx, cury, startx, starty);
+    }
+    return out;
+}
+
+fn font_collect_edges(h: i64, gid: i64, sx: f64, sy: f64, ox: f64, oy: f64, edges: i64, depth: i64) -> i64 {
+    var out = edges;
+    if (gid < 0 || gid >= state_get(h, ST_FONT_NUM_GLYPHS)) {
+        return out;
+    }
+    let glyf = state_get(h, ST_FONT_GLYF);
+    let file_end = state_get(h, ST_FONT_ADDR) + state_get(h, ST_FONT_LEN);
+    let g0 = font_loca_off(h, gid);
+    let g1 = font_loca_off(h, gid + 1);
+    if (g0 < 0 || g1 <= g0 || glyf + g1 > file_end) {
+        return out;
+    }
+    let g = glyf + g0;
+    let gend = glyf + g1;
+    if (g + 10 > gend) {
+        return out;
+    }
+    let nc = fs_i16(g);
+    if (nc < 0) {
+        if (depth >= 5) {
+            return out;
+        }
+        var pos = g + 10;
+        loop {
+            if (pos + 4 > gend) {
+                break;
+            }
+            let flags = fs_be16(pos);
+            let component = fs_be16(pos + 2);
+            pos += 4;
+            var arg1: i64 = 0;
+            var arg2: i64 = 0;
+            if ((flags & 1) != 0) {
+                if (pos + 4 > gend) {
+                    break;
+                }
+                arg1 = fs_i16(pos);
+                arg2 = fs_i16(pos + 2);
+                pos += 4;
+            } else {
+                if (pos + 2 > gend) {
+                    break;
+                }
+                arg1 = fs_i8(pos);
+                arg2 = fs_i8(pos + 1);
+                pos += 2;
+            }
+            var csx = 1.0;
+            var csy = 1.0;
+            var supported = true;
+            if ((flags & 8) != 0) {
+                if (pos + 2 > gend) {
+                    break;
+                }
+                let scale = i64_to_f64(fs_i16(pos)) / 16384.0;
+                pos += 2;
+                csx = scale;
+                csy = scale;
+            } else if ((flags & 64) != 0) {
+                if (pos + 4 > gend) {
+                    break;
+                }
+                csx = i64_to_f64(fs_i16(pos)) / 16384.0;
+                csy = i64_to_f64(fs_i16(pos + 2)) / 16384.0;
+                pos += 4;
+            } else if ((flags & 128) != 0) {
+                if (pos + 8 > gend) {
+                    break;
+                }
+                pos += 8;
+                supported = false;
+            }
+            if ((flags & 2) != 0 && supported && out < FONT_MAX_EDGES) {
+                let nsx = sx * csx;
+                let nsy = sy * csy;
+                let nox = ox + sx * i64_to_f64(arg1);
+                let noy = oy - sy * i64_to_f64(arg2);
+                out = font_collect_edges(h, component, nsx, nsy, nox, noy, out, depth + 1);
+            }
+            if ((flags & 32) == 0) {
+                break;
+            }
+        }
+        return out;
+    }
+    if (nc <= 0 || nc > 256) {
+        return out;
+    }
+    let end_base = g + 10;
+    if (end_base + nc * 2 + 2 > gend) {
+        return out;
+    }
+    let npts = fs_be16(end_base + (nc - 1) * 2) + 1;
+    if (npts <= 0 || npts > FONT_MAX_POINTS) {
+        return out;
+    }
+    var previous: i64 = -1;
+    var ci: i64 = 0;
+    while (ci < nc) {
+        let ep = fs_be16(end_base + ci * 2);
+        if (ep < previous || ep < 0 || ep >= npts) {
+            return out;
+        }
+        previous = ep;
+        ci += 1;
+    }
+    let ilen = fs_be16(end_base + nc * 2);
+    var pos = end_base + nc * 2 + 2 + ilen;
+    if (pos > gend) {
+        return out;
+    }
+    let scratch = state_get(h, ST_FONT_SCRATCH);
+    var count: i64 = 0;
+    while (count < npts) {
+        if (pos >= gend) {
+            return out;
+        }
+        let flag = fs_byte_at(pos);
+        pos += 1;
+        state_set(scratch, SP_ON + count * 8, flag);
+        count += 1;
+        if ((flag & 8) != 0) {
+            if (pos >= gend) {
+                return out;
+            }
+            var repeat = fs_byte_at(pos);
+            pos += 1;
+            while (repeat > 0 && count < npts) {
+                state_set(scratch, SP_ON + count * 8, flag);
+                count += 1;
+                repeat -= 1;
+            }
+        }
+    }
+    var x: i64 = 0;
+    var pi: i64 = 0;
+    while (pi < npts) {
+        let flag = state_get(scratch, SP_ON + pi * 8);
+        if ((flag & 2) != 0) {
+            if (pos >= gend) {
+                return out;
+            }
+            let delta = fs_byte_at(pos);
+            pos += 1;
+            if ((flag & 16) != 0) {
+                x += delta;
+            } else {
+                x -= delta;
+            }
+        } else if ((flag & 16) == 0) {
+            if (pos + 2 > gend) {
+                return out;
+            }
+            x += fs_i16(pos);
+            pos += 2;
+        }
+        state_set(scratch, SP_PX + pi * 8, x);
+        pi += 1;
+    }
+    var y: i64 = 0;
+    pi = 0;
+    while (pi < npts) {
+        let flag = state_get(scratch, SP_ON + pi * 8);
+        if ((flag & 4) != 0) {
+            if (pos >= gend) {
+                return out;
+            }
+            let delta = fs_byte_at(pos);
+            pos += 1;
+            if ((flag & 32) != 0) {
+                y += delta;
+            } else {
+                y -= delta;
+            }
+        } else if ((flag & 32) == 0) {
+            if (pos + 2 > gend) {
+                return out;
+            }
+            y += fs_i16(pos);
+            pos += 2;
+        }
+        state_set(scratch, SP_PY + pi * 8, y);
+        pi += 1;
+    }
+    var start: i64 = 0;
+    ci = 0;
+    while (ci < nc && out < FONT_MAX_EDGES) {
+        let last = fs_be16(end_base + ci * 2);
+        out = font_flatten_contour(h, scratch, start, last, sx, sy, ox, oy, out);
+        start = last + 1;
+        ci += 1;
+    }
+    return out;
+}
+
+fn font_retrieve_edges(h: i64, gid: i64, px_size: i64) -> i64 {
+    let units = state_get(h, ST_FONT_UNITS);
+    if (units <= 0) {
+        return 0;
+    }
+    let scale = i64_to_f64(px_size) / i64_to_f64(units);
+    return font_collect_edges(h, gid, scale, scale, 0.0, 0.0, 0, 0);
+}
+
+fn font_cache_lookup(h: i64, cp: i64, px_size: i64) -> i64 {
+    let count = state_get(h, ST_FONT_CACHE_COUNT);
+    let base = state_get(h, ST_FONT_CACHE);
+    var i: i64 = 0;
+    while (i < count) {
+        let entry = base + i * FONT_CACHE_ENTRY;
+        if (state_get(entry, FC_CODE) == cp && state_get(entry, FC_PX) == px_size) {
+            return entry;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+fn font_cache_reserve(h: i64, bytes: i64) -> i64 {
+    var need = bytes;
+    if (need < 0) {
+        need = 0;
+    }
+    let count = state_get(h, ST_FONT_CACHE_COUNT);
+    let cap = state_get(h, ST_FONT_CACHE_CAP);
+    let used = state_get(h, ST_FONT_ARENA_USED);
+    let arena_cap = state_get(h, ST_FONT_ARENA_CAP);
+    if (count >= cap || used + need > arena_cap) {
+        state_set(h, ST_FONT_CACHE_COUNT, 0);
+        state_set(h, ST_FONT_ARENA_USED, 0);
+    }
+    let base = state_get(h, ST_FONT_ARENA);
+    let current = state_get(h, ST_FONT_ARENA_USED);
+    state_set(h, ST_FONT_ARENA_USED, current + need);
+    return base + current;
+}
+
+fn font_cache_push(h: i64, cp: i64, px_size: i64, gid: i64, x0: i64, y0: i64, w: i64, hgt: i64, advance: f64, bitmap: i64, length: i64) -> i64 {
+    let count = state_get(h, ST_FONT_CACHE_COUNT);
+    let entry = state_get(h, ST_FONT_CACHE) + count * FONT_CACHE_ENTRY;
+    state_set(entry, FC_CODE, cp);
+    state_set(entry, FC_PX, px_size);
+    state_set(entry, FC_GID, gid);
+    state_set(entry, FC_X0, x0);
+    state_set(entry, FC_Y0, y0);
+    state_set(entry, FC_W, w);
+    state_set(entry, FC_H, hgt);
+    state_set_f64(entry, FC_ADVANCE, advance);
+    state_set(entry, FC_BITMAP, bitmap);
+    state_set(entry, FC_LEN, length);
+    state_set(h, ST_FONT_CACHE_COUNT, count + 1);
+    return entry;
+}
+
+fn font_add_span(bitmap: i64, w: i64, py: i64, left: f64, right: f64) {
+    if (right <= 0.0 || left >= i64_to_f64(w) || right <= left) {
+        return;
+    }
+    var l = left;
+    var r = right;
+    if (l < 0.0) {
+        l = 0.0;
+    }
+    if (r > i64_to_f64(w)) {
+        r = i64_to_f64(w);
+    }
+    let start_px = floor_i64(l);
+    let end_px = ceil_i64(r);
+    var p = start_px;
+    while (p < end_px) {
+        if (p >= 0 && p < w) {
+            let a = max_f64(l, i64_to_f64(p));
+            let b = min_f64(r, i64_to_f64(p + 1));
+            if (b > a) {
+                let add = f64_to_i64((b - a) * 32.0 + 0.5);
+                if (add > 0) {
+                    let at = bitmap + py * w + p;
+                    var value = platform.load_host_u8(at) + add;
+                    if (value > 255) {
+                        value = 255;
+                    }
+                    platform.store_host_u8(at, value);
+                }
+            }
+        }
+        p += 1;
+    }
+}
+
+fn font_rasterize_bitmap(h: i64, bitmap: i64, w: i64, hgt: i64, x0: i64, y0: i64, edges: i64) {
+    let scratch = state_get(h, ST_FONT_SCRATCH);
+    let edge_base = scratch + SP_EDGE;
+    let cross_base = scratch + SP_CROSS;
+    let x0f = i64_to_f64(x0);
+    var py: i64 = 0;
+    while (py < hgt) {
+        var sub: i64 = 0;
+        while (sub < 8) {
+            let sy = i64_to_f64(y0) + i64_to_f64(py) + (i64_to_f64(sub) + 0.5) / 8.0;
+            var ncross: i64 = 0;
+            var ei: i64 = 0;
+            while (ei < edges) {
+                let eb = edge_base + ei * 32;
+                let ax = platform.load_host_f64(eb);
+                let ay = platform.load_host_f64(eb + 8);
+                let bx = platform.load_host_f64(eb + 16);
+                let by = platform.load_host_f64(eb + 24);
+                if (ay != by) {
+                    var dir = 1.0;
+                    var ylo = ay;
+                    var yhi = by;
+                    if (ay > by) {
+                        dir = -1.0;
+                        ylo = by;
+                        yhi = ay;
+                    }
+                    if (sy >= ylo && sy < yhi && ncross < FONT_MAX_CROSSINGS) {
+                        let ix = ax + (sy - ay) * (bx - ax) / (by - ay);
+                        let cb = cross_base + ncross * 16;
+                        platform.store_host_f64(cb, ix);
+                        platform.store_host_f64(cb + 8, dir);
+                        ncross += 1;
+                    }
+                }
+                ei += 1;
+            }
+            if (ncross >= 2) {
+                var si: i64 = 1;
+                while (si < ncross) {
+                    let src = cross_base + si * 16;
+                    let keyx = platform.load_host_f64(src);
+                    let keyd = platform.load_host_f64(src + 8);
+                    var j = si - 1;
+                    while (j >= 0) {
+                        let dst = cross_base + j * 16;
+                        if (platform.load_host_f64(dst) <= keyx) {
+                            break;
+                        }
+                        platform.store_host_f64(dst + 16, platform.load_host_f64(dst));
+                        platform.store_host_f64(dst + 24, platform.load_host_f64(dst + 8));
+                        j -= 1;
+                    }
+                    let dst = cross_base + (j + 1) * 16;
+                    platform.store_host_f64(dst, keyx);
+                    platform.store_host_f64(dst + 8, keyd);
+                    si += 1;
+                }
+                var winding: i64 = 0;
+                var prev = 0.0;
+                var have = false;
+                var ci: i64 = 0;
+                while (ci < ncross) {
+                    let cb = cross_base + ci * 16;
+                    let lx = platform.load_host_f64(cb) - x0f;
+                    let dir = platform.load_host_f64(cb + 8);
+                    if (winding != 0 && have && lx > prev) {
+                        font_add_span(bitmap, w, py, prev, lx);
+                    }
+                    if (dir > 0.0) {
+                        winding += 1;
+                    } else {
+                        winding -= 1;
+                    }
+                    prev = lx;
+                    have = true;
+                    ci += 1;
+                }
+            }
+            sub += 1;
+        }
+        py += 1;
+    }
+}
+
+fn font_rasterize_glyph(h: i64, cp: i64, px_size: i64, gid: i64) -> i64 {
+    let units = state_get(h, ST_FONT_UNITS);
+    let advance = i64_to_f64(font_advance_units(h, gid)) * i64_to_f64(px_size) / i64_to_f64(units);
+    let edges = font_retrieve_edges(h, gid, px_size);
+    if (edges <= 0) {
+        let bitmap = font_cache_reserve(h, 0);
+        return font_cache_push(h, cp, px_size, gid, 0, 0, 0, 0, advance, bitmap, 0);
+    }
+    let scratch = state_get(h, ST_FONT_SCRATCH);
+    let edge_base = scratch + SP_EDGE;
+    let eb0 = edge_base;
+    var minx = platform.load_host_f64(eb0);
+    var maxx = platform.load_host_f64(eb0);
+    var miny = platform.load_host_f64(eb0 + 8);
+    var maxy = platform.load_host_f64(eb0 + 8);
+    var ei: i64 = 0;
+    while (ei < edges) {
+        let eb = edge_base + ei * 32;
+        let ax = platform.load_host_f64(eb);
+        let ay = platform.load_host_f64(eb + 8);
+        let bx = platform.load_host_f64(eb + 16);
+        let by = platform.load_host_f64(eb + 24);
+        if (ax < minx) {
+            minx = ax;
+        }
+        if (ax > maxx) {
+            maxx = ax;
+        }
+        if (bx < minx) {
+            minx = bx;
+        }
+        if (bx > maxx) {
+            maxx = bx;
+        }
+        if (ay < miny) {
+            miny = ay;
+        }
+        if (ay > maxy) {
+            maxy = ay;
+        }
+        if (by < miny) {
+            miny = by;
+        }
+        if (by > maxy) {
+            maxy = by;
+        }
+        ei += 1;
+    }
+    let x0 = floor_i64(minx) - 1;
+    let x1 = ceil_i64(maxx) + 1;
+    let y0 = floor_i64(miny) - 1;
+    let y1 = ceil_i64(maxy) + 1;
+    let w = x1 - x0;
+    let hgt = y1 - y0;
+    if (w <= 0 || hgt <= 0 || w > 256 || hgt > 256) {
+        let bitmap = font_cache_reserve(h, 0);
+        return font_cache_push(h, cp, px_size, gid, 0, 0, 0, 0, advance, bitmap, 0);
+    }
+    let padded = ((w * hgt + 3) / 4) * 4;
+    let bitmap = font_cache_reserve(h, padded);
+    platform.fill_host_u32(bitmap, padded / 4, 0u32);
+    font_rasterize_bitmap(h, bitmap, w, hgt, x0, y0, edges);
+    return font_cache_push(h, cp, px_size, gid, x0, y0, w, hgt, advance, bitmap, padded);
+}
+
+fn font_codepoint(ch: Text) -> i64 {
+    let bytes = ch.bytes();
+    let length = bytes.len();
+    if (length <= 0) {
+        return 32;
+    }
+    let b0 = (bytes.get(0) ?? 0u8) as i64;
+    if (b0 < 128) {
+        return b0;
+    }
+    if (b0 >= 192 && b0 < 224 && length >= 2) {
+        let b1 = (bytes.get(1) ?? 0u8) as i64;
+        return (b0 - 192) * 64 + (b1 - 128);
+    }
+    if (b0 >= 224 && b0 < 240 && length >= 3) {
+        let b1 = (bytes.get(1) ?? 0u8) as i64;
+        let b2 = (bytes.get(2) ?? 0u8) as i64;
+        return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128);
+    }
+    if (b0 >= 240 && b0 < 248 && length >= 4) {
+        let b1 = (bytes.get(1) ?? 0u8) as i64;
+        let b2 = (bytes.get(2) ?? 0u8) as i64;
+        let b3 = (bytes.get(3) ?? 0u8) as i64;
+        return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128);
+    }
+    return 63;
+}
+
+fn blend_mask(addr: i64, bw: i64, bh: i64, dx: i64, dy: i64, mask: i64, w: i64, hgt: i64, color: u32) {
+    if (mask <= 0 || w <= 0 || hgt <= 0) {
+        return;
+    }
+    let sr = ((color >> 24) & 255u32) as i64;
+    let sg = ((color >> 16) & 255u32) as i64;
+    let sb = ((color >> 8) & 255u32) as i64;
+    let sa = (color & 255u32) as i64;
+    var x0 = dx;
+    if (x0 < 0) {
+        x0 = 0;
+    }
+    var y0 = dy;
+    if (y0 < 0) {
+        y0 = 0;
+    }
+    var x1 = dx + w;
+    if (x1 > bw) {
+        x1 = bw;
+    }
+    var y1 = dy + hgt;
+    if (y1 > bh) {
+        y1 = bh;
+    }
+    if (x0 >= x1 || y0 >= y1) {
+        return;
+    }
+    var y = y0;
+    while (y < y1) {
+        var x = x0;
+        while (x < x1) {
+            var cov: i64 = platform.load_host_u8(mask + (y - dy) * w + (x - dx));
+            if (cov > 0i64) {
+                if (sa < 255i64) {
+                    cov = cov * sa / 255i64;
+                }
+                if (cov > 0i64) {
+                    let at = addr + (y * bw + x) * 4;
+                    let pixel = platform.load_host_u32(at);
+                    let dr = (pixel >> 16) & 255i64;
+                    let dg = (pixel >> 8) & 255i64;
+                    let db = pixel & 255i64;
+                    let inv: i64 = 255i64 - cov;
+                    let nr = (sr * cov + dr * inv) / 255i64;
+                    let ng = (sg * cov + dg * inv) / 255i64;
+                    let nb = (sb * cov + db * inv) / 255i64;
+                    let da = (pixel >> 24) & 255i64;
+                    platform.store_host_u32(at, (da << 24) | (nr << 16) | (ng << 8) | nb);
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+}
+
+fn draw_font_text_px(h: i64, addr: i64, bw: i64, bh: i64, top_y: f64, start_x: f64, em: f64, color: u32, value: Text) {
+    let units = state_get(h, ST_FONT_UNITS);
+    if (units <= 0) {
+        return;
+    }
+    var px_size = floor_i64(em + 0.5);
+    if (px_size < 4) {
+        px_size = 4;
+    }
+    if (px_size > 256) {
+        px_size = 256;
+    }
+    let asc_ratio = i64_to_f64(state_get(h, ST_FONT_ASC)) / i64_to_f64(units);
+    let baseline = top_y + asc_ratio * i64_to_f64(px_size);
+    let baseline_i = floor_i64(baseline + 0.5);
+    var pen_x = start_x;
+    let chars = value.chars();
+    var i: usize = 0;
+    while (i < chars.len()) {
+        let cp = font_codepoint(chars.get(i) ?? " ");
+        var key_cp = cp;
+        var gid = font_glyph_index(h, cp);
+        if (gid == 0) {
+            key_cp = 63;
+            gid = font_glyph_index(h, 63);
+        }
+        if (gid != 0) {
+            var entry = font_cache_lookup(h, key_cp, px_size);
+            if (entry == 0) {
+                entry = font_rasterize_glyph(h, key_cp, px_size, gid);
+            }
+            if (entry != 0) {
+                let w = state_get(entry, FC_W);
+                let hgt = state_get(entry, FC_H);
+                if (w > 0 && hgt > 0) {
+                    let dest_x = floor_i64(pen_x + 0.5) + state_get(entry, FC_X0);
+                    let dest_y = baseline_i + state_get(entry, FC_Y0);
+                    blend_mask(addr, bw, bh, dest_x, dest_y, state_get(entry, FC_BITMAP), w, hgt, color);
+                }
+                pen_x += state_get_f64(entry, FC_ADVANCE);
+            } else {
+                pen_x += i64_to_f64(px_size) * 0.5;
+            }
+        } else {
+            pen_x += i64_to_f64(px_size) * 0.3;
+        }
+        i += 1;
+    }
+}
+
+fn measure_font_text_px(h: i64, em: f64, value: Text) -> f64 {
+    let units = state_get(h, ST_FONT_UNITS);
+    if (units <= 0) {
+        return 0.0;
+    }
+    var px_size = floor_i64(em + 0.5);
+    if (px_size < 4) {
+        px_size = 4;
+    }
+    if (px_size > 256) {
+        px_size = 256;
+    }
+    let scale = i64_to_f64(px_size) / i64_to_f64(units);
+    var total_width = 0.0;
+    let chars = value.chars();
+    var i: usize = 0;
+    while (i < chars.len()) {
+        let cp = font_codepoint(chars.get(i) ?? " ");
+        var gid = font_glyph_index(h, cp);
+        if (gid == 0) {
+            gid = font_glyph_index(h, 63);
+        }
+        if (gid != 0) {
+            total_width += i64_to_f64(font_advance_units(h, gid)) * scale;
+        }
+        i += 1;
+    }
+    return total_width;
+}
+
+fn draw_text_px(h: i64, addr: i64, bw: i64, bh: i64, top_y: f64, start_x: f64, em: f64, fallback_unit: f64, color: u32, value: Text) {
+    if (font_loaded(h)) {
+        draw_font_text_px(h, addr, bw, bh, top_y, start_x, em, color, value);
+        return;
+    }
+    draw_bitmap_text_px(addr, bw, bh, start_x, top_y, fallback_unit, color, value);
+}
+
+fn draw_text_scaled(h: i64, x: f64, y: f64, size: f64, color: u32, value: Text) {
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let pixel_scale = state_get_f64(h, ST_SCALE) * i64_to_f64(buf_scale(h));
+    var unit = pixel_scale * (text_scale(size) as f64);
+    if (unit < 1.0) {
+        unit = 1.0;
+    }
+    draw_text_px(h, addr, bw, bh, scale_y(h, y), scale_x(h, x), size * pixel_scale, unit, color, value);
+}
+
+fn i64_to_u8(value: i64) -> u8 {
+    return match (value as? u8) {
+        Some(converted) => converted,
+        None => 0u8,
+    };
+}
+
+fn title_text(h: i64) -> Text {
+    let len = state_get(h, ST_TITLE_LEN);
+    if (len <= 0) {
+        return "";
+    }
+    var bytes = Bytes.new();
+    var i: i64 = 0;
+    while (i < len) {
+        bytes.push(i64_to_u8(platform.load_host_u8(h + ST_TITLE_BUF + i)));
+        i += 1;
+    }
+    return match (Text.from_utf8(bytes)) {
+        Ok(value) => value,
+        Err(_) => "Cerulean",
+    };
+}
+
+fn chrome_outline(addr: i64, bw: i64, bh: i64, x0: i64, y0: i64, x1: i64, y1: i64, thick: i64, color: u32) {
+    fb_fill_rect(addr, bw, bh, x0, y0, x1, y0 + thick, color);
+    fb_fill_rect(addr, bw, bh, x0, y1 - thick, x1, y1, color);
+    fb_fill_rect(addr, bw, bh, x0, y0, x0 + thick, y1, color);
+    fb_fill_rect(addr, bw, bh, x1 - thick, y0, x1, y1, color);
+}
+
+fn draw_chrome(h: i64) {
+    if (chrome_height(h) <= 0) {
+        return;
+    }
+    let addr = fb_addr(h);
+    if (addr <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    let bs = buf_scale(h);
+    let win_w = state_get(h, ST_WIN_W);
+    let pix_w = win_w * bs;
+    let pix_h = CHROME_HEIGHT * bs;
+    if (pix_w <= 0 || pix_h <= 0) {
+        return;
+    }
+    fb_fill_rect(addr, bw, bh, 0, 0, pix_w, pix_h, native_color(0x080d18ffu32));
+    fb_fill_rect(addr, bw, bh, 0, pix_h - bs, pix_w, pix_h, native_color(0x243554ffu32));
+    let hover = state_get(h, ST_CHROME_HOVER);
+    let right = win_w * bs;
+    let button_w = CHROME_BUTTON_W * bs;
+    let close_x = right - button_w;
+    let max_x = close_x - button_w;
+    let min_x = max_x - button_w;
+    if (hover == CHROME_BUTTON_CLOSE) {
+        fb_fill_rect(addr, bw, bh, close_x, 0, right, pix_h, native_color(0xc63b3bffu32));
+    } else if (hover == CHROME_BUTTON_MAX) {
+        fb_fill_rect(addr, bw, bh, max_x, 0, close_x, pix_h, native_color(0x172235ffu32));
+    } else if (hover == CHROME_BUTTON_MIN) {
+        fb_fill_rect(addr, bw, bh, min_x, 0, max_x, pix_h, native_color(0x172235ffu32));
+    }
+    let title = title_text(h);
+    if (title.byte_len() > 0) {
+        let title_em = 13.0 * i64_to_f64(bs);
+        var title_top = 12.6 * i64_to_f64(bs);
+        if (!font_loaded(h)) {
+            title_top = 15.3 * i64_to_f64(bs);
+        }
+        draw_text_px(h, addr, bw, bh, title_top, 14.0 * i64_to_f64(bs), title_em, 1.35 * i64_to_f64(bs), 0xf2f6ffffu32, title);
+    }
+    let cy = pix_h / 2;
+    let icon = native_color(0xf2f6ffffu32);
+    let stroke = (bs * 3) / 2;
+    var mut_stroke = stroke;
+    if (mut_stroke < 1i64) {
+        mut_stroke = 1i64;
+    }
+    let r = bs * 5i64;
+    let min_cx = min_x + button_w / 2;
+    fb_fill_rect(addr, bw, bh, min_cx - r, cy + bs, min_cx + r, cy + bs + mut_stroke, icon);
+    let max_cx = max_x + button_w / 2;
+    let half = bs * 5i64;
+    if (state_get(h, ST_MAXIMIZED) != 0) {
+        let off = bs * 2i64;
+        chrome_outline(addr, bw, bh, max_cx - half + off, cy - half, max_cx + half, cy + half - off, mut_stroke, icon);
+        chrome_outline(addr, bw, bh, max_cx - half, cy - half + off, max_cx + half - off, cy + half, mut_stroke, icon);
+    } else {
+        chrome_outline(addr, bw, bh, max_cx - half, cy - half, max_cx + half, cy + half, mut_stroke, icon);
+    }
+    let close_cx = close_x + button_w / 2;
+    let xr = bs * 5i64;
+    fb_fill_line(addr, bw, bh, close_cx - xr, cy - xr, close_cx + xr, cy + xr, mut_stroke, icon);
+    fb_fill_line(addr, bw, bh, close_cx - xr, cy + xr, close_cx + xr, cy - xr, mut_stroke, icon);
+}
+
+fn draw_image_scaled(h: i64, x: f64, y: f64, w: f64, hh: f64, pixels: u64, pixel_width: u32, pixel_height: u32) {
+    let addr = fb_addr(h);
+    if (addr <= 0 || pixel_width == 0u32 || pixel_height == 0u32) {
+        return;
+    }
+    let src: i64 = match (pixels as? i64) {
+        Some(value) => value,
+        None => 0i64,
+    };
+    if (src <= 0) {
+        return;
+    }
+    let bw = state_get(h, ST_DRAW_W);
+    let bh = state_get(h, ST_DRAW_H);
+    var x0 = f64_to_i64(scale_x(h, x));
+    var y0 = f64_to_i64(scale_y(h, y));
+    var x1 = f64_to_i64(scale_x(h, x + w));
+    var y1 = f64_to_i64(scale_y(h, y + hh));
+    if (x0 < 0) {
+        x0 = 0;
+    }
+    if (y0 < 0) {
+        y0 = 0;
+    }
+    if (x1 > bw) {
+        x1 = bw;
+    }
+    if (y1 > bh) {
+        y1 = bh;
+    }
+    let dw = x1 - x0;
+    let dh = y1 - y0;
+    if (dw <= 0 || dh <= 0) {
+        return;
+    }
+    let sw = pixel_width as i64;
+    let sh = pixel_height as i64;
+    var dy: i64 = 0;
+    while (dy < dh) {
+        let sy = (dy * sh) / dh;
+        var dx: i64 = 0;
+        while (dx < dw) {
+            let sx = (dx * sw) / dw;
+            let pixel = rd_u32(src + (sy * sw + sx) * 4);
+            platform.store_host_u32(addr + ((y0 + dy) * bw + (x0 + dx)) * 4, pixel);
+            dx += 1;
+        }
+        dy += 1;
+    }
+}
+
+fn payload_string_is(payload: i64, value: Text) -> bool {
+    let slen = rd_u32(payload + 4);
+    let bytes = value.bytes();
+    if (slen != usize_to_i64(bytes.len()) + 1) {
+        return false;
+    }
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let got = rd_u8(payload + 8 + usize_to_i64(i));
+        let expected = (bytes.get(i) ?? 0u8) as i64;
+        if (got != expected) {
+            return false;
+        }
+        i += 1;
+    }
+    return rd_u8(payload + 8 + usize_to_i64(bytes.len())) == 0;
+}
+
+fn mark_connection_error(h: i64) {
+    state_set(h, ST_CLOSED, 1);
+    state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 1);
+}
+
+fn req_begin(h: i64) -> i64 {
+    return state_get(h, ST_TX) + 8;
+}
+
+fn req_send(h: i64, obj: u64, opcode: u64, body_len: i64) -> bool {
+    let tx = state_get(h, ST_TX);
+    let total = body_len + 8;
+    if (total > state_get(h, ST_TX_CAP)) {
+        mark_connection_error(h);
+        return false;
+    }
+    wr_u32(tx, u64_to_i64(obj) & 4294967295);
+    wr_u32(tx + 4, ((total << 16) | (u64_to_i64(opcode) & 65535)) & 4294967295);
+    let sent = platform.write_host_fd(state_get(h, ST_FD), tx, total);
+    if (sent == total) {
+        return true;
+    }
+    mark_connection_error(h);
+    return false;
+}
+
+fn req_send_fd(h: i64, obj: u64, opcode: u64, body_len: i64, pass_fd: i64) -> bool {
+    let tx = state_get(h, ST_TX);
+    let total = body_len + 8;
+    if (total > state_get(h, ST_TX_CAP)) {
+        mark_connection_error(h);
+        return false;
+    }
+    wr_u32(tx, u64_to_i64(obj) & 4294967295);
+    wr_u32(tx + 4, ((total << 16) | (u64_to_i64(opcode) & 65535)) & 4294967295);
+    let fd = state_get(h, ST_FD);
+    let sent = platform.send_host_fd(fd, tx, total, pass_fd);
+    if (sent == total) {
+        return true;
+    }
+    if (sent > 0 && sent < total) {
+        let rest = platform.write_host_fd(fd, tx + sent, total - sent);
+        if (rest == total - sent) {
+            return true;
+        }
+    }
+    mark_connection_error(h);
+    return false;
+}
+
+fn put_string(addr: i64, offset: i64, value: Text) -> i64 {
+    let bytes = value.bytes();
+    let len = usize_to_i64(bytes.len()) + 1;
+    wr_u32(addr + offset, len);
+    var pos = offset + 4;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        wr_u8(addr + pos, (bytes.get(i) ?? 0u8) as i64);
+        pos += 1;
+        i += 1;
+    }
+    wr_u8(addr + pos, 0);
+    pos += 1;
+    while ((pos - offset) % 4 != 0) {
+        wr_u8(addr + pos, 0);
+        pos += 1;
+    }
+    return pos;
+}
+
+fn alloc_id(h: i64) -> u64 {
+    let id = state_get(h, ST_NEXT_ID);
+    state_set(h, ST_NEXT_ID, id + 1);
+    return i64_to_u64(id);
+}
+
+fn bind_global(h: i64, registry: u64, name: i64, iface: Text, version: i64, new_id: u64) -> bool {
+    let b = req_begin(h);
+    wr_u32(b, name);
+    let pos = put_string(b, 4, iface);
+    wr_u32(b + pos, version);
+    wr_u32(b + pos + 4, u64_to_i64(new_id));
+    return req_send(h, registry, 0u64, pos + 8);
+}
+
+fn send_ack_configure(h: i64, serial: i64) {
+    let b = req_begin(h);
+    wr_u32(b, serial);
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_XDG_SURFACE)), 4u64, 4);
+}
+
+fn send_pong(h: i64, serial: i64) {
+    let b = req_begin(h);
+    wr_u32(b, serial);
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_WM_BASE)), 3u64, 4);
+}
+
+fn store_title(h: i64, title: Text) {
+    let bytes = title.bytes();
+    var len = usize_to_i64(bytes.len());
+    if (len > 255) {
+        len = 255;
+    }
+    var i: i64 = 0;
+    while (i < len) {
+        platform.store_host_u8(h + ST_TITLE_BUF + i, (bytes.get(usize_i64(i)) ?? 0u8) as i64);
+        i += 1;
+    }
+    state_set(h, ST_TITLE_LEN, len);
+}
+
+fn send_set_title(h: i64, title: Text) {
+    store_title(h, title);
+    state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 128);
+    let b = req_begin(h);
+    let pos = put_string(b, 0, title);
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 2u64, pos);
+}
+
+fn send_set_app_id(h: i64, app_id: Text) {
+    let b = req_begin(h);
+    let pos = put_string(b, 0, app_id);
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 3u64, pos);
+}
+
+fn send_min_size(h: i64, width: i64, height: i64) {
+    let b = req_begin(h);
+    wr_u32(b, width & 4294967295);
+    wr_u32(b + 4, height & 4294967295);
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 8u64, 8);
+}
+
+fn send_set_fullscreen(h: i64, enabled: bool) {
+    if (enabled) {
+        let b = req_begin(h);
+        wr_u32(b, 0);
+        let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 11u64, 4);
+    } else {
+        let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 12u64, 0);
+    }
+}
+
+fn send_set_maximized(h: i64, enabled: bool) {
+    if (enabled) {
+        let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 9u64, 0);
+    } else {
+        let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 10u64, 0);
+    }
+}
+
+fn send_set_minimized(h: i64) {
+    let _ = req_send(h, i64_to_u64(state_get(h, ST_TOPLEVEL)), 13u64, 0);
+}
+
+fn send_begin_move(h: i64, serial: i64) {
+    let seat = state_get(h, ST_SEAT);
+    let toplevel = state_get(h, ST_TOPLEVEL);
+    if (seat <= 0 || toplevel <= 0 || serial <= 0) {
+        return;
+    }
+    let b = req_begin(h);
+    wr_u32(b, seat);
+    wr_u32(b + 4, serial);
+    let _ = req_send(h, i64_to_u64(toplevel), 5u64, 8);
+}
+
+fn send_begin_resize(h: i64, serial: i64, edges: i64) {
+    let seat = state_get(h, ST_SEAT);
+    let toplevel = state_get(h, ST_TOPLEVEL);
+    if (seat <= 0 || toplevel <= 0 || serial <= 0) {
+        return;
+    }
+    let b = req_begin(h);
+    wr_u32(b, seat);
+    wr_u32(b + 4, serial);
+    wr_u32(b + 8, edges);
+    let _ = req_send(h, i64_to_u64(toplevel), 6u64, 12);
+}
+
+fn send_set_buffer_scale(h: i64, scale: i64) {
+    if (state_get(h, ST_COMPOSITOR_VER) < 3) {
+        return;
+    }
+    let surface = state_get(h, ST_SURFACE);
+    if (surface <= 0) {
+        return;
+    }
+    let b = req_begin(h);
+    wr_u32(b, scale);
+    let _ = req_send(h, i64_to_u64(surface), 8u64, 4);
+}
+
+fn send_create_surface(h: i64, surface_id: u64) -> bool {
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(surface_id));
+    return req_send(h, i64_to_u64(state_get(h, ST_COMPOSITOR)), 0u64, 4);
+}
+
+fn send_get_pointer(h: i64, pointer_id: u64) -> bool {
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(pointer_id));
+    return req_send(h, i64_to_u64(state_get(h, ST_SEAT)), 0u64, 4);
+}
+
+fn send_get_keyboard(h: i64, keyboard_id: u64) -> bool {
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(keyboard_id));
+    return req_send(h, i64_to_u64(state_get(h, ST_SEAT)), 1u64, 4);
+}
+
+fn send_set_cursor(h: i64, serial: i64) {
+    let cursor = state_get(h, ST_CURSOR_SURFACE);
+    let pointer = state_get(h, ST_POINTER);
+    if (cursor <= 0 || pointer <= 0) {
+        return;
+    }
+    let b = req_begin(h);
+    wr_u32(b, serial);
+    wr_u32(b + 4, cursor);
+    wr_u32(b + 8, 0);
+    wr_u32(b + 12, 0);
+    let _ = req_send(h, i64_to_u64(pointer), 0u64, 16);
+}
+
+fn sync_roundtrip(h: i64) -> bool {
+    let id = alloc_id(h);
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(id));
+    state_set(h, ST_SYNC_ID, u64_to_i64(id));
+    state_set(h, ST_SYNC_DONE, 0);
+    if (!req_send(h, 1u64, 0u64, 4)) {
+        return false;
+    }
+    var attempts: i32 = 0;
+    while (attempts < 4000) {
+        wayland_pump(h);
+        if (state_get(h, ST_SYNC_DONE) != 0) {
+            return true;
+        }
+        if (state_get(h, ST_CLOSED) != 0) {
+            return false;
+        }
+        platform.sleep_host_ms(1);
+        attempts += 1;
+    }
+    return false;
+}
+
+fn compact_rx(h: i64) {
+    let start = state_get(h, ST_RX_START);
+    if (start <= 0) {
+        return;
+    }
+    let rx = state_get(h, ST_RX);
+    let end_pos = state_get(h, ST_RX_END);
+    let remaining = end_pos - start;
+    var i: i64 = 0;
+    while (i < remaining) {
+        wr_u8(rx + i, rd_u8(rx + start + i));
+        i += 1;
+    }
+    state_set(h, ST_RX_START, 0);
+    state_set(h, ST_RX_END, remaining);
+}
+
+fn wayland_read_more(h: i64) -> i64 {
+    let rx = state_get(h, ST_RX);
+    let cap = state_get(h, ST_RX_CAP);
+    var end_pos = state_get(h, ST_RX_END);
+    if (end_pos >= cap) {
+        compact_rx(h);
+        end_pos = state_get(h, ST_RX_END);
+    }
+    if (end_pos >= cap) {
+        return -3;
+    }
+    let fd_slot = h + ST_RECV_FD_SLOT;
+    wr_u64(fd_slot, -1);
+    let got = platform.recv_host_fd(state_get(h, ST_FD), rx + end_pos, cap - end_pos, fd_slot);
+    let passed = rd_u64(fd_slot);
+    if (passed >= 0) {
+        let old = state_get(h, ST_PENDING_FD);
+        if (old >= 0) {
+            platform.close_host_fd(old);
+        }
+        state_set(h, ST_PENDING_FD, passed);
+    }
+    if (got > 0) {
+        state_set(h, ST_RX_END, end_pos + got);
+        return got;
+    }
+    if (got == 0) {
+        state_set(h, ST_CLOSED, 1);
+        state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 1);
+        return -2;
+    }
+    if (got == -4 || got == -11) {
+        return 0;
+    }
+    mark_connection_error(h);
+    return -3;
+}
+
+fn wayland_pump(h: i64) -> bool {
+    if (state_get(h, ST_MODE) != MODE_WAYLAND) {
+        return false;
+    }
+    var progress = false;
+    loop {
+        let got = wayland_read_more(h);
+        if (got <= 0) {
+            break;
+        }
+        progress = true;
+        loop {
+            let start = state_get(h, ST_RX_START);
+            let end_pos = state_get(h, ST_RX_END);
+            if (end_pos - start < 8) {
+                break;
+            }
+            let base = state_get(h, ST_RX) + start;
+            let obj = rd_u32(base);
+            let hdr = rd_u32(base + 4);
+            let size = (hdr >> 16) & 65535;
+            let opcode = hdr & 65535;
+            if (size < 8 || (size % 4) != 0) {
+                mark_connection_error(h);
+                break;
+            }
+            if (end_pos - start < size) {
+                break;
+            }
+            dispatch_event(h, obj, opcode, base + 8, size - 8);
+            state_set(h, ST_RX_START, start + size);
+        }
+        compact_rx(h);
+        if (state_get(h, ST_CLOSED) != 0) {
+            break;
+        }
+    }
+    return progress;
+}
+
+fn chrome_button_at(h: i64, sx: f64, sy: f64) -> i64 {
+    let chrome = chrome_height(h);
+    if (chrome <= 0) {
+        return 0;
+    }
+    if (sy < 0.0 || sy >= i64_to_f64(chrome)) {
+        return 0;
+    }
+    let w = i64_to_f64(state_get(h, ST_WIN_W));
+    let edge = w - i64_to_f64(CHROME_BUTTON_W);
+    if (sx >= edge) {
+        return CHROME_BUTTON_CLOSE;
+    }
+    if (sx >= edge - i64_to_f64(CHROME_BUTTON_W)) {
+        return CHROME_BUTTON_MAX;
+    }
+    if (sx >= edge - i64_to_f64(CHROME_BUTTON_W) * 2.0) {
+        return CHROME_BUTTON_MIN;
+    }
+    return 0;
+}
+
+fn update_chrome_hover(h: i64, sx: f64, sy: f64) {
+    let hover = chrome_button_at(h, sx, sy);
+    if (hover != state_get(h, ST_CHROME_HOVER)) {
+        state_set(h, ST_CHROME_HOVER, hover);
+        state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 128);
+    }
+}
+
+fn update_pointer(h: i64, sx: f64, sy: f64) {
+    state_set_f64(h, ST_SURFACE_MOUSE_X, sx);
+    state_set_f64(h, ST_SURFACE_MOUSE_Y, sy);
+    state_set_f64(h, ST_MOUSE_X, surface_to_logical_x(h, sx));
+    state_set_f64(h, ST_MOUSE_Y, surface_to_logical_y(h, sy));
+    update_chrome_hover(h, sx, sy);
+}
+
+fn resize_edges_at(h: i64, sx: f64, sy: f64) -> i64 {
+    if (chrome_height(h) <= 0) {
+        return 0;
+    }
+    let w = i64_to_f64(state_get(h, ST_WIN_W));
+    let hgt = i64_to_f64(state_get(h, ST_WIN_H));
+    if (w <= 0.0 || hgt <= 0.0) {
+        return 0;
+    }
+    let margin = 6.0;
+    var edges: i64 = 0;
+    if (sx < margin) {
+        edges = edges | 4;
+    } else if (sx > w - margin) {
+        edges = edges | 8;
+    }
+    if (sy < margin) {
+        edges = edges | 1;
+    } else if (sy > hgt - margin) {
+        edges = edges | 2;
+    }
+    return edges;
+}
+
+fn toggle_maximized_state(h: i64) {
+    if (state_get(h, ST_MAXIMIZED) != 0) {
+        send_set_maximized(h, false);
+    } else {
+        send_set_maximized(h, true);
+    }
+}
+
+fn chrome_press(h: i64, sx: f64, sy: f64, serial: i64, time: i64) -> bool {
+    let chrome = chrome_height(h);
+    if (chrome <= 0 || sy < 0.0 || sy >= i64_to_f64(chrome)) {
+        return false;
+    }
+    let button = chrome_button_at(h, sx, sy);
+    if (button == CHROME_BUTTON_CLOSE) {
+        state_set(h, ST_CLOSED, 1);
+        state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 1);
+        return true;
+    }
+    if (button == CHROME_BUTTON_MAX) {
+        toggle_maximized_state(h);
+        return true;
+    }
+    if (button == CHROME_BUTTON_MIN) {
+        send_set_minimized(h);
+        return true;
+    }
+    let previous = state_get(h, ST_CHROME_TIME);
+    if (previous > 0 && time >= previous && time - previous <= 350) {
+        toggle_maximized_state(h);
+        state_set(h, ST_CHROME_TIME, 0);
+        return true;
+    }
+    state_set(h, ST_CHROME_TIME, time);
+    send_begin_move(h, serial);
+    return true;
+}
+
+fn dispatch_event(h: i64, obj: i64, opcode: i64, payload: i64, _payload_len: i64) {
+    if (obj == 1) {
+        if (opcode == 0) {
+            let code = rd_u32(payload + 4);
+            state_set(h, ST_LAST_ERROR, code);
+            mark_connection_error(h);
+        }
+        return;
+    }
+    let sync_id = state_get(h, ST_SYNC_ID);
+    if (sync_id > 0 && obj == sync_id && opcode == 0) {
+        state_set(h, ST_SYNC_DONE, 1);
+        return;
+    }
+    let registry = state_get(h, ST_REGISTRY);
+    if (registry > 0 && obj == registry) {
+        if (opcode == 0) {
+            let name = rd_u32(payload);
+            let slen = rd_u32(payload + 4);
+            let version = rd_u32(payload + 8 + ((slen + 3) / 4) * 4);
+            if (payload_string_is(payload, "wl_compositor")) {
+                state_set(h, ST_GLOBAL_COMPOSITOR, name);
+                state_set(h, ST_COMPOSITOR_VER, version);
+            } else if (payload_string_is(payload, "wl_shm")) {
+                state_set(h, ST_GLOBAL_SHM, name);
+            } else if (payload_string_is(payload, "xdg_wm_base")) {
+                state_set(h, ST_GLOBAL_WM_BASE, name);
+            } else if (payload_string_is(payload, "wl_seat")) {
+                state_set(h, ST_GLOBAL_SEAT, name);
+            }
+        }
+        return;
+    }
+    let shm = state_get(h, ST_SHM);
+    if (shm > 0 && obj == shm) {
+        if (opcode == 0) {
+            let format = rd_u32(payload);
+            if (format == 0) {
+                state_set(h, ST_SHM_FORMATS, state_get(h, ST_SHM_FORMATS) | 1);
+            }
+        }
+        return;
+    }
+    let wm_base = state_get(h, ST_WM_BASE);
+    if (wm_base > 0 && obj == wm_base) {
+        if (opcode == 0) {
+            send_pong(h, rd_u32(payload));
+        }
+        return;
+    }
+    let seat = state_get(h, ST_SEAT);
+    if (seat > 0 && obj == seat) {
+        if (opcode == 0) {
+            let caps = rd_u32(payload);
+            state_set(h, ST_SEAT_CAPS, caps);
+            if ((caps & 1) != 0 && state_get(h, ST_POINTER) == 0) {
+                let pointer_id = alloc_id(h);
+                state_set(h, ST_POINTER, u64_to_i64(pointer_id));
+                let _ = send_get_pointer(h, pointer_id);
+                if (state_get(h, ST_CURSOR_SURFACE) == 0) {
+                    create_cursor(h);
+                }
+            }
+            if ((caps & 2) != 0 && state_get(h, ST_KEYBOARD) == 0) {
+                let keyboard_id = alloc_id(h);
+                state_set(h, ST_KEYBOARD, u64_to_i64(keyboard_id));
+                let _ = send_get_keyboard(h, keyboard_id);
+            }
+        }
+        return;
+    }
+    let pointer = state_get(h, ST_POINTER);
+    if (pointer > 0 && obj == pointer) {
+        if (opcode == 0) {
+            let serial = rd_u32(payload);
+            let sx = fixed_to_f64(rd_u32(payload + 8));
+            let sy = fixed_to_f64(rd_u32(payload + 12));
+            state_set(h, ST_POINTER_SERIAL, serial);
+            update_pointer(h, sx, sy);
+            send_set_cursor(h, serial);
+            if (state_get(h, ST_CHROME_ACTIVE) == 0) {
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 2);
+            }
+        } else if (opcode == 1) {
+            let was_down = state_get(h, ST_MOUSE_DOWN) != 0;
+            let was_chrome = state_get(h, ST_CHROME_ACTIVE) != 0;
+            state_set(h, ST_MOUSE_DOWN, 0);
+            state_set(h, ST_CHROME_ACTIVE, 0);
+            if (was_down && !was_chrome) {
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 8);
+            }
+            if (state_get(h, ST_CHROME_HOVER) != 0) {
+                state_set(h, ST_CHROME_HOVER, 0);
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 128);
+            }
+        } else if (opcode == 2) {
+            let sx = fixed_to_f64(rd_u32(payload + 4));
+            let sy = fixed_to_f64(rd_u32(payload + 8));
+            update_pointer(h, sx, sy);
+            if (state_get(h, ST_CHROME_ACTIVE) == 0) {
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 2);
+            }
+        } else if (opcode == 3) {
+            let serial = rd_u32(payload);
+            let time = rd_u32(payload + 4);
+            let button = rd_u32(payload + 8);
+            let button_state = rd_u32(payload + 12);
+            if (button == 272) {
+                if (button_state == 1) {
+                    state_set(h, ST_BUTTON_SERIAL, serial);
+                    let sx = state_get_f64(h, ST_SURFACE_MOUSE_X);
+                    let sy = state_get_f64(h, ST_SURFACE_MOUSE_Y);
+                    let edges = resize_edges_at(h, sx, sy);
+                    if (chrome_button_at(h, sx, sy) == 0 && edges != 0) {
+                        state_set(h, ST_CHROME_ACTIVE, 1);
+                        send_begin_resize(h, serial, edges);
+                    } else if (chrome_press(h, sx, sy, serial, time)) {
+                        state_set(h, ST_CHROME_ACTIVE, 1);
+                    } else {
+                        state_set(h, ST_CHROME_ACTIVE, 0);
+                        state_set(h, ST_MOUSE_DOWN, 1);
+                        state_set_f64(h, ST_CLICK_X, state_get_f64(h, ST_MOUSE_X));
+                        state_set_f64(h, ST_CLICK_Y, state_get_f64(h, ST_MOUSE_Y));
+                        state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 4);
+                    }
+                } else if (button_state == 0) {
+                    let consumed = state_get(h, ST_CHROME_ACTIVE) != 0;
+                    state_set(h, ST_MOUSE_DOWN, 0);
+                    state_set(h, ST_CHROME_ACTIVE, 0);
+                    if (!consumed) {
+                        state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 8);
+                    }
+                }
+            }
+        } else if (opcode == 4) {
+            let axis = rd_u32(payload + 4);
+            if (axis == 0) {
+                let value = fixed_to_f64(rd_u32(payload + 8));
+                state_set_f64(h, ST_SCROLL_Y, state_get_f64(h, ST_SCROLL_Y) + value);
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 32);
+            }
+        }
+        return;
+    }
+    let surface = state_get(h, ST_SURFACE);
+    if (surface > 0 && obj == surface) {
+        if (opcode == 2) {
+            var scale = rd_u32(payload);
+            if (scale < 1) {
+                scale = 1;
+            }
+            if (scale > 4) {
+                scale = 4;
+            }
+            if (scale != buf_scale(h)) {
+                state_set(h, ST_BUF_SCALE, scale);
+                send_set_buffer_scale(h, scale);
+                var index: i64 = 0;
+                while (index < SLOT_COUNT) {
+                    destroy_slot(h, index);
+                    index += 1;
+                }
+                state_set(h, ST_LAST_ADDR, 0);
+                state_set(h, ST_LAST_W, 0);
+                state_set(h, ST_LAST_H, 0);
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 64);
+            }
+        }
+        return;
+    }
+    let keyboard = state_get(h, ST_KEYBOARD);
+    if (keyboard > 0 && obj == keyboard) {
+        if (opcode == 0) {
+            let pending_fd = state_get(h, ST_PENDING_FD);
+            if (pending_fd >= 0) {
+                platform.close_host_fd(pending_fd);
+                state_set(h, ST_PENDING_FD, -1);
+            }
+        } else if (opcode == 3) {
+            let key = rd_u32(payload + 8);
+            let key_state = rd_u32(payload + 12);
+            if (key_state == 1) {
+                let shift = (state_get(h, ST_MODS) & 1) != 0;
+                let symbol = evdev_keysym(key, shift);
+                if (symbol != 0u32) {
+                    var head = state_get(h, ST_KEY_HEAD);
+                    var count = state_get(h, ST_KEY_COUNT);
+                    if (count >= KEY_QUEUE_CAP) {
+                        head = (head + 1) % KEY_QUEUE_CAP;
+                        count = KEY_QUEUE_CAP - 1;
+                    }
+                    let index = (head + count) % KEY_QUEUE_CAP;
+                    state_set(h, ST_KEY_QUEUE + index * 8, symbol as i64);
+                    count += 1;
+                    state_set(h, ST_KEY_HEAD, head);
+                    state_set(h, ST_KEY_COUNT, count);
+                    state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 16);
+                }
+            }
+        } else if (opcode == 4) {
+            state_set(h, ST_MODS, rd_u32(payload + 4));
+        }
+        return;
+    }
+    let xdg_surface = state_get(h, ST_XDG_SURFACE);
+    if (xdg_surface > 0 && obj == xdg_surface) {
+        if (opcode == 0) {
+            let serial = rd_u32(payload);
+            send_ack_configure(h, serial);
+            let was_configured = state_get(h, ST_CONFIGURED);
+            let pending_w = state_get(h, ST_PENDING_W);
+            let pending_h = state_get(h, ST_PENDING_H);
+            var new_w = state_get(h, ST_WIN_W);
+            var new_h = state_get(h, ST_WIN_H);
+            if (pending_w > 0 && pending_h > 0) {
+                new_w = pending_w;
+                new_h = pending_h;
+            } else if (was_configured == 0) {
+                new_w = state_get(h, ST_REQ_W);
+                new_h = state_get(h, ST_REQ_H);
+            }
+            if (new_w < 1) {
+                new_w = 1;
+            }
+            if (new_h < 1) {
+                new_h = 1;
+            }
+            let changed = new_w != state_get(h, ST_WIN_W) || new_h != state_get(h, ST_WIN_H);
+            state_set(h, ST_WIN_W, new_w);
+            state_set(h, ST_WIN_H, new_h);
+            state_set(h, ST_PENDING_W, 0);
+            state_set(h, ST_PENDING_H, 0);
+            state_set(h, ST_CONFIGURED, 1);
+            recompute_viewport(h);
+            if (changed || was_configured == 0) {
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 64);
+            }
+        }
+        return;
+    }
+    let toplevel = state_get(h, ST_TOPLEVEL);
+    if (toplevel > 0 && obj == toplevel) {
+        if (opcode == 0) {
+            let cfg_w = s32_from_bits(rd_u32(payload));
+            let cfg_h = s32_from_bits(rd_u32(payload + 4));
+            if (cfg_w >= 0 && cfg_h >= 0) {
+                state_set(h, ST_PENDING_W, cfg_w);
+                state_set(h, ST_PENDING_H, cfg_h);
+            }
+            let array_len = rd_u32(payload + 8);
+            let count = array_len / 4;
+            var flags: i64 = 0;
+            var si: i64 = 0;
+            while (si < count) {
+                let state_value = rd_u32(payload + 12 + si * 4);
+                if (state_value == 1) {
+                    flags = flags | 1;
+                } else if (state_value == 2) {
+                    flags = flags | 2;
+                }
+                si += 1;
+            }
+            var next_max: i64 = 0;
+            if ((flags & 1) != 0) {
+                next_max = 1;
+            }
+            var next_fs: i64 = 0;
+            if ((flags & 2) != 0) {
+                next_fs = 1;
+            }
+            if (next_max != state_get(h, ST_MAXIMIZED) || next_fs != state_get(h, ST_FULLSCREEN_ACTIVE)) {
+                state_set(h, ST_MAXIMIZED, next_max);
+                state_set(h, ST_FULLSCREEN_ACTIVE, next_fs);
+                state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 128);
+            }
+        } else if (opcode == 1) {
+            state_set(h, ST_CLOSED, 1);
+            state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 1);
+        }
+        return;
+    }
+    var slot_index: i64 = 0;
+    while (slot_index < SLOT_COUNT) {
+        let slot = slot_addr(h, slot_index);
+        let buffer_id = state_get(slot, SLOT_BUF_ID);
+        if (buffer_id > 0 && buffer_id == obj) {
+            if (opcode == 0) {
+                state_set(slot, SLOT_BUSY, 0);
+                if (state_get(slot, SLOT_W) != state_get(h, ST_WIN_W) * buf_scale(h) || state_get(slot, SLOT_H) != state_get(h, ST_WIN_H) * buf_scale(h)) {
+                    destroy_slot(h, slot_index);
+                }
+            }
+            return;
+        }
+        slot_index += 1;
+    }
+}
+
+fn pick_ascii(lower: i64, upper: i64, shift: bool) -> u32 {
+    var value = lower;
+    if (shift) {
+        value = upper;
+    }
+    return match (value as? u32) {
+        Some(converted) => converted,
+        None => 0u32,
+    };
+}
+
+fn evdev_keysym(key: i64, shift: bool) -> u32 {
+    let letter: i64 = match (key) {
+        30 => 97,
+        48 => 98,
+        46 => 99,
+        32 => 100,
+        18 => 101,
+        33 => 102,
+        34 => 103,
+        35 => 104,
+        23 => 105,
+        36 => 106,
+        37 => 107,
+        38 => 108,
+        50 => 109,
+        49 => 110,
+        24 => 111,
+        25 => 112,
+        16 => 113,
+        19 => 114,
+        31 => 115,
+        20 => 116,
+        22 => 117,
+        47 => 118,
+        17 => 119,
+        45 => 120,
+        21 => 121,
+        44 => 122,
+        _ => 0,
+    };
+    if (letter != 0) {
+        if (shift) {
+            return pick_ascii(letter - 32, letter - 32, false);
+        }
+        return pick_ascii(letter, letter, false);
+    }
+    if (key >= 2 && key <= 11) {
+        if (shift) {
+            let symbol: i64 = match (key) {
+                2 => 33,
+                3 => 64,
+                4 => 35,
+                5 => 36,
+                6 => 37,
+                7 => 94,
+                8 => 38,
+                9 => 42,
+                10 => 40,
+                11 => 41,
+                _ => 0,
+            };
+            return pick_ascii(symbol, symbol, false);
+        }
+        if (key == 11) {
+            return 48u32;
+        }
+        return pick_ascii(48 + key - 1, 48 + key - 1, false);
+    }
+    if (key == 12) {
+        return pick_ascii(45, 95, shift);
+    }
+    if (key == 13) {
+        return pick_ascii(61, 43, shift);
+    }
+    if (key == 26) {
+        return pick_ascii(91, 123, shift);
+    }
+    if (key == 27) {
+        return pick_ascii(93, 125, shift);
+    }
+    if (key == 39) {
+        return pick_ascii(59, 58, shift);
+    }
+    if (key == 40) {
+        return pick_ascii(39, 34, shift);
+    }
+    if (key == 41) {
+        return pick_ascii(96, 126, shift);
+    }
+    if (key == 43) {
+        return pick_ascii(92, 124, shift);
+    }
+    if (key == 51) {
+        return pick_ascii(44, 60, shift);
+    }
+    if (key == 52) {
+        return pick_ascii(46, 62, shift);
+    }
+    if (key == 53) {
+        return pick_ascii(47, 63, shift);
+    }
+    if (key == 57) {
+        return 32u32;
+    }
+    return match (key) {
+        1 => 65307u32,
+        14 => 65288u32,
+        15 => 65289u32,
+        28 => 65293u32,
+        42 => 65505u32,
+        54 => 65506u32,
+        29 => 65507u32,
+        97 => 65508u32,
+        56 => 65513u32,
+        100 => 65514u32,
+        58 => 65509u32,
+        96 => 65293u32,
+        59 => 65470u32,
+        60 => 65471u32,
+        61 => 65472u32,
+        62 => 65473u32,
+        63 => 65474u32,
+        64 => 65475u32,
+        65 => 65476u32,
+        66 => 65477u32,
+        67 => 65478u32,
+        68 => 65479u32,
+        87 => 65480u32,
+        88 => 65481u32,
+        102 => 65360u32,
+        103 => 65362u32,
+        104 => 65365u32,
+        105 => 65361u32,
+        106 => 65363u32,
+        107 => 65367u32,
+        108 => 65364u32,
+        109 => 65366u32,
+        110 => 65379u32,
+        111 => 65535u32,
+        _ => 0u32,
+    };
+}
+
+fn draw_cursor_arrow(addr: i64) {
+    platform.fill_host_u32(addr, 256, 0);
+    var y: i64 = 0;
+    while (y < 16) {
+        if (y <= 10) {
+            var x: i64 = 0;
+            while (x <= y) {
+                var color = native_color(0xffffffffu32);
+                if (x == 0 || x == y) {
+                    color = native_color(0x000000ffu32);
+                }
+                platform.store_host_u32(addr + (y * 16 + x) * 4, color as i64);
+                x += 1;
+            }
+        } else {
+            var x: i64 = 4;
+            while (x <= 7) {
+                var color = native_color(0xffffffffu32);
+                if (x == 4 || x == 7) {
+                    color = native_color(0x000000ffu32);
+                }
+                platform.store_host_u32(addr + (y * 16 + x) * 4, color as i64);
+                x += 1;
+            }
+        }
+        y += 1;
+    }
+}
+
+fn create_cursor(h: i64) {
+    if (state_get(h, ST_POINTER) <= 0 || state_get(h, ST_CURSOR_SURFACE) != 0) {
+        return;
+    }
+    let cursor_surface = alloc_id(h);
+    if (!send_create_surface(h, cursor_surface)) {
+        return;
+    }
+    state_set(h, ST_CURSOR_SURFACE, u64_to_i64(cursor_surface));
+    let size: i64 = 16 * 16 * 4;
+    let fd = platform.create_host_shm(size);
+    if (fd < 0) {
+        return;
+    }
+    let addr = platform.map_host_fd(fd, size);
+    if (addr < 0) {
+        platform.close_host_fd(fd);
+        return;
+    }
+    draw_cursor_arrow(addr);
+    let pool_id = alloc_id(h);
+    let buffer_id = alloc_id(h);
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(pool_id));
+    wr_u32(b + 4, size);
+    var ok = req_send_fd(h, i64_to_u64(state_get(h, ST_SHM)), 0u64, 8, fd);
+    if (ok) {
+        let cb = req_begin(h);
+        wr_u32(cb, u64_to_i64(buffer_id));
+        wr_u32(cb + 4, 0);
+        wr_u32(cb + 8, 16);
+        wr_u32(cb + 12, 16);
+        wr_u32(cb + 16, 64);
+        wr_u32(cb + 20, 0);
+        ok = req_send(h, pool_id, 0u64, 24);
+    }
+    if (ok) {
+        ok = req_send(h, pool_id, 1u64, 0);
+    }
+    platform.close_host_fd(fd);
+    if (!ok) {
+        platform.unmap_host_memory(addr, size);
+        return;
+    }
+    state_set(h, ST_CURSOR_BUFFER, u64_to_i64(buffer_id));
+    state_set(h, ST_CURSOR_ADDR, addr);
+    state_set(h, ST_CURSOR_LEN, size);
+    let ab = req_begin(h);
+    wr_u32(ab, u64_to_i64(buffer_id));
+    wr_u32(ab + 4, 0);
+    wr_u32(ab + 8, 0);
+    let _ = req_send(h, cursor_surface, 1u64, 12);
+    let db = req_begin(h);
+    wr_u32(db, 0);
+    wr_u32(db + 4, 0);
+    wr_u32(db + 8, 16);
+    wr_u32(db + 12, 16);
+    let _ = req_send(h, cursor_surface, 2u64, 16);
+    let _ = req_send(h, cursor_surface, 6u64, 0);
+}
+
+fn destroy_slot(h: i64, index: i64) {
+    let slot = slot_addr(h, index);
+    let buffer_id = state_get(slot, SLOT_BUF_ID);
+    if (buffer_id > 0) {
+        let _ = req_send(h, i64_to_u64(buffer_id), 0u64, 0);
+    }
+    let addr = state_get(slot, SLOT_ADDR);
+    let length = state_get(slot, SLOT_LEN);
+    if (addr > 0 && length > 0) {
+        platform.unmap_host_memory(addr, length);
+    }
+    if (addr > 0 && addr == state_get(h, ST_LAST_ADDR)) {
+        state_set(h, ST_LAST_ADDR, 0);
+        state_set(h, ST_LAST_W, 0);
+        state_set(h, ST_LAST_H, 0);
+    }
+    state_set(slot, SLOT_BUF_ID, 0);
+    state_set(slot, SLOT_ADDR, 0);
+    state_set(slot, SLOT_LEN, 0);
+    state_set(slot, SLOT_W, 0);
+    state_set(slot, SLOT_H, 0);
+    state_set(slot, SLOT_BUSY, 0);
+}
+
+fn allocate_buffer_slot(h: i64, index: i64) -> bool {
+    let buf_w = state_get(h, ST_WIN_W) * buf_scale(h);
+    let buf_h = state_get(h, ST_WIN_H) * buf_scale(h);
+    if (buf_w <= 0 || buf_h <= 0) {
+        return false;
+    }
+    let stride = buf_w * 4;
+    let size = stride * buf_h;
+    let fd = platform.create_host_shm(size);
+    if (fd < 0) {
+        state_set(h, ST_LAST_ERROR, -fd);
+        return false;
+    }
+    let addr = platform.map_host_fd(fd, size);
+    if (addr < 0) {
+        state_set(h, ST_LAST_ERROR, -addr);
+        platform.close_host_fd(fd);
+        return false;
+    }
+    let pool_id = alloc_id(h);
+    let buffer_id = alloc_id(h);
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(pool_id));
+    wr_u32(b + 4, size);
+    var ok = req_send_fd(h, i64_to_u64(state_get(h, ST_SHM)), 0u64, 8, fd);
+    if (ok) {
+        let cb = req_begin(h);
+        wr_u32(cb, u64_to_i64(buffer_id));
+        wr_u32(cb + 4, 0);
+        wr_u32(cb + 8, buf_w);
+        wr_u32(cb + 12, buf_h);
+        wr_u32(cb + 16, stride);
+        wr_u32(cb + 20, 0);
+        ok = req_send(h, pool_id, 0u64, 24);
+    }
+    if (ok) {
+        ok = req_send(h, pool_id, 1u64, 0);
+    }
+    platform.close_host_fd(fd);
+    if (!ok) {
+        platform.unmap_host_memory(addr, size);
+        return false;
+    }
+    let slot = slot_addr(h, index);
+    state_set(slot, SLOT_BUF_ID, u64_to_i64(buffer_id));
+    state_set(slot, SLOT_ADDR, addr);
+    state_set(slot, SLOT_LEN, size);
+    state_set(slot, SLOT_W, buf_w);
+    state_set(slot, SLOT_H, buf_h);
+    state_set(slot, SLOT_BUSY, 0);
+    return true;
+}
+
+fn acquire_slot(h: i64) -> i64 {
+    let want_w = state_get(h, ST_WIN_W) * buf_scale(h);
+    let want_h = state_get(h, ST_WIN_H) * buf_scale(h);
+    var attempt: i32 = 0;
+    while (attempt < 2) {
+        var index: i64 = 0;
+        while (index < SLOT_COUNT) {
+            let slot = slot_addr(h, index);
+            if (state_get(slot, SLOT_BUSY) == 0 && state_get(slot, SLOT_ADDR) > 0 && state_get(slot, SLOT_W) == want_w && state_get(slot, SLOT_H) == want_h) {
+                return index;
+            }
+            index += 1;
+        }
+        var empty: i64 = -1;
+        index = 0;
+        while (index < SLOT_COUNT) {
+            let slot = slot_addr(h, index);
+            if (state_get(slot, SLOT_BUSY) == 0 && state_get(slot, SLOT_ADDR) == 0) {
+                empty = index;
+                break;
+            }
+            index += 1;
+        }
+        if (empty < 0) {
+            index = 0;
+            while (index < SLOT_COUNT) {
+                let slot = slot_addr(h, index);
+                if (state_get(slot, SLOT_BUSY) == 0 && state_get(slot, SLOT_ADDR) > 0) {
+                    destroy_slot(h, index);
+                    empty = index;
+                    break;
+                }
+                index += 1;
+            }
+        }
+        if (empty >= 0) {
+            if (allocate_buffer_slot(h, empty)) {
+                return empty;
+            }
+            return -1;
+        }
+        if (attempt == 0) {
+            wayland_pump(h);
+        }
+        attempt += 1;
+    }
+    return -1;
+}
+
+fn wayland_open(net: Net, env: Env, title: Text, width: i32, height: i32) -> Result[u64, GuiError] {
+    if (width <= 0 || height <= 0) {
+        return Err(GuiError { message: "window dimensions must be positive" });
+    }
+    let runtime_dir = match (env.get("XDG_RUNTIME_DIR")) {
+        Some(value) => value,
+        None => {
+            return Err(GuiError { message: "XDG_RUNTIME_DIR is not set" });
+        },
+    };
+    let display = match (env.get("WAYLAND_DISPLAY")) {
+        Some(value) => value,
+        None => "wayland-0",
+    };
+    let display_bytes = display.bytes();
+    let joined = f"{runtime_dir}/{display}";
+    let first = match (display_bytes.get(0)) {
+        Some(value) => value,
+        None => 0u8,
+    };
+    var path = display;
+    if (display_bytes.is_empty() || first != 47u8) {
+        path = joined;
+    }
+    let conn = match (net.connect(f"unix:{path}")) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(GuiError { message: f"cannot connect to Wayland display `{path}`: {error.message}" });
+        },
+    };
+    let fd = platform.conn_host_fd(conn);
+    if (fd < 0) {
+        return Err(GuiError { message: "Wayland connection has no descriptor" });
+    }
+    if (platform.set_host_nonblocking(fd) != 0) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot configure Wayland socket" });
+    }
+    let h = platform.alloc_host_bytes(ST_STATE_BYTES);
+    let rx = platform.alloc_host_bytes(65536);
+    let tx = platform.alloc_host_bytes(8192);
+    if (h <= 0 || rx <= 0 || tx <= 0) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot allocate Wayland buffers" });
+    }
+    state_set(h, ST_MAGIC, GUI_MAGIC);
+    state_set(h, ST_MODE, MODE_WAYLAND);
+    state_set(h, ST_FD, fd);
+    state_set(h, ST_RX, rx);
+    state_set(h, ST_RX_CAP, 65536);
+    state_set(h, ST_RX_START, 0);
+    state_set(h, ST_RX_END, 0);
+    state_set(h, ST_TX, tx);
+    state_set(h, ST_TX_CAP, 8192);
+    state_set(h, ST_NEXT_ID, 2);
+    state_set(h, ST_PENDING_FD, -1);
+    state_set(h, ST_DRAW_SLOT, -1);
+    let req_w = width as i64;
+    let req_h = height as i64 + CHROME_HEIGHT;
+    state_set(h, ST_DECORATIONS, 1);
+    state_set(h, ST_BUF_SCALE, 1);
+    state_set(h, ST_COMPOSITOR_VER, 1);
+    state_set(h, ST_WIN_W, req_w);
+    state_set(h, ST_WIN_H, req_h);
+    state_set(h, ST_REQ_W, req_w);
+    state_set(h, ST_REQ_H, req_h);
+    state_set(h, ST_LOGICAL_W, width as i64);
+    state_set(h, ST_LOGICAL_H, height as i64);
+    state_set_f64(h, ST_SCALE, 1.0);
+    state_set_f64(h, ST_ORIGIN_X, 0.0);
+    state_set_f64(h, ST_ORIGIN_Y, i64_to_f64(CHROME_HEIGHT));
+    let registry = alloc_id(h);
+    state_set(h, ST_REGISTRY, u64_to_i64(registry));
+    let b = req_begin(h);
+    wr_u32(b, u64_to_i64(registry));
+    if (!req_send(h, 1u64, 1u64, 4)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland registry request failed" });
+    }
+    if (!sync_roundtrip(h)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland registry roundtrip failed" });
+    }
+    if (state_get(h, ST_GLOBAL_COMPOSITOR) == 0 || state_get(h, ST_GLOBAL_SHM) == 0 || state_get(h, ST_GLOBAL_WM_BASE) == 0) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland compositor is missing wl_compositor, wl_shm, or xdg_wm_base" });
+    }
+    let compositor = alloc_id(h);
+    state_set(h, ST_COMPOSITOR, u64_to_i64(compositor));
+    var compositor_ver = state_get(h, ST_COMPOSITOR_VER);
+    if (compositor_ver > 6) {
+        compositor_ver = 6;
+    }
+    if (compositor_ver < 1) {
+        compositor_ver = 1;
+    }
+    state_set(h, ST_COMPOSITOR_VER, compositor_ver);
+    if (!bind_global(h, registry, state_get(h, ST_GLOBAL_COMPOSITOR), "wl_compositor", compositor_ver, compositor)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot bind wl_compositor" });
+    }
+    let shm = alloc_id(h);
+    state_set(h, ST_SHM, u64_to_i64(shm));
+    if (!bind_global(h, registry, state_get(h, ST_GLOBAL_SHM), "wl_shm", 1, shm)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot bind wl_shm" });
+    }
+    let wm_base = alloc_id(h);
+    state_set(h, ST_WM_BASE, u64_to_i64(wm_base));
+    if (!bind_global(h, registry, state_get(h, ST_GLOBAL_WM_BASE), "xdg_wm_base", 1, wm_base)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot bind xdg_wm_base" });
+    }
+    if (state_get(h, ST_GLOBAL_SEAT) > 0) {
+        let seat = alloc_id(h);
+        state_set(h, ST_SEAT, u64_to_i64(seat));
+        if (!bind_global(h, registry, state_get(h, ST_GLOBAL_SEAT), "wl_seat", 1, seat)) {
+            platform.close_host_fd(fd);
+            return Err(GuiError { message: "cannot bind wl_seat" });
+        }
+    }
+    if (!sync_roundtrip(h)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland global roundtrip failed" });
+    }
+    if ((state_get(h, ST_SHM_FORMATS) & 1) == 0) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland compositor does not offer ARGB8888 shared memory" });
+    }
+    let surface = alloc_id(h);
+    state_set(h, ST_SURFACE, u64_to_i64(surface));
+    if (!send_create_surface(h, surface)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot create Wayland surface" });
+    }
+    let xdg_surface = alloc_id(h);
+    state_set(h, ST_XDG_SURFACE, u64_to_i64(xdg_surface));
+    let gb = req_begin(h);
+    wr_u32(gb, u64_to_i64(xdg_surface));
+    wr_u32(gb + 4, u64_to_i64(surface));
+    if (!req_send(h, wm_base, 2u64, 8)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot create xdg_surface" });
+    }
+    let toplevel = alloc_id(h);
+    state_set(h, ST_TOPLEVEL, u64_to_i64(toplevel));
+    let tb = req_begin(h);
+    wr_u32(tb, u64_to_i64(toplevel));
+    if (!req_send(h, xdg_surface, 1u64, 4)) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "cannot create xdg_toplevel" });
+    }
+    send_set_title(h, title);
+    send_set_app_id(h, "cerulean.gui");
+    let _ = req_send(h, surface, 6u64, 0);
+    if (state_get(h, ST_POINTER) > 0 && state_get(h, ST_CURSOR_SURFACE) == 0) {
+        create_cursor(h);
+    }
+    var attempts: i32 = 0;
+    while (state_get(h, ST_CONFIGURED) == 0 && state_get(h, ST_CLOSED) == 0 && attempts < 4000) {
+        wayland_pump(h);
+        if (state_get(h, ST_CONFIGURED) == 0) {
+            platform.sleep_host_ms(1);
+        }
+        attempts += 1;
+    }
+    if (state_get(h, ST_CONFIGURED) == 0) {
+        platform.close_host_fd(fd);
+        return Err(GuiError { message: "Wayland window configuration timed out" });
+    }
+    recompute_viewport(h);
+    let handle = i64_to_u64(h);
+    begin(handle, 0x000000ffu32);
+    end(handle);
+    if (state_get(h, ST_LAST_ADDR) <= 0) {
+        wayland_close(h);
+        return Err(GuiError { message: "cannot present initial Wayland frame" });
+    }
+    return Ok(handle);
+}
+
+fn wayland_close(h: i64) {
+    if (state_get(h, ST_MODE) != MODE_WAYLAND) {
+        return;
+    }
+    let cursor_buffer = state_get(h, ST_CURSOR_BUFFER);
+    if (cursor_buffer > 0) {
+        let _ = req_send(h, i64_to_u64(cursor_buffer), 0u64, 0);
+        state_set(h, ST_CURSOR_BUFFER, 0);
+    }
+    let cursor_addr = state_get(h, ST_CURSOR_ADDR);
+    let cursor_len = state_get(h, ST_CURSOR_LEN);
+    if (cursor_addr > 0 && cursor_len > 0) {
+        platform.unmap_host_memory(cursor_addr, cursor_len);
+    }
+    state_set(h, ST_CURSOR_ADDR, 0);
+    state_set(h, ST_CURSOR_LEN, 0);
+    let cursor_surface = state_get(h, ST_CURSOR_SURFACE);
+    if (cursor_surface > 0) {
+        let _ = req_send(h, i64_to_u64(cursor_surface), 0u64, 0);
+        state_set(h, ST_CURSOR_SURFACE, 0);
+    }
+    var index: i64 = 0;
+    while (index < SLOT_COUNT) {
+        destroy_slot(h, index);
+        index += 1;
+    }
+    let toplevel = state_get(h, ST_TOPLEVEL);
+    if (toplevel > 0) {
+        let _ = req_send(h, i64_to_u64(toplevel), 0u64, 0);
+        state_set(h, ST_TOPLEVEL, 0);
+    }
+    let xdg_surface = state_get(h, ST_XDG_SURFACE);
+    if (xdg_surface > 0) {
+        let _ = req_send(h, i64_to_u64(xdg_surface), 0u64, 0);
+        state_set(h, ST_XDG_SURFACE, 0);
+    }
+    let surface = state_get(h, ST_SURFACE);
+    if (surface > 0) {
+        let _ = req_send(h, i64_to_u64(surface), 0u64, 0);
+        state_set(h, ST_SURFACE, 0);
+    }
+    let pending_fd = state_get(h, ST_PENDING_FD);
+    if (pending_fd >= 0) {
+        platform.close_host_fd(pending_fd);
+        state_set(h, ST_PENDING_FD, -1);
+    }
+    let fd = state_get(h, ST_FD);
+    if (fd >= 0) {
+        platform.close_host_fd(fd);
+        state_set(h, ST_FD, -1);
+    }
+    state_set(h, ST_MODE, MODE_NONE);
+    state_set(h, ST_CLOSED, 1);
+    state_set(h, ST_EVENTS, state_get(h, ST_EVENTS) | 1);
 }

@@ -19,7 +19,7 @@ MODULE_SUMMARIES: dict[str, str] = {
     "env": "Environment lookups over the `Env` capability.",
     "fs": "Filesystem helpers over the `Fs` capability.",
     "gpu": "Optional accelerator wrappers behind `Gpu` with deterministic CPU fallback.",
-    "gui": "Pure software raster canvas, drawing primitives, and indexed PNG writer.",
+    "gui": "Raster canvas, RGB PNG writer, decorated HiDPI Wayland windows, viewport scaling, and TrueType fonts.",
     "http": "HTTP/1.1 URL, request, header, and fetch model over `Net`.",
     "interop": "Process-level interop helpers over the `Proc` capability.",
     "io": "Print and capability-backed input/output wrappers.",

@@ -111,9 +111,22 @@ pub fn all() -> List[IntrinsicEntry] {
     out.push(entry("raw", "platform_host_load_u8", "i64", "i64", "mem.read", "x86_64", true));
     out.push(entry("raw", "platform_host_store_u32", "i64|i64", "()", "mem.write", "x86_64", true));
     out.push(entry("raw", "platform_host_load_u32", "i64", "i64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "platform_host_store_u64", "i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "platform_host_load_u64", "i64", "i64", "mem.read", "x86_64", true));
+    out.push(entry("raw", "platform_host_store_f64", "i64|f64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "platform_host_load_f64", "i64", "f64", "mem.read", "x86_64", true));
     out.push(entry("raw", "platform_host_read", "i64|i64|i64", "i64", "target", "x86_64", true));
     out.push(entry("raw", "platform_host_write", "i64|i64|i64", "i64", "target", "x86_64", true));
     out.push(entry("raw", "platform_host_conn_fd", "Conn", "i64", "pure", "x86_64", false));
+    out.push(entry("raw", "platform_host_fill_u32", "i64|i64|i64", "()", "mem.write", "x86_64", true));
+    out.push(entry("raw", "platform_host_send_fd", "i64|i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_recv_fd", "i64|i64|i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_memfd", "i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_mmap", "i64|i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_munmap", "i64|i64", "()", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_close", "i64", "()", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_set_nonblocking", "i64", "i64", "target", "x86_64", true));
+    out.push(entry("raw", "platform_host_sleep_ms", "i64", "()", "target", "x86_64", true));
     // Machine-profile extension intrinsics backing std.raw and std.gpu.
     out.push(entry("machine", "m_alloc", "i64", "i64", "alloc", "x86_64", true));
     out.push(entry("machine", "m_free", "i64|i64", "()", "alloc", "x86_64", true));

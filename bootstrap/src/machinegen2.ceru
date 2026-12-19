@@ -1485,6 +1485,17 @@ fn and_ri(g: inout Asm, reg: usize, value: usize) {
     a32(inout g, value);
 }
 
+fn or_ri(g: inout Asm, reg: usize, value: usize) {
+    var rex: usize = 0x48;
+    if (reg >= 8) {
+        rex = 0x49;
+    }
+    a8(inout g, rex);
+    a8(inout g, 0x81);
+    a8(inout g, 0xC8 + (reg % 8));
+    a32(inout g, value);
+}
+
 fn mov_mr_base(g: inout Asm, src: usize, base: usize, disp: usize) {
     var rex: usize = 0x48;
     if (src >= 8) {
@@ -7333,6 +7344,89 @@ fn emit_intrinsic_static(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
             }
             mov_rm_base(inout g, 0, 7, 0);
             return Ok(());
+        }
+        if (method == "platform_host_store_u64") {
+            if (args.len() != 2) {
+                return Err("machine2: raw.platform_host_store_u64 takes two arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_mr_base(inout g, 6, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_load_u64") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_load_u64 takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rm_base(inout g, 0, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_store_f64") {
+            if (args.len() != 2) {
+                return Err("machine2: raw.platform_host_store_f64 takes two arguments");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_mr_base(inout g, 6, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_load_f64") {
+            if (args.len() != 1) {
+                return Err("machine2: raw.platform_host_load_f64 takes one argument");
+            }
+            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rm_base(inout g, 0, 7, 0);
+            return Ok(());
+        }
+        if (method == "platform_host_fill_u32") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_fill_u32", args, 3);
+        }
+        if (method == "platform_host_send_fd") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_send_fd", args, 4);
+        }
+        if (method == "platform_host_recv_fd") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_recv_fd", args, 4);
+        }
+        if (method == "platform_host_memfd") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_memfd", args, 1);
+        }
+        if (method == "platform_host_mmap") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_mmap", args, 2);
+        }
+        if (method == "platform_host_munmap") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_munmap", args, 2);
+        }
+        if (method == "platform_host_close") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_close", args, 1);
+        }
+        if (method == "platform_host_set_nonblocking") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_set_nonblocking", args, 1);
+        }
+        if (method == "platform_host_sleep_ms") {
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_ph_sleep_ms", args, 1);
         }
         if (method == "load_u8") {
             return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_raw_load_u8", args, 1);
@@ -17826,6 +17920,229 @@ fn emit_runtime(g: inout Asm) {
     ret_instr(inout g);
     mark(inout g, "native_write_done");
     mov_rm_local(inout g, 0, -32);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_fill_u32(addr=rdi, count=rsi, value=rdx)
+    mark(inout g, "rt_ph_fill_u32");
+    test_reg(inout g, 6);
+    jcc_label(inout g, 4, "ph_fill_done");
+    mark(inout g, "ph_fill_loop");
+    mov_mr32_base(inout g, 2, 7, 0);
+    add_ri(inout g, 7, 4);
+    dec_r(inout g, 6);
+    jcc_label(inout g, 5, "ph_fill_loop");
+    mark(inout g, "ph_fill_done");
+    ret_instr(inout g);
+    // rt_ph_send_fd(fd=rdi, addr=rsi, count=rdx, pass_fd=rcx) -> sent bytes or -errno
+    mark(inout g, "rt_ph_send_fd");
+    prologue(inout g, 192);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -24);
+    mov_mr_local(inout g, 1, -32);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -192);
+    mov_mr_local(inout g, 0, -184);
+    mov_mr_local(inout g, 0, -176);
+    mov_mr_local(inout g, 0, -168);
+    mov_mr_local(inout g, 0, -160);
+    mov_mr_local(inout g, 0, -152);
+    mov_mr_local(inout g, 0, -144);
+    lea_local(inout g, 7, -128);
+    mov_mr_local(inout g, 7, -176);
+    mov_ri(inout g, 7, 1);
+    mov_mr_local(inout g, 7, -168);
+    mov_rm_local(inout g, 7, -16);
+    mov_mr_local(inout g, 7, -128);
+    mov_rm_local(inout g, 7, -24);
+    mov_mr_local(inout g, 7, -120);
+    mov_rm_local(inout g, 7, -32);
+    test_reg(inout g, 7);
+    jcc_label(inout g, 8, "ph_send_nocmsg");
+    mov_ri(inout g, 7, 20);
+    mov_mr_local(inout g, 7, -96);
+    mov_ri(inout g, 7, 1);
+    lea_local(inout g, 6, -88);
+    mov_mr32_base(inout g, 7, 6, 0);
+    lea_local(inout g, 6, -84);
+    mov_mr32_base(inout g, 7, 6, 0);
+    mov_rm_local(inout g, 7, -32);
+    lea_local(inout g, 6, -80);
+    mov_mr32_base(inout g, 7, 6, 0);
+    lea_local(inout g, 7, -96);
+    mov_mr_local(inout g, 7, -160);
+    mov_ri(inout g, 7, 24);
+    mov_mr_local(inout g, 7, -152);
+    jmp_label(inout g, "ph_send_call");
+    mark(inout g, "ph_send_nocmsg");
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -160);
+    mov_mr_local(inout g, 0, -152);
+    mark(inout g, "ph_send_call");
+    mov_rm_local(inout g, 7, -8);
+    lea_local(inout g, 6, -192);
+    mov_ri(inout g, 2, 0x4000);
+    mov_eax(inout g, 46);
+    syscall_instr(inout g);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_recv_fd(fd=rdi, addr=rsi, count=rdx, fd_out_addr=rcx) -> bytes or -errno
+    mark(inout g, "rt_ph_recv_fd");
+    prologue(inout g, 320);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -24);
+    mov_mr_local(inout g, 1, -32);
+    xor_rr(inout g, 0, 0);
+    dec_r(inout g, 0);
+    mov_rm_local(inout g, 7, -32);
+    mov_mr_base(inout g, 0, 7, 0);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -304);
+    mov_mr_local(inout g, 0, -296);
+    mov_mr_local(inout g, 0, -256);
+    lea_local(inout g, 7, -240);
+    mov_mr_local(inout g, 7, -288);
+    mov_ri(inout g, 7, 1);
+    mov_mr_local(inout g, 7, -280);
+    mov_rm_local(inout g, 7, -16);
+    mov_mr_local(inout g, 7, -240);
+    mov_rm_local(inout g, 7, -24);
+    mov_mr_local(inout g, 7, -232);
+    lea_local(inout g, 7, -224);
+    mov_mr_local(inout g, 7, -272);
+    mov_ri(inout g, 7, 96);
+    mov_mr_local(inout g, 7, -264);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -224);
+    mov_mr_local(inout g, 0, -216);
+    mov_mr_local(inout g, 0, -208);
+    mov_mr_local(inout g, 0, -200);
+    mov_rm_local(inout g, 7, -8);
+    lea_local(inout g, 6, -304);
+    mov_ri(inout g, 2, 0x40000000);
+    mov_eax(inout g, 47);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "ph_recv_error");
+    mov_mr_local(inout g, 0, -40);
+    mov_rm_local(inout g, 0, -264);
+    test_reg(inout g, 0);
+    jcc_label(inout g, 4, "ph_recv_done_ok");
+    mov_rm_local(inout g, 0, -224);
+    cmp_ri(inout g, 0, 20);
+    jcc_label(inout g, 2, "ph_recv_done_ok");
+    lea_local(inout g, 6, -216);
+    mov_rm32_base(inout g, 0, 6, 0);
+    cmp_ri(inout g, 0, 1);
+    jcc_label(inout g, 5, "ph_recv_done_ok");
+    lea_local(inout g, 6, -212);
+    mov_rm32_base(inout g, 0, 6, 0);
+    cmp_ri(inout g, 0, 1);
+    jcc_label(inout g, 5, "ph_recv_done_ok");
+    lea_local(inout g, 6, -208);
+    mov_rm32_base(inout g, 0, 6, 0);
+    mov_rm_local(inout g, 7, -32);
+    mov_mr_base(inout g, 0, 7, 0);
+    mark(inout g, "ph_recv_done_ok");
+    mov_rm_local(inout g, 0, -40);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "ph_recv_error");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_memfd(size=rdi) -> fd or -errno
+    mark(inout g, "rt_ph_memfd");
+    prologue(inout g, 48);
+    mov_mr_local(inout g, 7, -8);
+    let ph_shm_name = add_text(inout g, "cerulean-shm");
+    mov_ri(inout g, 7, ph_shm_name);
+    mov_ri(inout g, 6, 1);
+    mov_eax(inout g, 319);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "ph_memfd_error");
+    mov_mr_local(inout g, 0, -16);
+    mov_rm_local(inout g, 7, -16);
+    mov_rm_local(inout g, 6, -8);
+    mov_eax(inout g, 77);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "ph_memfd_trunc_error");
+    mov_rm_local(inout g, 0, -16);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "ph_memfd_trunc_error");
+    mov_mr_local(inout g, 0, -24);
+    mov_rm_local(inout g, 7, -16);
+    mov_eax(inout g, 3);
+    syscall_instr(inout g);
+    mov_rm_local(inout g, 0, -24);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "ph_memfd_error");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_mmap(fd=rdi, length=rsi) -> addr or -errno
+    mark(inout g, "rt_ph_mmap");
+    mov_rr(inout g, 8, 7);
+    xor_rr(inout g, 7, 7);
+    mov_ri(inout g, 2, 3);
+    mov_ri(inout g, 10, 1);
+    xor_rr(inout g, 9, 9);
+    mov_eax(inout g, 9);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_ph_munmap");
+    mov_eax(inout g, 11);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "rt_ph_close");
+    mov_eax(inout g, 3);
+    syscall_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_set_nonblocking(fd=rdi) -> 0 or -errno
+    mark(inout g, "rt_ph_set_nonblocking");
+    prologue(inout g, 32);
+    mov_mr_local(inout g, 7, -8);
+    mov_ri(inout g, 6, 3);
+    xor_rr(inout g, 2, 2);
+    mov_eax(inout g, 72);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "ph_nonblock_error");
+    mov_mr_local(inout g, 0, -16);
+    mov_rm_local(inout g, 2, -16);
+    or_ri(inout g, 2, 0x800);
+    mov_ri(inout g, 6, 4);
+    mov_rm_local(inout g, 7, -8);
+    mov_eax(inout g, 72);
+    syscall_instr(inout g);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "ph_nonblock_error");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_ph_sleep_ms(milliseconds=rdi)
+    mark(inout g, "rt_ph_sleep_ms");
+    prologue(inout g, 48);
+    mov_mr_local(inout g, 7, -24);
+    mov_rm_local(inout g, 0, -24);
+    test_reg(inout g, 0);
+    jcc_label(inout g, 14, "ph_sleep_done");
+    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 6, 1000);
+    idiv_r(inout g, 6);
+    mov_mr_local(inout g, 0, -16);
+    mov_rr(inout g, 0, 2);
+    mov_ri(inout g, 6, 1000000);
+    imul_rr(inout g, 0, 6);
+    mov_mr_local(inout g, 0, -8);
+    lea_local(inout g, 7, -16);
+    xor_rr(inout g, 6, 6);
+    mov_eax(inout g, 35);
+    syscall_instr(inout g);
+    mark(inout g, "ph_sleep_done");
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_raw_exit");

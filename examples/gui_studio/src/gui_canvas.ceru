@@ -166,67 +166,119 @@ pub fn circle(c: inout Canvas, cx: f64, cy: f64, radius: f64, color: u32) {
 
 fn glyph(code: i32) -> u64 {
     return match (code) {
-        65 => 0x2E95u64,
-        66 => 0x6B5Au64,
-        67 => 0x3927u64,
-        68 => 0x6B5Au64,
-        69 => 0x79E7u64,
-        70 => 0x79E4u64,
-        71 => 0x3A97u64,
-        72 => 0x5B75u64,
-        73 => 0x74A7u64,
-        74 => 0x12A7u64,
-        75 => 0x5BA6u64,
-        76 => 0x4927u64,
-        77 => 0x5F75u64,
-        78 => 0x5B75u64,
-        79 => 0x2A96u64,
-        80 => 0x6B4Eu64,
-        81 => 0x2B96u64,
-        82 => 0x6BA6u64,
-        83 => 0x3A2Eu64,
-        84 => 0x74A4u64,
-        85 => 0x5297u64,
-        86 => 0x5294u64,
-        87 => 0x5AD7u64,
-        88 => 0x5294u64,
-        89 => 0x52A4u64,
-        90 => 0x79C7u64,
-        48 => 0x7BEFu64,
-        49 => 0x74A7u64,
-        50 => 0x79E7u64,
-        51 => 0x792Eu64,
-        52 => 0x5B75u64,
-        53 => 0x79CFu64,
-        54 => 0x7BCFu64,
-        55 => 0x7924u64,
-        56 => 0x7BEFu64,
-        57 => 0x79EFu64,
-        46 => 0x0004u64,
-        44 => 0x0008u64,
-        58 => 0x0404u64,
-        45 => 0x01C0u64,
-        43 => 0x01C0u64,
-        47 => 0x1248u64,
-        37 => 0x4A52u64,
-        35 => 0x5F75u64,
-        63 => 0x7924u64,
-        33 => 0x74A0u64,
+        32 => 0u64,
+        33 => 0x8021084u64,
+        34 => 0x294Au64,
+        35 => 0x15F57D40u64,
+        36 => 0x1D4715C0u64,
+        37 => 0x10911121u64,
+        38 => 0x14511440u64,
+        39 => 0x1084u64,
+        40 => 0x8210844u64,
+        41 => 0x4421082u64,
+        42 => 0x14471140u64,
+        43 => 0x84F9080u64,
+        44 => 0x88C00000u64,
+        45 => 0x78000u64,
+        46 => 0xC600000u64,
+        47 => 0x111100u64,
+        48 => 0x8A52944u64,
+        49 => 0x1C4210C4u64,
+        50 => 0x1E222126u64,
+        51 => 0xC94190Fu64,
+        52 => 0x84794C4u64,
+        53 => 0xC941C2Fu64,
+        54 => 0xC949C26u64,
+        55 => 0x422110Fu64,
+        56 => 0xC949926u64,
+        57 => 0xC872526u64,
+        58 => 0xC6018C0u64,
+        59 => 0x446018C0u64,
+        60 => 0x10411100u64,
+        61 => 0xF03C00u64,
+        62 => 0x4441040u64,
+        63 => 0x8022144u64,
+        64 => 0xC16B526u64,
+        65 => 0x1297A526u64,
+        66 => 0xE949D27u64,
+        67 => 0xC908526u64,
+        68 => 0xE94A527u64,
+        69 => 0x1E109C2Fu64,
+        70 => 0x2109C2Fu64,
+        71 => 0x1C968526u64,
+        72 => 0x1294BD29u64,
+        73 => 0x1C42108Eu64,
+        74 => 0xC942108u64,
+        75 => 0x12518CA9u64,
+        76 => 0x1E108421u64,
+        77 => 0x1294BDE9u64,
+        78 => 0x12D6AD69u64,
+        79 => 0xC94A526u64,
+        80 => 0x213A527u64,
+        81 => 0x20CB4A526u64,
+        82 => 0x1253A527u64,
+        83 => 0xC920926u64,
+        84 => 0x842108Eu64,
+        85 => 0xC94A529u64,
+        86 => 0xC64A529u64,
+        87 => 0x12F7A529u64,
+        88 => 0x12931929u64,
+        89 => 0x842294Au64,
+        90 => 0x1E11110Fu64,
+        91 => 0x1C21084Eu64,
+        92 => 0x820820u64,
+        93 => 0x1C84210Eu64,
+        94 => 0x144u64,
+        95 => 0x1E000000u64,
+        96 => 0x82u64,
+        97 => 0x14D4B800u64,
+        98 => 0xE949C21u64,
+        99 => 0xC109800u64,
+        100 => 0x1C94B908u64,
+        101 => 0xC369800u64,
+        102 => 0x4238944u64,
+        103 => 0x38264B800u64,
+        104 => 0x12949C21u64,
+        105 => 0x1C421804u64,
+        106 => 0x114842008u64,
+        107 => 0x12519421u64,
+        108 => 0x1C421086u64,
+        109 => 0x12979400u64,
+        110 => 0x12949C00u64,
+        111 => 0xC949800u64,
+        112 => 0x4E949C00u64,
+        113 => 0x21C94B800u64,
+        114 => 0x2149C00u64,
+        115 => 0xEC1B800u64,
+        116 => 0x18211C42u64,
+        117 => 0x1C94A400u64,
+        118 => 0x8A52800u64,
+        119 => 0x1EF4A400u64,
+        120 => 0x12632400u64,
+        121 => 0x88A4A400u64,
+        122 => 0x1E223C00u64,
+        123 => 0x10421888u64,
+        124 => 0x8421084u64,
+        125 => 0x4423082u64,
+        126 => 0xAAu64,
         _ => 0u64,
     };
 }
 
+fn text_scale(size: f64) -> i32 {
+    if (size >= 20.0) {
+        return 3;
+    }
+    if (size >= 12.0) {
+        return 2;
+    }
+    return 1;
+}
+
 pub fn text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value: Text) {
-    let scale: i32 = if (size >= 20.0) {
-        3
-    } else if (size >= 12.0) {
-        2
-    } else {
-        1
-    };
+    let unit = text_scale(size) as f64;
     let chars = value.chars();
-    var cx = to_i32(x);
-    let cy = to_i32(y);
+    var cx = x;
     var i: usize = 0;
     while (i < chars.len()) {
         let ch = chars.get(i) ?? " ";
@@ -235,24 +287,25 @@ pub fn text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value: Text)
         if (bytes.len() > 0) {
             code = bytes[0] as i32;
         }
-        if (code >= 97 && code <= 122) {
-            code = code - 32;
-        }
         let bits = glyph(code);
         var mask: u64 = 1u64;
         var row: i32 = 0;
-        while (row < 5) {
+        while (row < 7) {
             var col: i32 = 0;
-            while (col < 3) {
+            while (col < 5) {
                 if ((bits & mask) != 0u64) {
-                    var sy: i32 = 0;
-                    while (sy < scale) {
-                        var sx: i32 = 0;
-                        while (sx < scale) {
-                            put(inout c, cx + col * scale + sx, cy + row * scale + sy, color);
-                            sx += 1;
+                    let px0 = to_i32(cx + (col as f64) * unit);
+                    let py0 = to_i32(y + (row as f64) * unit);
+                    let px1 = to_i32(cx + ((col + 1) as f64) * unit);
+                    let py1 = to_i32(y + ((row + 1) as f64) * unit);
+                    var py = py0;
+                    while (py < py1) {
+                        var px = px0;
+                        while (px < px1) {
+                            put(inout c, px, py, color);
+                            px += 1;
                         }
-                        sy += 1;
+                        py += 1;
                     }
                 }
                 mask = mask * 2u64;
@@ -260,13 +313,13 @@ pub fn text(c: inout Canvas, x: f64, y: f64, size: f64, color: u32, value: Text)
             }
             row += 1;
         }
-        cx += 4 * scale;
+        cx += 6.0 * unit;
         i += 1;
     }
 }
 
 pub fn text_center(c: inout Canvas, x: f64, y: f64, w: f64, color: u32, value: Text) {
-    let width = usize_f(value.len()) * 8.0;
+    let width = usize_f(value.chars().len()) * 6.0;
     var start = x + (w - width) / 2.0;
     if (start < x) {
         start = x;

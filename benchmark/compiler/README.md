@@ -2,7 +2,7 @@
 
 This directory measures the Cerulean compiler written in Cerulean
 (`bootstrap/src/main.ceru`). The runner executes real workloads: checking the
-compiler's own source graph (currently 26 modules and 1,934 functions; see
+compiler's own source graph (currently 26 modules and 1,935 functions; see
 [`bootstrap/fixpoint.md`](../../bootstrap/fixpoint.md) for the canonical
 measurement), emitting C, checking the full examples tree, building and
 validating the eight non-startup systems runtime kernels, running contract

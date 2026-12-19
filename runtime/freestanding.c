@@ -19,14 +19,17 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdarg.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <netdb.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <time.h>
@@ -149,7 +152,7 @@ void *malloc(size_t size) {
     size_t need = size + 16u;
     crt_heap_chunk *chunk = crt_heap;
     if (chunk == NULL || chunk->cap - chunk->used < need) {
-        size_t cap = need > (1u << 20) ? need : (1u << 20);
+        size_t cap = need > (1u << 20) ? need + sizeof(crt_heap_chunk) : (1u << 20);
         chunk = (crt_heap_chunk *)crt_map(cap);
         if (chunk == NULL) exit(71);
         chunk->next = crt_heap;
@@ -1100,6 +1103,36 @@ int pthread_cond_signal(pthread_cond_t *cond) {
 int pthread_cond_broadcast(pthread_cond_t *cond) {
     (void)cond;
     return 0;
+}
+
+void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset) {
+    long result = crt_syscall6(9, (long)addr, (long)length, (long)prot, (long)flags, (long)fd, (long)offset);
+    return result < 0 ? (void *)-1 : (void *)result;
+}
+
+int munmap(void *addr, size_t length) {
+    return crt_syscall3(11, (long)addr, (long)length, 0) < 0 ? -1 : 0;
+}
+
+int ftruncate(int fd, off_t length) {
+    return crt_syscall3(77, (long)fd, (long)length, 0) < 0 ? -1 : 0;
+}
+
+int fcntl(int fd, int cmd, ...) {
+    va_list args;
+    va_start(args, cmd);
+    long arg = va_arg(args, long);
+    va_end(args);
+    long result = crt_syscall3(72, (long)fd, (long)cmd, arg);
+    return (int)result;
+}
+
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+    return (ssize_t)crt_syscall3(46, (long)fd, (long)msg, (long)flags);
+}
+
+ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
+    return (ssize_t)crt_syscall3(47, (long)fd, (long)msg, (long)flags);
 }
 
 int socket(int domain, int type, int protocol) {

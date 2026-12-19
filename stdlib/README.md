@@ -43,7 +43,7 @@ dependencies. `std.raw` and `std.platform` declare registry-backed
 | `std.json` | recursive JSON value, parser, stringifier, and access helpers |
 | `std.log` | clock-stamped stderr logging |
 | `std.testing` | small assertion helpers |
-| `std.gui` | pure software raster canvas, drawing primitives, PNG writer, and headless event/handle helpers |
+| `std.gui` | raster canvas, PNG writer, decorated HiDPI Wayland window backend, drawing primitives, input events, viewport scaling, and TrueType fonts |
 | `std.simd` | portable scalar reference vector arithmetic and reductions |
 | `std.gpu` | optional accelerator wrappers behind the `Gpu` capability with deterministic CPU fallback |
 | `std.sys` | capability-aware wrappers for filesystem, environment, clock, randomness, process, network, and stdin services |
@@ -67,14 +67,18 @@ safe wrappers in the other modules provide capability handles and `Result`
 validation.
 
 `std.math` implements its algorithms directly in Cerulean; `std.gui` renders
-to an in-memory software canvas and writes indexed PNG files through the `Fs`
-capability; `std.media` parses WAV/OGG/MP4 headers and advances a deterministic
-playback state model in Cerulean. No display server, codec engine, math
-library, package manager, or registry is required.
+to an in-memory software canvas or a live decorated Wayland window (with
+client-side controls and optional anti-aliased TrueType system fonts) and
+writes RGB PNG files through the `Fs` capability; `std.media` parses WAV/OGG/MP4
+headers and advances a deterministic playback state model in Cerulean.
+Headless use needs no display server; no external GUI toolkit, codec engine,
+math library, package manager, or registry is required.
 
 ## Platform requirements
 
-On x86-64 Linux, the default C-free machine backend needs no host C toolchain
+Native Wayland windows require a running Wayland compositor (`WAYLAND_DISPLAY`
+and `XDG_RUNTIME_DIR`); headless canvas rendering requires no display. On
+x86-64 Linux, the default C-free machine backend needs no host C toolchain
 to build or run these modules. The retained LLVM/C backends need `llc`/`opt` or
 a host C/C++ toolchain and the checked-in `runtime/`; the legacy compiler also
 needs Python 3.10+. The checked-in `tests/fixtures/media/` WAV/OGG/MP4 files

@@ -70,8 +70,8 @@ fn video_color(x: i32, y: i32, tick: usize) -> u32 {
 }
 
 pub fn draw(c: inout vlc_canvas.Canvas, state: vlc_model.AppState) {
-    let width = usize_f(c.width);
-    let height = usize_f(c.height);
+    let width = 1280.0;
+    let height = 800.0;
     let track = vlc_model.current(state);
     vlc_canvas.clear(inout c, 0x070b14ffu32);
     draw_sidebar(inout c, state, height);
@@ -80,13 +80,14 @@ pub fn draw(c: inout vlc_canvas.Canvas, state: vlc_model.AppState) {
     draw_playlist(inout c, state);
     draw_transport(inout c, state);
     draw_status(inout c, state, width, height, track);
+    vlc_canvas.end_frame(c);
 }
 
 fn draw_sidebar(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, height: f64) {
     vlc_canvas.rect(inout c, 0.0, 0.0, 220.0, height, 0x0c1220ffu32);
     vlc_canvas.rect(inout c, 220.0, 0.0, 1.0, height, 0x243554ffu32);
     vlc_canvas.circle(inout c, 38.0, 38.0, 18.0, 0x9b7bffffu32);
-    vlc_canvas.text(inout c, 32.0, 30.0, 14.0, 0xffffffffu32, "C");
+    vlc_canvas.text(inout c, 33.0, 31.0, 14.0, 0xffffffffu32, "C");
     vlc_canvas.text(inout c, 68.0, 24.0, 16.0, 0xf2f6ffffu32, "Cerulean");
     vlc_canvas.text(inout c, 68.0, 44.0, 10.0, 0x8391adffu32, "VLC / native media");
     vlc_canvas.text(inout c, 24.0, 104.0, 10.0, 0x8391adffu32, "LIBRARY");
@@ -107,13 +108,13 @@ fn draw_sidebar(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, height: f
     } else {
         "decoder idle"
     };
-    vlc_canvas.text(inout c, 58.0, 365.0, 11.0, 0xf2f6ffffu32, status);
+    vlc_canvas.text(inout c, 58.0, 370.0, 11.0, 0xf2f6ffffu32, status);
     vlc_canvas.text(inout c, 40.0, 394.0, 10.0, 0x8391adffu32, "pure Cerulean bridge");
     vlc_canvas.text(inout c, 40.0, 414.0, 10.0, 0x8391adffu32, f"{vlc_model.state_label(state)} / {state.volume}%");
     vlc_canvas.text(inout c, 24.0, 486.0, 10.0, 0x8391adffu32, "OUTPUT");
     vlc_canvas.text(inout c, 24.0, 512.0, 11.0, 0xf2f6ffffu32, "Audio + video");
     vlc_canvas.text(inout c, 24.0, 534.0, 10.0, 0x8391adffu32, "H.264 / Vorbis / PCM");
-    vlc_canvas.text(inout c, 24.0, 556.0, 10.0, 0x8391adffu32, "software canvas");
+    vlc_canvas.text(inout c, 24.0, 556.0, 10.0, 0x8391adffu32, "Wayland shm surface");
     vlc_canvas.round_rect(inout c, 24.0, 714.0, 172.0, 54.0, 0x101a2cffu32);
     vlc_canvas.text(inout c, 40.0, 726.0, 10.0, 0x8391adffu32, "CERULEAN RUNTIME");
     vlc_canvas.text(inout c, 40.0, 744.0, 11.0, 0x58d6ffffu32, "pure native ELF");
@@ -129,24 +130,37 @@ fn draw_nav(c: inout vlc_canvas.Canvas, x: f64, y: f64, label: Text, active: boo
     } else {
         0x8391adffu32
     };
-    vlc_canvas.text(inout c, x + 18.0, y + 8.0, 12.0, color, label);
+    vlc_canvas.text(inout c, x + 12.0, y + 8.0, 12.0, color, label);
+}
+
+fn panel_label(panel: i32) -> Text {
+    if (panel == 1) {
+        return "PLAYLIST";
+    }
+    if (panel == 2) {
+        return "MEDIA LIBRARY";
+    }
+    if (panel == 3) {
+        return "STREAM SOURCES";
+    }
+    return "PLAYBACK";
 }
 
 fn draw_topbar(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, width: f64) {
     vlc_canvas.rect(inout c, 220.0, 0.0, width - 220.0, 76.0, 0x090e19ffu32);
     vlc_canvas.rect(inout c, 220.0, 76.0, width - 220.0, 1.0, 0x243554ffu32);
-    vlc_canvas.text(inout c, 248.0, 20.0, 11.0, 0x8391adffu32, "PLAYBACK");
+    vlc_canvas.text(inout c, 248.0, 20.0, 11.0, 0x8391adffu32, panel_label(state.panel));
     vlc_canvas.text(inout c, 248.0, 40.0, 18.0, 0xf2f6ffffu32, "Native media cockpit");
-    vlc_canvas.round_rect(inout c, 1010.0, 22.0, 150.0, 32.0, 0x101a2cffu32);
-    vlc_canvas.circle(inout c, 1028.0, 38.0, 5.0, 0x57e3a0ffu32);
+    vlc_canvas.round_rect(inout c, 980.0, 22.0, 178.0, 32.0, 0x101a2cffu32);
+    vlc_canvas.circle(inout c, 998.0, 38.0, 5.0, 0x57e3a0ffu32);
     let signal = if (state.playing) {
         "native decoder active"
     } else {
         "native decoder ready"
     };
-    vlc_canvas.text(inout c, 1042.0, 31.0, 11.0, 0xf2f6ffffu32, signal);
+    vlc_canvas.text(inout c, 1012.0, 34.0, 11.0, 0xf2f6ffffu32, signal);
     vlc_canvas.round_rect(inout c, 1172.0, 22.0, 80.0, 32.0, 0x14223affu32);
-    vlc_canvas.text(inout c, 1190.0, 31.0, 11.0, 0x58d6ffffu32, "open media");
+    vlc_canvas.text(inout c, 1182.0, 34.0, 11.0, 0x58d6ffffu32, "next media");
 }
 
 fn draw_video(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, track: vlc_model.Track) {
@@ -207,7 +221,7 @@ fn draw_audio_visual(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, trac
 }
 
 fn draw_playlist(c: inout vlc_canvas.Canvas, state: vlc_model.AppState) {
-    vlc_canvas.round_rect(inout c, 984.0, 104.0, 272.0, 510.0, 0x101a2cffu32);
+    vlc_canvas.round_rect(inout c, 984.0, 104.0, 272.0, 430.0, 0x101a2cffu32);
     vlc_canvas.text(inout c, 1004.0, 124.0, 13.0, 0xf2f6ffffu32, "Up next");
     vlc_canvas.text(inout c, 1004.0, 146.0, 10.0, 0x8391adffu32, f"{state.tracks.len()} local files / native");
     vlc_canvas.rect(inout c, 1004.0, 170.0, 232.0, 1.0, 0x243554ffu32);
@@ -218,7 +232,7 @@ fn draw_playlist(c: inout vlc_canvas.Canvas, state: vlc_model.AppState) {
         row_y += 78.0;
         i += 1;
     }
-    vlc_canvas.text(inout c, 1004.0, 574.0, 10.0, 0x8391adffu32, "space play / [ ] seek");
+    vlc_canvas.text(inout c, 1004.0, 506.0, 10.0, 0x8391adffu32, "space play / arrows seek");
 }
 
 fn draw_track_row(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, index_value: usize, y: f64) {
@@ -242,7 +256,7 @@ fn draw_track_row(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, index_v
     } else {
         "A"
     };
-    vlc_canvas.text(inout c, 1012.0, y + 17.0, 10.0, 0x071018ffu32, kind);
+    vlc_canvas.text(inout c, 1016.0, y + 20.0, 10.0, 0x071018ffu32, kind);
     let title_color = if (selected) {
         0xf2f6ffffu32
     } else {
@@ -326,8 +340,79 @@ fn draw_status(c: inout vlc_canvas.Canvas, state: vlc_model.AppState, width: f64
     vlc_canvas.text(inout c, 1018.0, height - 12.0, 9.0, 0x57e3a0ffu32, "cerulean verify: native media");
 }
 
+pub fn drag_zone(x: f64, y: f64) -> i64 {
+    if (y >= 620.0 && y <= 656.0 && x >= 292.0 && x <= 1112.0) {
+        return 1;
+    }
+    if (y >= 620.0 && y <= 660.0 && x >= 1116.0 && x <= 1256.0) {
+        return 2;
+    }
+    return 0;
+}
+
+pub fn drag(state: inout vlc_model.AppState, mode: i64, x: f64) {
+    if (mode == 1) {
+        var ratio = (x - 292.0) / 820.0;
+        if (ratio < 0.0) {
+            ratio = 0.0;
+        }
+        if (ratio > 1.0) {
+            ratio = 1.0;
+        }
+        let target = i64_f(state.duration_ms) * ratio;
+        vlc_model.seek_to(inout state, f64_i64(target));
+        return;
+    }
+    if (mode == 2) {
+        let level = f64_i32(((x - 1128.0) / 112.0) * 100.0);
+        state.volume = level;
+        if (state.volume < 0) {
+            state.volume = 0;
+        }
+        if (state.volume > 100) {
+            state.volume = 100;
+        }
+    }
+}
+
 pub fn click(state: inout vlc_model.AppState, x: f64, y: f64, fs: Fs) {
-    if (y >= 566.0 && y <= 610.0) {
+    if (x >= 984.0 && x <= 1256.0) {
+        if (y >= 186.0) {
+            let row = f64_usize((y - 186.0) / 78.0);
+            let row_top = 186.0 + usize_f(row) * 78.0;
+            if (row < state.tracks.len() && y < row_top + 64.0) {
+                vlc_model.select(inout state, row, fs);
+                return;
+            }
+        }
+    }
+    if (x >= 24.0 && x <= 196.0) {
+        if (y >= 128.0 && y <= 158.0) {
+            state.panel = 0;
+            return;
+        }
+        if (y >= 166.0 && y <= 196.0) {
+            state.panel = 1;
+            return;
+        }
+        if (y >= 204.0 && y <= 234.0) {
+            state.panel = 2;
+            return;
+        }
+        if (y >= 242.0 && y <= 272.0) {
+            state.panel = 3;
+            return;
+        }
+    }
+    if (x >= 1172.0 && x <= 1252.0 && y >= 22.0 && y <= 54.0) {
+        vlc_model.next(inout state, fs);
+        return;
+    }
+    if (x >= 244.0 && x <= 964.0 && y >= 104.0 && y <= 509.0) {
+        vlc_model.toggle_play(inout state);
+        return;
+    }
+    if (y >= 566.0 && y < 610.0) {
         if (x >= 292.0 && x < 336.0) {
             vlc_model.previous(inout state, fs);
             return;
@@ -345,28 +430,9 @@ pub fn click(state: inout vlc_model.AppState, x: f64, y: f64, fs: Fs) {
             return;
         }
     }
-    if (y >= 620.0 && y <= 655.0 && x >= 292.0 && x <= 1112.0) {
-        let ratio = (x - 292.0) / 820.0;
-        let target = i64_f(state.duration_ms) * ratio;
-        vlc_model.seek_to(inout state, f64_i64(target));
-        return;
-    }
-    if (y >= 608.0 && y <= 656.0 && x >= 1100.0 && x <= 1240.0) {
-        let level = f64_i32(((x - 1128.0) / 112.0) * 100.0);
-        state.volume = level;
-        if (state.volume < 0) {
-            state.volume = 0;
-        }
-        if (state.volume > 100) {
-            state.volume = 100;
-        }
-        return;
-    }
-    let row_count = state.tracks.len();
-    let row_limit = 104.0 + 76.0 + usize_f(row_count) * 78.0;
-    if (x >= 984.0 && x <= 1256.0 && y >= 180.0 && y <= row_limit) {
-        let row = f64_usize((y - 180.0) / 78.0);
-        vlc_model.select(inout state, row, fs);
+    let zone = drag_zone(x, y);
+    if (zone != 0) {
+        drag(inout state, zone, x);
     }
 }
 
@@ -448,10 +514,76 @@ pub fn self_test(state: inout vlc_model.AppState, screenshot: Text, fs: Fs) -> b
     vlc_model.select(inout state, 2, fs);
     vlc_model.refresh(inout state);
     var surface = vlc_canvas.new_canvas(1280, 800, 0x070b14ffu32);
+    let _ = vlc_canvas.load_default_font(fs, surface);
     draw(inout surface, state);
     let saved = vlc_canvas.save_png(fs, screenshot, surface);
+    vlc_canvas.close(surface);
     print(f"media self-test: tracks={state.tracks.len()} selected={state.selected} volume={state.volume} screenshot={saved}");
     if (!saved) {
+        ok = false;
+    }
+    if (!vlc_model.open_current(inout state, fs)) {
+        ok = false;
+    }
+    let was_paused = state.paused;
+    click(inout state, 368.0, 588.0, fs);
+    if (state.paused == was_paused) {
+        ok = false;
+    }
+    let was_preview_paused = state.paused;
+    click(inout state, 604.0, 292.0, fs);
+    if (state.paused == was_preview_paused) {
+        ok = false;
+    }
+    state.volume = 0;
+    click(inout state, 1184.0, 640.0, fs);
+    if (state.volume < 48 || state.volume > 52) {
+        ok = false;
+    }
+    vlc_model.seek_to(inout state, 0);
+    click(inout state, 702.0, 636.0, fs);
+    if (state.position_ms < 900 || state.position_ms > 1100) {
+        ok = false;
+    }
+    vlc_model.select(inout state, 0, fs);
+    click(inout state, 1100.0, 300.0, fs);
+    if (state.selected != 1) {
+        ok = false;
+    }
+    state.panel = 0;
+    click(inout state, 100.0, 180.0, fs);
+    if (state.panel != 1) {
+        ok = false;
+    }
+    state.panel = 0;
+    click(inout state, 100.0, 216.0, fs);
+    if (state.panel != 2) {
+        ok = false;
+    }
+    state.panel = 0;
+    click(inout state, 100.0, 256.0, fs);
+    if (state.panel != 3) {
+        ok = false;
+    }
+    state.panel = 3;
+    click(inout state, 100.0, 150.0, fs);
+    if (state.panel != 0) {
+        ok = false;
+    }
+    vlc_model.select(inout state, 0, fs);
+    click(inout state, 1200.0, 38.0, fs);
+    if (state.selected != 1) {
+        ok = false;
+    }
+    vlc_model.select(inout state, 2, fs);
+    vlc_model.seek_to(inout state, 0);
+    drag(inout state, 1, 702.0);
+    if (state.position_ms < 900 || state.position_ms > 1100) {
+        ok = false;
+    }
+    state.volume = 0;
+    drag(inout state, 2, 1184.0);
+    if (state.volume < 48 || state.volume > 52) {
         ok = false;
     }
     vlc_model.close(inout state);

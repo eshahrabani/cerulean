@@ -350,6 +350,8 @@ class FsCap:
             return False, f"no such file: {path}"
         except FileNotFoundError:
             return False, f"no such file: {path}"
+        except UnicodeDecodeError as exc:
+            return False, str(exc)
         except OSError as exc:
             return False, str(exc)
 

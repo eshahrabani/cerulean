@@ -47,9 +47,22 @@ foreign "intrinsic" raw {
     pub fn platform_host_load_u8(addr: i64) -> i64;
     pub fn platform_host_store_u32(addr: i64, value: i64);
     pub fn platform_host_load_u32(addr: i64) -> i64;
+    pub fn platform_host_store_u64(addr: i64, value: i64);
+    pub fn platform_host_load_u64(addr: i64) -> i64;
+    pub fn platform_host_store_f64(addr: i64, value: f64);
+    pub fn platform_host_load_f64(addr: i64) -> f64;
     pub fn platform_host_read(fd: i64, addr: i64, count: i64) -> i64;
     pub fn platform_host_write(fd: i64, addr: i64, count: i64) -> i64;
     pub fn platform_host_conn_fd(conn: Conn) -> i64;
+    pub fn platform_host_fill_u32(addr: i64, count: i64, value: i64);
+    pub fn platform_host_send_fd(fd: i64, addr: i64, count: i64, pass_fd: i64) -> i64;
+    pub fn platform_host_recv_fd(fd: i64, addr: i64, count: i64, fd_out_addr: i64) -> i64;
+    pub fn platform_host_memfd(size: i64) -> i64;
+    pub fn platform_host_mmap(fd: i64, length: i64) -> i64;
+    pub fn platform_host_munmap(addr: i64, length: i64);
+    pub fn platform_host_close(fd: i64);
+    pub fn platform_host_set_nonblocking(fd: i64) -> i64;
+    pub fn platform_host_sleep_ms(milliseconds: i64);
 }
 
 // Host display/memory primitives used by native window backends.
@@ -99,4 +112,82 @@ pub fn conn_host_fd(conn: Conn) -> i64 {
     return unsafe "conn is a live connection handle owned by the caller" {
         raw.platform_host_conn_fd(conn)
     };
+}
+
+pub fn store_host_u64(addr: i64, value: i64) {
+    unsafe "addr points to writable host memory owned by the caller" {
+        raw.platform_host_store_u64(addr, value);
+    }
+}
+
+pub fn load_host_u64(addr: i64) -> i64 {
+    return unsafe "addr points to readable host memory owned by the caller" {
+        raw.platform_host_load_u64(addr)
+    };
+}
+
+pub fn store_host_f64(addr: i64, value: f64) {
+    unsafe "addr points to writable host memory owned by the caller" {
+        raw.platform_host_store_f64(addr, value);
+    }
+}
+
+pub fn load_host_f64(addr: i64) -> f64 {
+    return unsafe "addr points to readable host memory owned by the caller" {
+        raw.platform_host_load_f64(addr)
+    };
+}
+
+pub fn fill_host_u32(addr: i64, count: i64, value: u32) {
+    unsafe "addr points to at least count writable 32-bit host words" {
+        raw.platform_host_fill_u32(addr, count, value as i64);
+    }
+}
+
+pub fn send_host_fd(fd: i64, addr: i64, count: i64, pass_fd: i64) -> i64 {
+    return unsafe "fd is a connected socket, addr is readable for count bytes, and pass_fd is an open descriptor or -1" {
+        raw.platform_host_send_fd(fd, addr, count, pass_fd)
+    };
+}
+
+pub fn recv_host_fd(fd: i64, addr: i64, count: i64, fd_out_addr: i64) -> i64 {
+    return unsafe "fd is a connected socket, addr is writable for count bytes, and fd_out_addr is writable host memory" {
+        raw.platform_host_recv_fd(fd, addr, count, fd_out_addr)
+    };
+}
+
+pub fn create_host_shm(size: i64) -> i64 {
+    return unsafe "the kernel returns a live shared-memory descriptor or a negative errno" {
+        raw.platform_host_memfd(size)
+    };
+}
+
+pub fn map_host_fd(fd: i64, length: i64) -> i64 {
+    return unsafe "fd is an open shared-memory descriptor and length is the mapped byte count" {
+        raw.platform_host_mmap(fd, length)
+    };
+}
+
+pub fn unmap_host_memory(addr: i64, length: i64) {
+    unsafe "addr and length describe a live mapping owned by the caller" {
+        raw.platform_host_munmap(addr, length);
+    }
+}
+
+pub fn close_host_fd(fd: i64) {
+    unsafe "fd is an open descriptor owned by the caller" {
+        raw.platform_host_close(fd);
+    }
+}
+
+pub fn set_host_nonblocking(fd: i64) -> i64 {
+    return unsafe "fd is an open descriptor owned by the caller" {
+        raw.platform_host_set_nonblocking(fd)
+    };
+}
+
+pub fn sleep_host_ms(milliseconds: i64) {
+    unsafe "the requested sleep duration is finite" {
+        raw.platform_host_sleep_ms(milliseconds);
+    }
 }
