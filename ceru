@@ -11,4 +11,6 @@ if [ ! -x "$SELF" ]; then
     echo "ceru: self-hosted compiler is not built; run bootstrap/bootstrap.sh" >&2
     exit 2
 fi
+export CERULEAN_STDLIB="${CERULEAN_STDLIB:-$ROOT/stdlib}"
+export CERULEAN_RUNTIME="${CERULEAN_RUNTIME:-$ROOT/runtime}"
 exec "$SELF" "$@"

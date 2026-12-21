@@ -1,6 +1,6 @@
 module gguf;
 
-import std.raw;
+import rawsafe;
 
 pub struct GgufModel {
     fd: i64,
@@ -65,20 +65,20 @@ fn empty_model() -> GgufModel {
 
 fn die(msg: Text) {
     eprint(msg);
-    raw.exit(1);
+    rawsafe.exit(1);
 }
 
 fn open_cstr(path: Text) -> i64 {
     let bytes = path.bytes();
-    let p = raw.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
+    let p = rawsafe.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
     var i: usize = 0;
     while (i < bytes.len()) {
-        raw.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
+        rawsafe.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
         i += 1;
     }
-    raw.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
-    let fd = raw.open(p, 0);
-    raw.free(p, (((bytes.len() + 1)) as? i64 ?? 0i64));
+    rawsafe.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
+    let fd = rawsafe.open(p, 0);
+    rawsafe.free(p, (((bytes.len() + 1)) as? i64 ?? 0i64));
     return fd;
 }
 
@@ -89,7 +89,7 @@ fn key_eq(ptr: i64, len: i64, lit: Text) -> bool {
     }
     var i: usize = 0;
     while (i < bytes.len()) {
-        let got = raw.load_u8((((ptr + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize));
+        let got = rawsafe.load_u8((((ptr + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize));
         if (got != ((bytes.get(i) ?? 0) as i64)) {
             return false;
         }
@@ -113,17 +113,17 @@ fn scalar_size(typ: i64) -> i64 {
 
 fn skip_value(ptr: i64, typ: i64) -> i64 {
     if (typ == 8) {
-        let n = raw.load_i64(((ptr) as? usize ?? 0usize));
+        let n = rawsafe.load_i64(((ptr) as? usize ?? 0usize));
         return ptr + 8 + n;
     }
     if (typ == 9) {
-        let at = raw.load_u32(((ptr) as? usize ?? 0usize)) as i64;
-        let an = raw.load_i64((((ptr + 4)) as? usize ?? 0usize));
+        let at = rawsafe.load_u32(((ptr) as? usize ?? 0usize)) as i64;
+        let an = rawsafe.load_i64((((ptr + 4)) as? usize ?? 0usize));
         var p = ptr + 12;
         if (at == 8) {
             var i: i64 = 0;
             while (i < an) {
-                let n = raw.load_i64(((p) as? usize ?? 0usize));
+                let n = rawsafe.load_i64(((p) as? usize ?? 0usize));
                 p = p + 8 + n;
                 i += 1;
             }
@@ -144,33 +144,33 @@ fn skip_value(ptr: i64, typ: i64) -> i64 {
 
 fn read_int_val(vp: i64, typ: i64) -> i64 {
     if (typ == 0 || typ == 7) {
-        return raw.load_u8(((vp) as? usize ?? 0usize));
+        return rawsafe.load_u8(((vp) as? usize ?? 0usize));
     }
     if (typ == 1) {
-        let v = raw.load_u8(((vp) as? usize ?? 0usize));
+        let v = rawsafe.load_u8(((vp) as? usize ?? 0usize));
         if (v >= 128) {
             return v - 256;
         }
         return v;
     }
     if (typ == 2) {
-        return raw.load_u16(((vp) as? usize ?? 0usize));
+        return rawsafe.load_u16(((vp) as? usize ?? 0usize));
     }
     if (typ == 3) {
-        let v = raw.load_u16(((vp) as? usize ?? 0usize));
+        let v = rawsafe.load_u16(((vp) as? usize ?? 0usize));
         if (v >= 32768) {
             return v - 65536;
         }
         return v;
     }
     if (typ == 4 || typ == 5 || typ == 6) {
-        let v = raw.load_u32(((vp) as? usize ?? 0usize));
+        let v = rawsafe.load_u32(((vp) as? usize ?? 0usize));
         if (typ == 5 && v >= 2147483648) {
             return v - 4294967296;
         }
         return v;
     }
-    return raw.load_i64(((vp) as? usize ?? 0usize));
+    return rawsafe.load_i64(((vp) as? usize ?? 0usize));
 }
 
 fn array_int(elems: i64, etype: i64, index: i64) -> i64 {
@@ -189,10 +189,10 @@ fn parse_metadata(mm: inout GgufModel, start: i64, kv_count: i64) -> i64 {
     var cur = start;
     var ki: i64 = 0;
     while (ki < kv_count) {
-        let key_len = raw.load_i64(((cur) as? usize ?? 0usize));
+        let key_len = rawsafe.load_i64(((cur) as? usize ?? 0usize));
         let key_ptr = cur + 8;
         let vpos = key_ptr + key_len;
-        let vtype = raw.load_u32(((vpos) as? usize ?? 0usize)) as i64;
+        let vtype = rawsafe.load_u32(((vpos) as? usize ?? 0usize)) as i64;
         let vp = vpos + 4;
         if (key_eq(key_ptr, key_len, "qwen4exp.block_count")) {
             mm.n_layer = read_int_val(vp, vtype);
@@ -217,9 +217,9 @@ fn parse_metadata(mm: inout GgufModel, start: i64, kv_count: i64) -> i64 {
         } else if (key_eq(key_ptr, key_len, "qwen4exp.hyper_connection.low_rank")) {
             mm.hc_lr = read_int_val(vp, vtype);
         } else if (key_eq(key_ptr, key_len, "qwen4exp.rope.freq_base")) {
-            mm.rope_theta = raw.f32_from_bits(raw.load_u32(((vp) as? usize ?? 0usize))) as f64;
+            mm.rope_theta = rawsafe.f32_from_bits(rawsafe.load_u32(((vp) as? usize ?? 0usize))) as f64;
         } else if (key_eq(key_ptr, key_len, "qwen4exp.attention.layer_norm_rms_epsilon")) {
-            mm.rms_eps = raw.f32_from_bits(raw.load_u32(((vp) as? usize ?? 0usize))) as f64;
+            mm.rms_eps = rawsafe.f32_from_bits(rawsafe.load_u32(((vp) as? usize ?? 0usize))) as f64;
         } else if (key_eq(key_ptr, key_len, "qwen4exp.nextn_predict_layers")) {
             mm.nextn = read_int_val(vp, vtype);
         } else if (key_eq(key_ptr, key_len, "qwen4exp.rope.dimension_count")) {
@@ -247,17 +247,17 @@ fn parse_metadata(mm: inout GgufModel, start: i64, kv_count: i64) -> i64 {
         } else if (key_eq(key_ptr, key_len, "tokenizer.ggml.eos_token_id")) {
             mm.eos_id = read_int_val(vp, vtype);
         } else if (key_eq(key_ptr, key_len, "tokenizer.ggml.tokens")) {
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             mm.tokens_count = cnt;
             mm.tokens_array = vp + 12;
         } else if (key_eq(key_ptr, key_len, "tokenizer.ggml.token_type")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             mm.types_type = et;
             mm.types_count = cnt;
             mm.types_array = vp + 12;
         } else if (key_eq(key_ptr, key_len, "tokenizer.ggml.merges")) {
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             mm.merges_count = cnt;
             mm.merges_array = vp + 12;
         } else if (key_eq(key_ptr, key_len, "qwen4exp.attention.indexer.head_count")) {
@@ -267,55 +267,55 @@ fn parse_metadata(mm: inout GgufModel, start: i64, kv_count: i64) -> i64 {
         } else if (key_eq(key_ptr, key_len, "qwen4exp.attention.indexer.top_k")) {
             mm.idx_topk = read_int_val(vp, vtype);
         } else if (key_eq(key_ptr, key_len, "qwen4exp.attention.compress_ratios")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             let elems = vp + 12;
             var i: i64 = 0;
             while (i < cnt && i < 64) {
-                raw.store_i64((((mm.compress_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
+                rawsafe.store_i64((((mm.compress_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
                 i += 1;
             }
         } else if (key_eq(key_ptr, key_len, "qwen4exp.attention.recurrent_layers")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             let elems = vp + 12;
             var i: i64 = 0;
             while (i < cnt && i < 64) {
-                raw.store_i64((((mm.recurrent_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
+                rawsafe.store_i64((((mm.recurrent_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
                 i += 1;
             }
         } else if (key_eq(key_ptr, key_len, "qwen4exp.ple.layers")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             if (cnt > 0) {
                 mm.ple_layer = array_int(vp + 12, et, 0);
             }
         } else if (key_eq(key_ptr, key_len, "qwen4exp.ple.head_vocab_sizes")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             let elems = vp + 12;
             mm.n_ple_heads = cnt;
             var i: i64 = 0;
             while (i < cnt && i < 32) {
-                raw.store_i64((((mm.head_sizes_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
+                rawsafe.store_i64((((mm.head_sizes_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
                 i += 1;
             }
         } else if (key_eq(key_ptr, key_len, "qwen4exp.ple.head_offsets")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             let elems = vp + 12;
             var i: i64 = 0;
             while (i < cnt && i < 32) {
-                raw.store_i64((((mm.head_offsets_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
+                rawsafe.store_i64((((mm.head_offsets_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
                 i += 1;
             }
         } else if (key_eq(key_ptr, key_len, "qwen4exp.ple.layer_multipliers")) {
-            let et = raw.load_u32(((vp) as? usize ?? 0usize)) as i64;
-            let cnt = raw.load_i64((((vp + 4)) as? usize ?? 0usize));
+            let et = rawsafe.load_u32(((vp) as? usize ?? 0usize)) as i64;
+            let cnt = rawsafe.load_i64((((vp + 4)) as? usize ?? 0usize));
             let elems = vp + 12;
             var i: i64 = 0;
             while (i < cnt && i < 8) {
-                raw.store_i64((((mm.multipliers_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
+                rawsafe.store_i64((((mm.multipliers_ptr + i * 8)) as? usize ?? 0usize), array_int(elems, et, i));
                 i += 1;
             }
         }
@@ -326,26 +326,26 @@ fn parse_metadata(mm: inout GgufModel, start: i64, kv_count: i64) -> i64 {
 }
 
 fn parse_tensors(mm: inout GgufModel, start: i64, count: i64) -> i64 {
-    mm.t_name_ptr = raw.alloc(count * 8);
-    mm.t_name_len = raw.alloc(count * 8);
-    mm.t_type = raw.alloc(count * 8);
-    mm.t_offset = raw.alloc(count * 8);
+    mm.t_name_ptr = rawsafe.alloc(count * 8);
+    mm.t_name_len = rawsafe.alloc(count * 8);
+    mm.t_type = rawsafe.alloc(count * 8);
+    mm.t_offset = rawsafe.alloc(count * 8);
     var cur = start;
     var i: i64 = 0;
     while (i < count) {
-        let nlen = raw.load_i64(((cur) as? usize ?? 0usize));
+        let nlen = rawsafe.load_i64(((cur) as? usize ?? 0usize));
         let nptr = cur + 8;
         cur = nptr + nlen;
-        let nd = raw.load_u32(((cur) as? usize ?? 0usize)) as i64;
+        let nd = rawsafe.load_u32(((cur) as? usize ?? 0usize)) as i64;
         cur = cur + 4 + nd * 8;
-        let typ = raw.load_u32(((cur) as? usize ?? 0usize)) as i64;
+        let typ = rawsafe.load_u32(((cur) as? usize ?? 0usize)) as i64;
         cur = cur + 4;
-        let off = raw.load_i64(((cur) as? usize ?? 0usize));
+        let off = rawsafe.load_i64(((cur) as? usize ?? 0usize));
         cur = cur + 8;
-        raw.store_i64((((mm.t_name_ptr + i * 8)) as? usize ?? 0usize), nptr);
-        raw.store_i64((((mm.t_name_len + i * 8)) as? usize ?? 0usize), nlen);
-        raw.store_i64((((mm.t_type + i * 8)) as? usize ?? 0usize), typ);
-        raw.store_i64((((mm.t_offset + i * 8)) as? usize ?? 0usize), off);
+        rawsafe.store_i64((((mm.t_name_ptr + i * 8)) as? usize ?? 0usize), nptr);
+        rawsafe.store_i64((((mm.t_name_len + i * 8)) as? usize ?? 0usize), nlen);
+        rawsafe.store_i64((((mm.t_type + i * 8)) as? usize ?? 0usize), typ);
+        rawsafe.store_i64((((mm.t_offset + i * 8)) as? usize ?? 0usize), off);
         i += 1;
     }
     return cur;
@@ -355,13 +355,13 @@ fn find_tensor(mm: GgufModel, name: Text) -> i64 {
     let nb = name.bytes();
     var ti: i64 = 0;
     while (ti < mm.tensor_count) {
-        let nptr = raw.load_i64((((mm.t_name_ptr + ti * 8)) as? usize ?? 0usize));
-        let nlen = raw.load_i64((((mm.t_name_len + ti * 8)) as? usize ?? 0usize));
+        let nptr = rawsafe.load_i64((((mm.t_name_ptr + ti * 8)) as? usize ?? 0usize));
+        let nlen = rawsafe.load_i64((((mm.t_name_len + ti * 8)) as? usize ?? 0usize));
         if (nlen == (((nb.len()) as? i64 ?? 0i64))) {
             var ok = true;
             var bi: usize = 0;
             while (bi < nb.len()) {
-                let got = raw.load_u8((((nptr + (((bi) as? i64 ?? 0i64)))) as? usize ?? 0usize));
+                let got = rawsafe.load_u8((((nptr + (((bi) as? i64 ?? 0i64)))) as? usize ?? 0usize));
                 if (got != ((nb.get(bi) ?? 0) as i64)) {
                     ok = false;
                     bi = nb.len();
@@ -383,11 +383,11 @@ fn set_role(mm: inout GgufModel, role_idx: i64, name: Text) {
     if (ti < 0) {
         die(f"missing tensor: {name}");
     }
-    let typ = raw.load_i64((((mm.t_type + ti * 8)) as? usize ?? 0usize));
-    let off = raw.load_i64((((mm.t_offset + ti * 8)) as? usize ?? 0usize));
+    let typ = rawsafe.load_i64((((mm.t_type + ti * 8)) as? usize ?? 0usize));
+    let off = rawsafe.load_i64((((mm.t_offset + ti * 8)) as? usize ?? 0usize));
     let ptr = mm.map_base + mm.data_start + off;
-    raw.store_i64((((mm.weights_ptr + role_idx * 16)) as? usize ?? 0usize), ptr);
-    raw.store_i64((((mm.weights_ptr + role_idx * 16 + 8)) as? usize ?? 0usize), typ);
+    rawsafe.store_i64((((mm.weights_ptr + role_idx * 16)) as? usize ?? 0usize), ptr);
+    rawsafe.store_i64((((mm.weights_ptr + role_idx * 16 + 8)) as? usize ?? 0usize), typ);
 }
 
 pub fn layer_role(layer: i64, role: i64) -> i64 {
@@ -395,7 +395,7 @@ pub fn layer_role(layer: i64, role: i64) -> i64 {
 }
 
 fn build_weights(mm: inout GgufModel) {
-    mm.weights_ptr = raw.alloc(6 * 16 + mm.n_layer * 32 * 16);
+    mm.weights_ptr = rawsafe.alloc(6 * 16 + mm.n_layer * 32 * 16);
     set_role(inout mm, 0, "token_embd.weight");
     set_role(inout mm, 1, "output.weight");
     set_role(inout mm, 2, "output_hc_norm.weight");
@@ -404,7 +404,7 @@ fn build_weights(mm: inout GgufModel) {
     set_role(inout mm, 5, "per_layer_token_embd.weight");
     var li: i64 = 0;
     while (li < mm.n_layer) {
-        let rec = raw.load_i64((((mm.recurrent_ptr + li * 8)) as? usize ?? 0usize));
+        let rec = rawsafe.load_i64((((mm.recurrent_ptr + li * 8)) as? usize ?? 0usize));
         let b = layer_role(li, 0);
         if (rec != 0) {
             set_role(inout mm, b + 0, f"blk.{li}.attn_qkv_gate.weight");
@@ -454,32 +454,32 @@ fn build_weights(mm: inout GgufModel) {
 
 pub fn open_model(path: Text) -> GgufModel {
     var mm = empty_model();
-    mm.recurrent_ptr = raw.alloc(64 * 8);
-    mm.head_sizes_ptr = raw.alloc(32 * 8);
-    mm.head_offsets_ptr = raw.alloc(32 * 8);
-    mm.multipliers_ptr = raw.alloc(8 * 8);
-    mm.compress_ptr = raw.alloc(64 * 8);
+    mm.recurrent_ptr = rawsafe.alloc(64 * 8);
+    mm.head_sizes_ptr = rawsafe.alloc(32 * 8);
+    mm.head_offsets_ptr = rawsafe.alloc(32 * 8);
+    mm.multipliers_ptr = rawsafe.alloc(8 * 8);
+    mm.compress_ptr = rawsafe.alloc(64 * 8);
     let fd = open_cstr(path);
     if (fd < 0) {
         die("cannot open model");
     }
-    let sz = raw.size(fd);
+    let sz = rawsafe.size(fd);
     if (sz <= 0) {
         die("cannot size model");
     }
-    let base = raw.mmap(fd, 0, sz);
+    let base = rawsafe.mmap(fd, 0, sz);
     if (base < 0) {
         die("cannot mmap model");
     }
     mm.fd = fd;
     mm.map_base = base;
     mm.map_size = sz;
-    let magic = raw.load_u32(((base) as? usize ?? 0usize)) as i64;
+    let magic = rawsafe.load_u32(((base) as? usize ?? 0usize)) as i64;
     if (magic != 1179993927) {
         die("not a gguf file");
     }
-    let ntensors = raw.load_i64((((base + 8)) as? usize ?? 0usize));
-    let nkv = raw.load_i64((((base + 16)) as? usize ?? 0usize));
+    let ntensors = rawsafe.load_i64((((base + 8)) as? usize ?? 0usize));
+    let nkv = rawsafe.load_i64((((base + 16)) as? usize ?? 0usize));
     var cur = parse_metadata(inout mm, base + 24, nkv);
     mm.n_layer = mm.n_layer - mm.nextn;
     mm.vocab_size = mm.tokens_count;
@@ -493,15 +493,15 @@ pub fn open_model(path: Text) -> GgufModel {
 }
 
 pub fn role_ptr(mm: GgufModel, idx: i64) -> i64 {
-    return raw.load_i64((((mm.weights_ptr + idx * 16)) as? usize ?? 0usize));
+    return rawsafe.load_i64((((mm.weights_ptr + idx * 16)) as? usize ?? 0usize));
 }
 
 pub fn role_type(mm: GgufModel, idx: i64) -> i64 {
-    return raw.load_i64((((mm.weights_ptr + idx * 16 + 8)) as? usize ?? 0usize));
+    return rawsafe.load_i64((((mm.weights_ptr + idx * 16 + 8)) as? usize ?? 0usize));
 }
 
 pub fn compress_ratio(mm: GgufModel, layer: i64) -> i64 {
-    return raw.load_i64((((mm.compress_ptr + layer * 8)) as? usize ?? 0usize));
+    return rawsafe.load_i64((((mm.compress_ptr + layer * 8)) as? usize ?? 0usize));
 }
 
 pub fn row_bytes(typ: i64, n: i64) -> i64 {

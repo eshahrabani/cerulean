@@ -1,7 +1,7 @@
 module gpu;
 
 import gpu_ptx;
-import std.raw;
+import rawsafe;
 
 // Optional automatic CUDA acceleration for the Qwen4 inference engine.
 // The CPU path remains completely self-contained; this module loads the
@@ -71,22 +71,22 @@ const CACHE_CAP: i64 = 2048;
 const ENTRY_SIZE: i64 = 48;
 
 fn rd(h: i64, off: i64) -> i64 {
-    return raw.load_i64((((h + off)) as? usize ?? 0usize));
+    return rawsafe.load_i64((((h + off)) as? usize ?? 0usize));
 }
 
 fn wr(h: i64, off: i64, value: i64) {
-    raw.store_i64((((h + off)) as? usize ?? 0usize), value);
+    rawsafe.store_i64((((h + off)) as? usize ?? 0usize), value);
 }
 
 fn cstr(text: Text) -> i64 {
     let bytes = text.bytes();
-    let p = raw.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
+    let p = rawsafe.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
     var i: usize = 0;
     while (i < bytes.len()) {
-        raw.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
+        rawsafe.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
         i += 1;
     }
-    raw.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
+    rawsafe.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
     return p;
 }
 
@@ -168,11 +168,11 @@ pub fn total_bytes(h: i64) -> i64 {
 
 fn launch_rows(h: i64, kernel: i64, wdev: i64, n_in: i64, rows: i64) -> bool {
     let arg = rd(h, H_ARGBUF);
-    raw.store_i64((((arg + 40)) as? usize ?? 0usize), wdev);
-    raw.store_i64((((arg + 48)) as? usize ?? 0usize), rd(h, H_XDEV));
-    raw.store_i64((((arg + 56)) as? usize ?? 0usize), rd(h, H_ODEV));
-    raw.store_i64((((arg + 64)) as? usize ?? 0usize), n_in);
-    raw.store_i64((((arg + 72)) as? usize ?? 0usize), rows);
+    rawsafe.store_i64((((arg + 40)) as? usize ?? 0usize), wdev);
+    rawsafe.store_i64((((arg + 48)) as? usize ?? 0usize), rd(h, H_XDEV));
+    rawsafe.store_i64((((arg + 56)) as? usize ?? 0usize), rd(h, H_ODEV));
+    rawsafe.store_i64((((arg + 64)) as? usize ?? 0usize), n_in);
+    rawsafe.store_i64((((arg + 72)) as? usize ?? 0usize), rows);
     let grid = (rows + 3) / 4;
     let rc = unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuLaunchKernel(kernel, grid, 1, 1, 128, 1, 1, 0, 0, arg, 0)
@@ -259,7 +259,7 @@ fn cache_find(h: i64, wbase: i64, typ: i64, n_in: i64, n_out: i64) -> i64 {
     var i: i64 = 0;
     while (i < count) {
         let e = entries + i * ENTRY_SIZE;
-        if (raw.load_i64((((e + 0)) as? usize ?? 0usize)) == wbase && raw.load_i64((((e + 8)) as? usize ?? 0usize)) == typ && raw.load_i64((((e + 16)) as? usize ?? 0usize)) == n_in && raw.load_i64((((e + 24)) as? usize ?? 0usize)) == n_out) {
+        if (rawsafe.load_i64((((e + 0)) as? usize ?? 0usize)) == wbase && rawsafe.load_i64((((e + 8)) as? usize ?? 0usize)) == typ && rawsafe.load_i64((((e + 16)) as? usize ?? 0usize)) == n_in && rawsafe.load_i64((((e + 24)) as? usize ?? 0usize)) == n_out) {
             return e;
         }
         i += 1;
@@ -274,12 +274,12 @@ fn cache_insert(h: i64, wbase: i64, typ: i64, n_in: i64, n_out: i64, dev: i64, b
         return 0;
     }
     let e = entries + count * ENTRY_SIZE;
-    raw.store_i64((((e + 0)) as? usize ?? 0usize), wbase);
-    raw.store_i64((((e + 8)) as? usize ?? 0usize), typ);
-    raw.store_i64((((e + 16)) as? usize ?? 0usize), n_in);
-    raw.store_i64((((e + 24)) as? usize ?? 0usize), n_out);
-    raw.store_i64((((e + 32)) as? usize ?? 0usize), dev);
-    raw.store_i64((((e + 40)) as? usize ?? 0usize), bytes);
+    rawsafe.store_i64((((e + 0)) as? usize ?? 0usize), wbase);
+    rawsafe.store_i64((((e + 8)) as? usize ?? 0usize), typ);
+    rawsafe.store_i64((((e + 16)) as? usize ?? 0usize), n_in);
+    rawsafe.store_i64((((e + 24)) as? usize ?? 0usize), n_out);
+    rawsafe.store_i64((((e + 32)) as? usize ?? 0usize), dev);
+    rawsafe.store_i64((((e + 40)) as? usize ?? 0usize), bytes);
     wr(h, H_CACHE_COUNT, count + 1);
     wr(h, H_CACHE_USED, rd(h, H_CACHE_USED) + bytes);
     return e;
@@ -307,16 +307,16 @@ pub fn matvec_cached(h: i64, wbase: i64, typ: i64, n_in: i64, n_out: i64, out: i
     }
     let e = cache_find(h, wbase, typ, n_in, n_out);
     if (e != 0) {
-        return run_cached_rows(h, kernel, raw.load_i64((((e + 32)) as? usize ?? 0usize)), rb, n_in, n_out, out);
+        return run_cached_rows(h, kernel, rawsafe.load_i64((((e + 32)) as? usize ?? 0usize)), rb, n_in, n_out, out);
     }
     let bytes = rb * n_out;
     if (bytes > 0 && rd(h, H_CACHE_COUNT) < CACHE_CAP && rd(h, H_CACHE_USED) + bytes <= rd(h, H_CACHE_LIMIT)) {
-        let holder = raw.alloc(8);
+        let holder = rawsafe.alloc(8);
         let rc = unsafe "CUDA driver availability and arguments are validated by this wrapper" {
             cuda.cuMemAlloc_v2(holder, bytes)
         };
         if (rc == 0) {
-            let dev = raw.load_i64(((holder) as? usize ?? 0usize));
+            let dev = rawsafe.load_i64(((holder) as? usize ?? 0usize));
             if (dev != 0 && unsafe "CUDA driver availability and arguments are validated by this wrapper" {
                 cuda.cuMemcpyHtoD_v2(dev, wbase, bytes)
             } == 0) {
@@ -360,15 +360,15 @@ pub fn init(enable: bool) -> i64 {
     if (!enable) {
         return 0;
     }
-    let fd = raw.open(cstr("/usr/lib/x86_64-linux-gnu/libcuda.so.1"), 0);
+    let fd = rawsafe.open(cstr("/usr/lib/x86_64-linux-gnu/libcuda.so.1"), 0);
     if (fd < 0) {
         return 0;
     }
-    raw.close(fd);
-    let h = raw.alloc(H_SIZE);
+    rawsafe.close(fd);
+    let h = rawsafe.alloc(H_SIZE);
     var zi: i64 = 0;
     while (zi < H_SIZE) {
-        raw.store_u8((((h + zi)) as? usize ?? 0usize), 0);
+        rawsafe.store_u8((((h + zi)) as? usize ?? 0usize), 0);
         zi += 1;
     }
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
@@ -376,44 +376,44 @@ pub fn init(enable: bool) -> i64 {
     } != 0) {
         return 0;
     }
-    let countp = raw.alloc(8);
+    let countp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuDeviceGetCount(countp)
     } != 0) {
         return 0;
     }
-    if (raw.load_u32(((countp) as? usize ?? 0usize)) <= 0) {
+    if (rawsafe.load_u32(((countp) as? usize ?? 0usize)) <= 0) {
         return 0;
     }
-    let devp = raw.alloc(8);
+    let devp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuDeviceGet(devp, 0)
     } != 0) {
         return 0;
     }
-    let dev = raw.load_u32(((devp) as? usize ?? 0usize)) as i64;
-    let ctxp = raw.alloc(8);
+    let dev = rawsafe.load_u32(((devp) as? usize ?? 0usize)) as i64;
+    let ctxp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuDevicePrimaryCtxRetain(ctxp, dev)
     } != 0) {
         return 0;
     }
-    let ctx = raw.load_i64(((ctxp) as? usize ?? 0usize));
+    let ctx = rawsafe.load_i64(((ctxp) as? usize ?? 0usize));
     if (ctx == 0 || unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuCtxSetCurrent(ctx)
     } != 0) {
         return 0;
     }
     wr(h, H_CTX, ctx);
-    let freep = raw.alloc(8);
-    let totalp = raw.alloc(8);
+    let freep = rawsafe.alloc(8);
+    let totalp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuMemGetInfo_v2(freep, totalp)
     } != 0) {
         return 0;
     }
-    let free = raw.load_i64(((freep) as? usize ?? 0usize));
-    let total = raw.load_i64(((totalp) as? usize ?? 0usize));
+    let free = rawsafe.load_i64(((freep) as? usize ?? 0usize));
+    let total = rawsafe.load_i64(((totalp) as? usize ?? 0usize));
     wr(h, H_FREE, free);
     wr(h, H_TOTAL, total);
     let xcap: i64 = 65536;
@@ -432,75 +432,75 @@ pub fn init(enable: bool) -> i64 {
     if (image == 0) {
         return 0;
     }
-    let modp = raw.alloc(8);
+    let modp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleLoadData(modp, image)
     } != 0) {
         return 0;
     }
-    let modh = raw.load_i64(((modp) as? usize ?? 0usize));
+    let modh = rawsafe.load_i64(((modp) as? usize ?? 0usize));
     if (modh == 0) {
         return 0;
     }
     wr(h, H_MOD, modh);
-    let fp = raw.alloc(8);
+    let fp = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleGetFunction(fp, modh, cstr("matvec_q8_0"))
     } != 0) {
         return 0;
     }
-    wr(h, H_FN_Q8, raw.load_i64(((fp) as? usize ?? 0usize)));
+    wr(h, H_FN_Q8, rawsafe.load_i64(((fp) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleGetFunction(fp, modh, cstr("matvec_f32"))
     } != 0) {
         return 0;
     }
-    wr(h, H_FN_F32, raw.load_i64(((fp) as? usize ?? 0usize)));
+    wr(h, H_FN_F32, rawsafe.load_i64(((fp) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleGetFunction(fp, modh, cstr("matvec_q4k"))
     } != 0) {
         return 0;
     }
-    wr(h, H_FN_Q4, raw.load_i64(((fp) as? usize ?? 0usize)));
+    wr(h, H_FN_Q4, rawsafe.load_i64(((fp) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleGetFunction(fp, modh, cstr("matvec_q5k"))
     } != 0) {
         return 0;
     }
-    wr(h, H_FN_Q5, raw.load_i64(((fp) as? usize ?? 0usize)));
+    wr(h, H_FN_Q5, rawsafe.load_i64(((fp) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuModuleGetFunction(fp, modh, cstr("matvec_q6k"))
     } != 0) {
         return 0;
     }
-    wr(h, H_FN_Q6, raw.load_i64(((fp) as? usize ?? 0usize)));
-    let holder = raw.alloc(8);
+    wr(h, H_FN_Q6, rawsafe.load_i64(((fp) as? usize ?? 0usize)));
+    let holder = rawsafe.alloc(8);
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuMemAlloc_v2(holder, xcap)
     } != 0) {
         return 0;
     }
-    wr(h, H_XDEV, raw.load_i64(((holder) as? usize ?? 0usize)));
+    wr(h, H_XDEV, rawsafe.load_i64(((holder) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuMemAlloc_v2(holder, ocap)
     } != 0) {
         return 0;
     }
-    wr(h, H_ODEV, raw.load_i64(((holder) as? usize ?? 0usize)));
+    wr(h, H_ODEV, rawsafe.load_i64(((holder) as? usize ?? 0usize)));
     if (unsafe "CUDA driver availability and arguments are validated by this wrapper" {
         cuda.cuMemAlloc_v2(holder, stage)
     } != 0) {
         return 0;
     }
-    wr(h, H_STAGE, raw.load_i64(((holder) as? usize ?? 0usize)));
-    let arg = raw.alloc(80);
-    raw.store_i64((((arg + 0)) as? usize ?? 0usize), arg + 40);
-    raw.store_i64((((arg + 8)) as? usize ?? 0usize), arg + 48);
-    raw.store_i64((((arg + 16)) as? usize ?? 0usize), arg + 56);
-    raw.store_i64((((arg + 24)) as? usize ?? 0usize), arg + 64);
-    raw.store_i64((((arg + 32)) as? usize ?? 0usize), arg + 72);
+    wr(h, H_STAGE, rawsafe.load_i64(((holder) as? usize ?? 0usize)));
+    let arg = rawsafe.alloc(80);
+    rawsafe.store_i64((((arg + 0)) as? usize ?? 0usize), arg + 40);
+    rawsafe.store_i64((((arg + 8)) as? usize ?? 0usize), arg + 48);
+    rawsafe.store_i64((((arg + 16)) as? usize ?? 0usize), arg + 56);
+    rawsafe.store_i64((((arg + 24)) as? usize ?? 0usize), arg + 64);
+    rawsafe.store_i64((((arg + 32)) as? usize ?? 0usize), arg + 72);
     wr(h, H_ARGBUF, arg);
-    let entries = raw.alloc(CACHE_CAP * ENTRY_SIZE);
+    let entries = rawsafe.alloc(CACHE_CAP * ENTRY_SIZE);
     wr(h, H_ENTRIES, entries);
     return h;
 }

@@ -17,10 +17,7 @@ fn usize_i32(value: usize) -> i32 {
 }
 
 fn usize_f64(value: usize) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 pub fn new_canvas(width: usize, height: usize, _background: u32) -> Canvas {

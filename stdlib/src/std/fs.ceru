@@ -4,6 +4,10 @@ pub fn read_text(fs: Fs, path: Text) -> Result[Text, IoError] {
     return fs.read_text(path);
 }
 
+pub fn read_bytes(fs: Fs, path: Text) -> Result[Bytes, IoError] {
+    return fs.read_bytes(path);
+}
+
 pub fn write_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
     return fs.write_text(path, value);
 }
@@ -20,16 +24,46 @@ pub fn scoped(fs: Fs, path: Text) -> Result[Fs, IoError] {
 }
 
 pub fn append_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError] {
-    let previous = match (fs.read_text(path)) {
+    return fs.append_text(path, value);
+}
+
+fn fs_drop_last_byte(value: Text) -> Text {
+    let bytes = value.bytes();
+    if (bytes.len() == 0) {
+        return value;
+    }
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i + 1 < bytes.len()) {
+        out.push(bytes.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
         Ok(text) => text,
-        Err(_) => "",
+        Err(_) => value,
     };
-    return fs.write_text(path, f"{previous}{value}");
 }
 
 pub fn read_line_text(fs: Fs, path: Text) -> Result[List[Text], IoError] {
-    return match (fs.read_text(path)) {
-        Ok(text) => Ok(text.split("\n")),
-        Err(error) => Err(error),
+    let source = match (fs.read_text(path)) {
+        Ok(text) => text,
+        Err(error) => {
+            return Err(error);
+        },
     };
+    var out: List[Text] = List.new();
+    if (source == "") {
+        return Ok(out);
+    }
+    for (raw_line in source.split("\n")) {
+        var line = raw_line;
+        if (line.ends_with("\r")) {
+            line = fs_drop_last_byte(line);
+        }
+        out.push(line);
+    }
+    if (source.ends_with("\n") && !out.is_empty()) {
+        out.pop();
+    }
+    return Ok(out);
 }

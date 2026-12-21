@@ -15,8 +15,11 @@ fn main(caps: Caps) {
             return;
         },
     };
-    let request = match (conn.read_text()) {
-        Ok(value) => value,
+    let request = match (conn.read(65536)) {
+        Ok(incoming) => match (incoming.to_text()) {
+            Ok(value) => value,
+            Err(error) => error.message,
+        },
         Err(error) => error.message,
     };
     print(request);

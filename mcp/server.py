@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import json
 import os
+import time
 import re
 import subprocess
 import sys
@@ -175,10 +176,16 @@ def run_ceru(args: list[str], timeout: int = DEFAULT_TIMEOUT) -> subprocess.Comp
         )
     command = [str(COMPILER), *args]
     debug_log(f"run: {' '.join(command)}")
+    env = os.environ.copy()
+    env["CERULEAN_ROOT"] = str(ROOT)
+    env["CERULEAN_STDLIB"] = str(ROOT / "stdlib")
+    env["CERULEAN_RUNTIME"] = str(ROOT / "runtime")
+    work_cwd = WORKSPACE if WORKSPACE.is_dir() else ROOT
     try:
         return subprocess.run(
             command,
-            cwd=str(ROOT),
+            cwd=str(work_cwd),
+            env=env,
             capture_output=True,
             text=True,
             errors="replace",
@@ -862,6 +869,11 @@ def tool_run(args: dict[str, Any]) -> dict[str, Any]:
         if backend == "wasm":
             wasm_out = workdir / "program.wasm"
             argv = ["run", str(file_path), "--backend", "wasm", "--out", str(wasm_out)]
+            if link_c:
+                argv.append("--link-c")
+            if sandbox:
+                argv.append("--sandbox")
+            argv.extend(common_flags(args))
             cp = run_ceru(argv, timeout=max(DEFAULT_TIMEOUT, timeout))
             return json_result(
                 {
@@ -1114,14 +1126,18 @@ def tool_fix(args: dict[str, Any]) -> dict[str, Any]:
     }
     if apply_fixes and edits_by_file:
         changed_files: list[str] = []
+        workspace_root = WORKSPACE.resolve()
         for file_name, edits in edits_by_file.items():
-            path = Path(file_name)
+            path = Path(file_name).resolve()
+            try:
+                path.relative_to(workspace_root)
+            except ValueError:
+                raise ToolError(f"refusing to write outside the workspace: {file_name}")
             if not path.is_file():
                 continue
             original = path.read_bytes()
             updated = apply_edits_to_bytes(original, edits)
-            if updated != original:
-                path.write_bytes(updated)
+            if updated != original and atomic_write_bytes(path, updated):
                 changed_files.append(display_path(path))
         result["applied"] = bool(changed_files)
         result["applied_count"] = applied_count
@@ -1152,6 +1168,7 @@ def plan_fixes(
     """Choose one fix per diagnostic and drop overlapping edits."""
     planned: list[dict[str, Any]] = []
     raw_edits: list[tuple[str, dict[str, Any]]] = []
+    skipped = 0
     for _, _, report in entries:
         diagnostics = report.get("diagnostics") or []
         for diag in diagnostics:
@@ -1180,7 +1197,6 @@ def plan_fixes(
                 if isinstance(edit, dict):
                     raw_edits.append((str(diag.get("code", "")), edit))
     accepted: dict[str, list[dict[str, Any]]] = {}
-    skipped = 0
     for _, edit in raw_edits:
         file_name = edit.get("file")
         if not isinstance(file_name, str):
@@ -1218,6 +1234,26 @@ def plan_fixes(
     applied_count = sum(len(edits) for edits in accepted.values())
     return planned, accepted, applied_count, skipped
 
+
+def atomic_write_bytes(path: Path, data: bytes) -> bool:
+    temp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{time.time_ns()}")
+    try:
+        fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.read_bytes() == data:
+            temp.unlink(missing_ok=True)
+            return True
+        os.replace(temp, path)
+        return path.read_bytes() == data
+    except OSError:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 def apply_edits_to_bytes(data: bytes, edits: list[dict[str, Any]]) -> bytes:
     if not edits:

@@ -12,17 +12,24 @@ pub const E: f64 = 2.718281828459045;
 const LN2: f64 = 0.6931471805599453;
 
 fn to_f64(value: i64) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 fn abs_f64(value: f64) -> f64 {
-    if (value < 0.0) {
-        return -value;
-    }
-    return value;
+    return f64.from_bits(value.to_bits() & 9223372036854775807u64);
+}
+
+fn sign_bit_f64(value: f64) -> bool {
+    return (value.to_bits() >> 63u64) != 0u64;
+}
+
+fn positive_infinity() -> f64 {
+    return f64.from_bits(9218868437227405312u64);
+}
+
+fn nan_f64() -> f64 {
+    let zero = 0.0;
+    return zero / zero;
 }
 
 pub fn floor(x: f64) -> f64 {
@@ -347,22 +354,73 @@ pub fn atan(x: f64) -> f64 {
 }
 
 pub fn atan2(y: f64, x: f64) -> f64 {
+    if (x != x || y != y) {
+        return nan_f64();
+    }
+    let max_f64 = 1.7976931348623157e308;
+    let y_inf = abs_f64(y) > max_f64;
+    let x_inf = abs_f64(x) > max_f64;
+    if (y_inf && x_inf) {
+        if (x > 0.0) {
+            if (sign_bit_f64(y)) {
+                return -PI / 4.0;
+            }
+            return PI / 4.0;
+        }
+        if (sign_bit_f64(y)) {
+            return -3.0 * PI / 4.0;
+        }
+        return 3.0 * PI / 4.0;
+    }
+    if (y_inf) {
+        if (sign_bit_f64(y)) {
+            return -PI / 2.0;
+        }
+        return PI / 2.0;
+    }
+    if (x_inf) {
+        if (x > 0.0) {
+            if (sign_bit_f64(y)) {
+                return -0.0;
+            }
+            return 0.0;
+        }
+        if (sign_bit_f64(y)) {
+            return -PI;
+        }
+        return PI;
+    }
+    if (y == 0.0) {
+        if (x > 0.0) {
+            return y;
+        }
+        if (x == 0.0) {
+            if (sign_bit_f64(x)) {
+                if (sign_bit_f64(y)) {
+                    return -PI;
+                }
+                return PI;
+            }
+            return y;
+        }
+        if (sign_bit_f64(y)) {
+            return -PI;
+        }
+        return PI;
+    }
+    if (x == 0.0) {
+        if (y > 0.0) {
+            return PI / 2.0;
+        }
+        return -PI / 2.0;
+    }
     if (x > 0.0) {
         return atan(y / x);
     }
-    if (x < 0.0) {
-        if (y >= 0.0) {
-            return atan(y / x) + PI;
-        }
-        return atan(y / x) - PI;
-    }
     if (y > 0.0) {
-        return PI / 2.0;
+        return atan(y / x) + PI;
     }
-    if (y < 0.0) {
-        return -PI / 2.0;
-    }
-    return 0.0;
+    return atan(y / x) - PI;
 }
 
 fn pow_integer(base: f64, exponent: i64) -> f64 {
@@ -399,6 +457,16 @@ pub fn pow(x: f64, y: f64) -> f64 {
                 if (value == -1) {
                     return 1.0 / x;
                 }
+                if (value == -9223372036854775807 - 1) {
+                    let magnitude = abs_f64(x);
+                    if (magnitude > 1.0) {
+                        return 0.0;
+                    }
+                    if (magnitude == 1.0) {
+                        return 1.0;
+                    }
+                    return positive_infinity();
+                }
                 return 1.0 / pow_integer(x, -value);
             }
         },
@@ -427,8 +495,17 @@ pub fn pow(x: f64, y: f64) -> f64 {
 }
 
 pub fn hypot(x: f64, y: f64) -> f64 {
-    var large = abs_f64(x);
-    var small = abs_f64(y);
+    let max_f64 = 1.7976931348623157e308;
+    let ax = abs_f64(x);
+    let ay = abs_f64(y);
+    if (ax > max_f64 || ay > max_f64) {
+        return positive_infinity();
+    }
+    if (x != x || y != y) {
+        return nan_f64();
+    }
+    var large = ax;
+    var small = ay;
     if (small > large) {
         let temporary = large;
         large = small;
@@ -437,14 +514,14 @@ pub fn hypot(x: f64, y: f64) -> f64 {
     if (large == 0.0) {
         return 0.0;
     }
-    if (large > 1.7976931348623157e308) {
-        return large;
-    }
     let ratio = small / large;
     return large * sqrt(1.0 + ratio * ratio);
 }
 
 pub fn abs_i64(x: i64) -> i64 {
+    if (x == -9223372036854775807 - 1) {
+        return 9223372036854775807;
+    }
     if (x < 0) {
         return -x;
     }
@@ -486,8 +563,12 @@ pub fn radians(degrees_value: f64) -> f64 {
 }
 
 pub fn sinh(x: f64) -> f64 {
-    if (x == 0.0) {
+    if (x == 0.0 || x != x) {
         return x;
+    }
+    if (abs_f64(x) < 0.5) {
+        let square = x * x;
+        return x * (1.0 + square * (0.16666666666666666 + square * (0.008333333333333333 + square * (0.0001984126984126984 + square * 0.0000027557319223985893))));
     }
     let positive = exp(x);
     return (positive - 1.0 / positive) / 2.0;
@@ -507,6 +588,9 @@ pub fn tanh(x: f64) -> f64 {
     }
     if (x < -20.0) {
         return -1.0;
+    }
+    if (abs_f64(x) < 0.5) {
+        return sinh(x) / cosh(x);
     }
     let twice = exp(2.0 * x);
     return (twice - 1.0) / (twice + 1.0);

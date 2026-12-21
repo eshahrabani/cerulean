@@ -20,6 +20,7 @@ static void cr_pool_init(void);
 #include <sys/un.h>
 #include <sys/time.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <fcntl.h>
 #include <sys/types.h>
@@ -2576,10 +2577,76 @@ static CrValue seq_method(CrValue recv, const char *name, CrValue *args, size_t 
 
 static CrValue io_error_value(const char *message);
 
+static int utf8_valid_c(const unsigned char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned c = s[i++];
+        if (c < 0x80) continue;
+        unsigned need = 0;
+        unsigned cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            if (c < 0xC2) return 0;
+            need = 1;
+            cp = c & 0x1F;
+        } else if ((c & 0xF0) == 0xE0) {
+            need = 2;
+            cp = c & 0x0F;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (c > 0xF4) return 0;
+            need = 3;
+            cp = c & 0x07;
+        } else {
+            return 0;
+        }
+        if (i + need > n) return 0;
+        for (unsigned k = 0; k < need; k++) {
+            unsigned b = s[i++];
+            if ((b & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (b & 0x3F);
+        }
+        if (need == 2 && (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))) return 0;
+        if (need == 3 && (cp < 0x10000 || cp > 0x10FFFF)) return 0;
+    }
+    return 1;
+}
+
+static int has_symlink_component(const char *path) {
+#ifdef CR_FREESTANDING
+    (void)path;
+    return 0;
+#else
+    char buf[4096];
+    size_t n = strlen(path);
+    if (n == 0 || n >= sizeof(buf)) return 1;
+    memcpy(buf, path, n + 1);
+    for (char *p = buf + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        struct stat st;
+        int rc = lstat(buf, &st);
+        if (rc == 0 && S_ISLNK(st.st_mode)) return 1;
+        if (rc != 0) {
+            *p = '/';
+            break;
+        }
+        *p = '/';
+    }
+    struct stat st;
+    if (lstat(buf, &st) == 0 && S_ISLNK(st.st_mode)) return 1;
+    return 0;
+#endif
+}
+
 static int fs_join(char *out, size_t cap, const char *root, const char *path) {
     if (root == NULL || root[0] == '\0') {
+        if (path[0] == '/') return 0;
+        const char *p0 = path;
+        while (*p0) {
+            if (p0[0] == '.' && p0[1] == '.' && (p0[2] == '/' || p0[2] == '\0')) return 0;
+            p0++;
+        }
         if (snprintf(out, cap, "%s", path) < 0) return 0;
-        return 1;
+        return !has_symlink_component(out);
     }
     if (path[0] == '/') return 0;
     /* Conservative scope check for paths that do not exist yet. */
@@ -2590,6 +2657,7 @@ static int fs_join(char *out, size_t cap, const char *root, const char *path) {
     }
     int n = snprintf(out, cap, "%s/%s", root, path);
     if (n < 0 || (size_t)n >= cap) return 0;
+    if (has_symlink_component(out)) return 0;
     /* Reject `..` components that escape the capability root. */
     char check[4096];
     if (!realpath(out, check)) return 1; /* missing files are reported by I/O */
@@ -2600,6 +2668,131 @@ static int fs_join(char *out, size_t cap, const char *root, const char *path) {
     return 1;
 }
 
+static int cr_obj_has_field(CrValue value, const char *name) {
+    if (value.tag != CR_OBJ || value.u.obj->names == NULL) return 0;
+    for (size_t i = 0; i < value.u.obj->len; i++) {
+        if (value.u.obj->names[i] != NULL && strcmp(value.u.obj->names[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
+static int env_key_allowed(CrValue env, const char *key) {
+    if (env.tag != CR_OBJ || strcmp(env.u.obj->type, "Env") != 0) return 0;
+    if (cr_obj_has_field(env, "__parent")) {
+        CrValue parent = cr_field(env, "__parent");
+        if (parent.tag == CR_OBJ && strcmp(parent.u.obj->type, "Env") == 0) {
+            if (!env_key_allowed(parent, key)) return 0;
+        }
+    }
+    if (!cr_obj_has_field(env, "__allow")) return 1;
+    CrValue allow = cr_field(env, "__allow");
+    if (allow.tag != CR_SEQ) return 1;
+    for (size_t i = 0; i < allow.u.seq->len; i++) {
+        CrValue entry = seq_item(allow.u.seq, i);
+        if (entry.tag != CR_TEXT) continue;
+        size_t n = strlen(entry.u.str->data);
+        if (n > 0 && strncmp(key, entry.u.str->data, n) == 0) return 1;
+    }
+    return 0;
+}
+
+static int proc_program_allowed(CrValue proc, const char *program) {
+    if (proc.tag != CR_OBJ || strcmp(proc.u.obj->type, "Proc") != 0) return 0;
+    if (cr_obj_has_field(proc, "__parent")) {
+        CrValue parent = cr_field(proc, "__parent");
+        if (parent.tag == CR_OBJ && strcmp(parent.u.obj->type, "Proc") == 0) {
+            if (!proc_program_allowed(parent, program)) return 0;
+        }
+    }
+    if (!cr_obj_has_field(proc, "__allow")) return 1;
+    CrValue allow = cr_field(proc, "__allow");
+    if (allow.tag != CR_SEQ) return 1;
+    const char *base = strrchr(program, '/');
+    base = base ? base + 1 : program;
+    for (size_t i = 0; i < allow.u.seq->len; i++) {
+        CrValue entry = seq_item(allow.u.seq, i);
+        if (entry.tag != CR_TEXT) continue;
+        if (strcmp(entry.u.str->data, program) == 0 || strcmp(entry.u.str->data, base) == 0) return 1;
+    }
+    return 0;
+}
+
+static CrValue proc_error_value(const char *message) {
+    const char *names[] = {"message"};
+    CrValue values[] = {cr_text(message ? message : "process error")};
+    return cr_obj_new("ProcError", "", 1, names, values);
+}
+
+static CrValue proc_run_value(CrValue receiver, CrValue program, CrValue list) {
+    const char *prog = program.tag == CR_TEXT ? program.u.str->data : "";
+    if (prog[0] == '\0') return cr_err(proc_error_value("empty program"));
+    if (!proc_program_allowed(receiver, prog)) return cr_err(proc_error_value("program is outside the process capability scope"));
+#ifdef CR_FREESTANDING
+    (void)list;
+    return cr_err(proc_error_value("process execution requires the host runtime (--link-c)"));
+#else
+    size_t count = list.tag == CR_SEQ ? list.u.seq->len : 0;
+    if (count > 4096) return cr_err(proc_error_value("too many process arguments"));
+    char **argv = (char **)calloc(count + 2, sizeof(char *));
+    if (!argv) return cr_err(proc_error_value("out of memory"));
+    argv[0] = (char *)prog;
+    for (size_t i = 0; i < count; i++) {
+        CrValue arg = seq_item(list.u.seq, i);
+        argv[i + 1] = arg.tag == CR_TEXT ? arg.u.str->data : (char *)"";
+    }
+    argv[count + 1] = NULL;
+    int fds[2];
+    if (pipe(fds) != 0) {
+        free(argv);
+        return cr_err(proc_error_value("cannot create process pipe"));
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        free(argv);
+        return cr_err(proc_error_value("cannot start process"));
+    }
+    if (pid == 0) {
+        close(fds[0]);
+        if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(127);
+        close(fds[1]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    CrBuf output;
+    buf_init(&output);
+    unsigned char buffer[4096];
+    ssize_t got;
+    while ((got = read(fds[0], buffer, sizeof(buffer))) > 0) {
+        buf_putn(&output, buffer, (size_t)got);
+    }
+    close(fds[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            status = -1;
+            break;
+        }
+    }
+    long long status_code = -1;
+    if (status != -1) {
+        if (WIFEXITED(status)) status_code = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status)) status_code = 128 + WTERMSIG(status);
+        else status_code = status;
+    }
+    const char *names[] = {"status", "stdout", "stderr"};
+    CrValue values[] = {
+        cr_int(status_code),
+        cr_text_len(output.data ? (char *)output.data : "", output.len),
+        cr_text(""),
+    };
+    free(output.data);
+    free(argv);
+    return cr_ok(cr_obj_new("Output", "", 3, names, values));
+#endif
+}
 static CrValue net_error_value(const char *message) {
     const char *names[] = {"message"};
     CrValue values[] = {cr_text(message ? message : "network error")};
@@ -2902,6 +3095,44 @@ static CrValue net_listen_value(const char *address) {
     return cr_ok(net_listener_value(fd));
 }
 
+static int net_scope_allows(CrValue net, const char *host, const char *port) {
+    if (net.tag != CR_OBJ || strcmp(net.u.obj->type, "Net") != 0) return 0;
+    if (cr_obj_has_field(net, "__parent")) {
+        CrValue parent = cr_field(net, "__parent");
+        if (parent.tag == CR_OBJ && strcmp(parent.u.obj->type, "Net") == 0) {
+            if (!net_scope_allows(parent, host, port)) return 0;
+        }
+    }
+    if (!cr_obj_has_field(net, "__host")) return 1;
+    CrValue exact_host = cr_field(net, "__host");
+    if (exact_host.tag != CR_TEXT) return 1;
+    CrValue exact_port = cr_field(net, "__port");
+    if (strcmp(exact_host.u.str->data, host) != 0) return 0;
+    long long want_port = exact_port.tag == CR_INT ? exact_port.u.i : -1;
+    if (port == NULL || port[0] == '\0') return 0;
+    long long got_port = 0;
+    for (const char *p = port; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        if (got_port > 922337203685477580LL) return 0;
+        got_port = got_port * 10 + (*p - '0');
+    }
+    return got_port == want_port;
+}
+
+static int net_endpoint_allowed(CrValue net, const char *address) {
+    if (address && strncmp(address, "unix:", 5) == 0) {
+        if (net.tag != CR_OBJ || strcmp(net.u.obj->type, "Net") != 0) return 0;
+        if (cr_obj_has_field(net, "__parent")) {
+            CrValue parent = cr_field(net, "__parent");
+            if (parent.tag == CR_OBJ && strcmp(parent.u.obj->type, "Net") == 0) return 0;
+        }
+        return !cr_obj_has_field(net, "__host");
+    }
+    char host[1024];
+    char port[32];
+    if (!net_split_endpoint(address, host, sizeof(host), port, sizeof(port))) return 0;
+    return net_scope_allows(net, host, port);
+}
 static int net_fd(CrValue receiver) {
     CrValue fd = cr_field(receiver, "fd");
     return fd.tag == CR_INT ? (int)fd.u.i : -1;
@@ -2969,6 +3200,10 @@ static CrValue net_conn_method(CrValue receiver, const char *name, CrValue *args
             }
             if (got == 0) break;
             buf_putn(&buffer, chunk, (size_t)got);
+        }
+        if (!utf8_valid_c((const unsigned char *)(buffer.data ? buffer.data : ""), buffer.len)) {
+            free(buffer.data);
+            return cr_err(net_error_value("invalid UTF-8"));
         }
         CrValue out = cr_text_len(buffer.data, buffer.len);
         free(buffer.data);
@@ -3845,7 +4080,28 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
             size_t got = fread(data, 1, (size_t)size, f);
             fclose(f);
             data[got] = '\0';
+            if (!utf8_valid_c((const unsigned char *)data, got)) return cr_err(io_error_value("invalid UTF-8"));
             return cr_ok(cr_text_owned(data, got));
+        }
+        if (strcmp(name, "read_bytes") == 0) {
+            CrValue path_value = arg_at(args, argc, 0);
+            const char *path = path_value.tag == CR_TEXT ? path_value.u.str->data : "";
+            char joined[4096];
+            if (!fs_join(joined, sizeof(joined), root, path)) return cr_err(io_error_value("path escapes the filesystem capability scope"));
+            FILE *f = fopen(joined, "rb");
+            if (!f) {
+                char msg[512];
+                snprintf(msg, sizeof(msg), "no such file: %s", path);
+                return cr_err(io_error_value(msg));
+            }
+            fseek(f, 0, SEEK_END);
+            long size = ftell(f);
+            if (size < 0) size = 0;
+            fseek(f, 0, SEEK_SET);
+            unsigned char *data = (unsigned char *)cr_alloc((size_t)size + 1);
+            size_t got = fread(data, 1, (size_t)size, f);
+            fclose(f);
+            return cr_ok(cr_bytes(data, got));
         }
         if (strcmp(name, "open") == 0) {
             CrValue path_value = arg_at(args, argc, 0);
@@ -3960,15 +4216,33 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         cr_fail("R0007", "Gpu.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Net") == 0) {
-        if (strcmp(name, "scope") == 0) return receiver;
+        if (strcmp(name, "scope") == 0) {
+            CrValue host_value = arg_at(args, argc, 0);
+            CrValue port_value = arg_at(args, argc, 1);
+            const char *host = host_value.tag == CR_TEXT ? host_value.u.str->data : "";
+            long long port = cr_to_i64(port_value);
+            if (host[0] == '\0' || port <= 0 || port > 65535) return cr_err(net_error_value("invalid network scope"));
+            char port_text[32];
+            snprintf(port_text, sizeof(port_text), "%lld", port);
+            if (!net_scope_allows(receiver, host, port_text)) return cr_err(net_error_value("network scope cannot widen parent capability"));
+            CrValue parent = receiver;
+            CrValue scope_host = cr_text(host);
+            CrValue scope_port = cr_int(port);
+            const char *names[] = {"__host", "__port", "__parent"};
+            CrValue fields[] = {scope_host, scope_port, parent};
+            CrValue scoped = cr_obj_new("Net", "", 3, names, fields);
+            return cr_ok(scoped);
+        }
         if (strcmp(name, "connect") == 0) {
             CrValue address = arg_at(args, argc, 0);
             const char *text = address.tag == CR_TEXT ? address.u.str->data : "";
+            if (!net_endpoint_allowed(receiver, text)) return cr_err(net_error_value("destination outside network capability scope"));
             return net_connect_value(text);
         }
         if (strcmp(name, "listen") == 0) {
             CrValue address = arg_at(args, argc, 0);
             const char *text = address.tag == CR_TEXT ? address.u.str->data : "";
+            if (!net_endpoint_allowed(receiver, text)) return cr_err(net_error_value("destination outside network capability scope"));
             return net_listen_value(text);
         }
         return cr_err(net_error_value("network method is not implemented"));
@@ -4029,10 +4303,17 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         if (strcmp(name, "get") == 0) {
             CrValue key = arg_at(args, argc, 0);
             const char *text = key.tag == CR_TEXT ? key.u.str->data : "";
+            if (!env_key_allowed(receiver, text)) return cr_none();
             const char *value = getenv(text);
             return value ? cr_some(cr_text(value)) : cr_none();
         }
-        if (strcmp(name, "scope") == 0) return receiver;
+        if (strcmp(name, "scope") == 0) {
+            CrValue allow = arg_at(args, argc, 0);
+            if (allow.tag != CR_SEQ) return cr_err(io_error_value("Env.scope expects a key list"));
+            const char *names[] = {"__allow", "__parent"};
+            CrValue fields[] = {allow, receiver};
+            return cr_obj_new("Env", "", 2, names, fields);
+        }
         cr_fail("R0007", "Env.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Stdin") == 0) {
@@ -4071,49 +4352,15 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         cr_fail("R0007", "Stdin.%s is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "Proc") == 0) {
-        if (strcmp(name, "scope") == 0) return receiver;
+        if (strcmp(name, "scope") == 0) {
+            CrValue allow = arg_at(args, argc, 0);
+            if (allow.tag != CR_SEQ) return cr_err(proc_error_value("Proc.scope expects a list of program names"));
+            const char *names[] = {"__allow", "__parent"};
+            CrValue fields[] = {allow, receiver};
+            return cr_obj_new("Proc", "", 2, names, fields);
+        }
         if (strcmp(name, "run") == 0) {
-            CrValue program = arg_at(args, argc, 0);
-            CrValue list = arg_at(args, argc, 1);
-            const char *cmd = program.tag == CR_TEXT ? program.u.str->data : "";
-            char command[8192];
-            snprintf(command, sizeof(command), "%s", cmd);
-            size_t used = strlen(command);
-            size_t count = list.tag == CR_SEQ ? list.u.seq->len : 0;
-            for (size_t i = 0; i < count && used + 4 < sizeof(command); i++) {
-                CrValue arg = list.u.seq->items[i];
-                const char *text = arg.tag == CR_TEXT ? arg.u.str->data : "";
-                command[used++] = ' ';
-                command[used++] = '\'';
-                for (const char *p = text; *p && used + 3 < sizeof(command); p++) {
-                    if (*p == '\'' || *p == '\\') command[used++] = '\\';
-                    command[used++] = *p;
-                }
-                command[used++] = '\'';
-            }
-            command[used] = '\0';
-            FILE *pipe = popen(command, "r");
-            if (!pipe) return cr_err(cr_obj_new("ProcError", "", 1, (const char *[]){"message"}, (CrValue[]){cr_text("cannot start process")}));
-            CrBuf output;
-            buf_init(&output);
-            char buffer[4096];
-            size_t got;
-            while ((got = fread(buffer, 1, sizeof(buffer), pipe)) > 0) buf_putn(&output, buffer, got);
-            int status = pclose(pipe);
-            long long status_code = -1;
-            if (status != -1) {
-                if (WIFEXITED(status)) status_code = WEXITSTATUS(status);
-                else if (WIFSIGNALED(status)) status_code = 128 + WTERMSIG(status);
-                else status_code = status;
-            }
-            const char *names[] = {"status", "stdout", "stderr"};
-            CrValue values[] = {
-                cr_int(status_code),
-                cr_text_len(output.data, output.len),
-                cr_text(""),
-            };
-            free(output.data);
-            return cr_ok(cr_obj_new("Output", "", 3, names, values));
+            return proc_run_value(receiver, arg_at(args, argc, 0), arg_at(args, argc, 1));
         }
         cr_fail("R0007", "Proc.%s is not implemented", name);
     }
@@ -4378,6 +4625,20 @@ CrValue cr_call_method(CrValue receiver, const char *name, CrValue *args, size_t
         cr_fail("R0007", "scalar method `%s` is not implemented", name);
     }
     if (receiver.tag == CR_OBJ && strcmp(receiver.u.obj->type, "FakeFs") == 0) {
+        if (strcmp(name, "read_bytes") == 0) {
+            CrValue arg = arg_at(args, argc, 0);
+            CrValue has = cr_field(receiver, "__has");
+            if (has.tag == CR_BOOL && has.u.b) {
+                CrValue path = cr_field(receiver, "__path");
+                if (path.tag == CR_TEXT && arg.tag == CR_TEXT && strcmp(path.u.str->data, arg.u.str->data) == 0) {
+                    CrValue text_value = cr_field(receiver, "__text");
+                    if (text_value.tag == CR_BYTES) return cr_ok(text_value);
+                    if (text_value.tag == CR_TEXT) return cr_ok(cr_bytes((const unsigned char *)text_value.u.str->data, text_value.u.str->len));
+                }
+            }
+            CrValue values[] = {cr_text("fake filesystem: path not found")};
+            return cr_err(cr_obj_new("IoError", "", 1, NULL, values));
+        }
         if (strcmp(name, "read_text") == 0) {
             CrValue arg = arg_at(args, argc, 0);
             CrValue has = cr_field(receiver, "__has");

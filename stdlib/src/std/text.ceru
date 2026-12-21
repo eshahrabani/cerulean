@@ -45,7 +45,32 @@ pub fn lines(value: Text) -> List[Text] {
 }
 
 pub fn words(value: Text) -> List[Text] {
-    return value.split(" ");
+    var out: List[Text] = List.new();
+    let bytes = value.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= bytes.len()) {
+        let is_end = i == bytes.len();
+        let is_sep = !is_end && is_space_byte(bytes.get(i) ?? 0);
+        if (is_end || is_sep) {
+            if (i > start) {
+                var chunk = Bytes.new();
+                var j = start;
+                while (j < i) {
+                    chunk.push(bytes.get(j) ?? 0);
+                    j += 1;
+                }
+                match (Text.from_utf8(chunk)) {
+                    Ok(part) => out.push(part),
+                    Err(_) => {
+                    },
+                }
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return out;
 }
 
 pub fn replace(value: Text, needle: Text, replacement: Text) -> Text {
@@ -133,10 +158,10 @@ pub fn parse_i64(value: Text) -> Result[i64, ParseError] {
         return Err(ParseError { message: "empty integer" });
     }
     var index: usize = 0;
-    var sign: i64 = 1;
+    var negative = false;
     let first = bytes.get(0) ?? 0;
     if (first == 45) {
-        sign = -1;
+        negative = true;
         index = 1;
     } else if (first == 43) {
         index = 1;
@@ -144,16 +169,40 @@ pub fn parse_i64(value: Text) -> Result[i64, ParseError] {
     if (index >= bytes.len()) {
         return Err(ParseError { message: "missing integer digits" });
     }
-    var out: i64 = 0;
+    var magnitude: u64 = 0;
     while (index < bytes.len()) {
         let byte = bytes.get(index) ?? 0;
         if (byte < 48 || byte > 57) {
             return Err(ParseError { message: "invalid integer digit" });
         }
-        out = out * 10 + ((byte as i64) - 48);
+        let digit = (byte as u64) - 48u64;
+        if (magnitude > 922337203685477580u64 || (magnitude == 922337203685477580u64 && digit > 9u64)) {
+            return Err(ParseError { message: "integer overflows i64" });
+        }
+        magnitude = magnitude * 10u64 + digit;
         index += 1;
     }
-    return Ok(out * sign);
+    if (negative) {
+        if (magnitude > 9223372036854775808u64) {
+            return Err(ParseError { message: "integer overflows i64" });
+        }
+        if (magnitude == 9223372036854775808u64) {
+            return Ok(-9223372036854775807 - 1);
+        }
+        let positive = match (magnitude as? i64) {
+            Some(parsed_value) => parsed_value,
+            None => 0,
+        };
+        return Ok(0 - positive);
+    }
+    if (magnitude > 9223372036854775807u64) {
+        return Err(ParseError { message: "integer overflows i64" });
+    }
+    let positive = match (magnitude as? i64) {
+        Some(parsed_value) => parsed_value,
+        None => 0,
+    };
+    return Ok(positive);
 }
 
 pub fn parse_u64(value: Text) -> Result[u64, ParseError] {
@@ -168,7 +217,11 @@ pub fn parse_u64(value: Text) -> Result[u64, ParseError] {
         if (byte < 48 || byte > 57) {
             return Err(ParseError { message: "invalid unsigned integer digit" });
         }
-        out = out * 10 + ((byte as u64) - 48);
+        let digit = (byte as u64) - 48u64;
+        if (out > 1844674407370955161u64 || (out == 1844674407370955161u64 && digit > 5u64)) {
+            return Err(ParseError { message: "integer overflows u64" });
+        }
+        out = out * 10u64 + digit;
         index += 1;
     }
     return Ok(out);
@@ -178,16 +231,24 @@ pub fn pad_left(value: Text, width: usize, fill: Text) -> Text {
     if (value.len() >= width) {
         return value.clone();
     }
+    if (fill.len() == 0) {
+        return value.clone();
+    }
     let missing = width - value.len();
-    return f"{repeat(fill, missing)}{value}";
+    let padding = prefix(repeat(fill, missing), missing);
+    return f"{padding}{value}";
 }
 
 pub fn pad_right(value: Text, width: usize, fill: Text) -> Text {
     if (value.len() >= width) {
         return value.clone();
     }
+    if (fill.len() == 0) {
+        return value.clone();
+    }
     let missing = width - value.len();
-    return f"{value}{repeat(fill, missing)}";
+    let padding = prefix(repeat(fill, missing), missing);
+    return f"{value}{padding}";
 }
 
 pub fn prefix(value: Text, count: usize) -> Text {
@@ -202,18 +263,15 @@ pub fn prefix(value: Text, count: usize) -> Text {
 }
 
 pub fn suffix_from(value: Text, start: usize) -> Text {
-    let bytes = value.bytes();
-    if (start >= bytes.len()) {
+    let chars = value.chars();
+    if (start >= chars.len()) {
         return "";
     }
-    var out = Bytes.new();
+    var out = "";
     var index = start;
-    while (index < bytes.len()) {
-        out.push(bytes.get(index) ?? 0);
+    while (index < chars.len()) {
+        out = f"{out}{chars.get(index) ?? ""}";
         index += 1;
     }
-    return match (Text.from_utf8(out)) {
-        Ok(text) => text,
-        Err(_) => "",
-    };
+    return out;
 }

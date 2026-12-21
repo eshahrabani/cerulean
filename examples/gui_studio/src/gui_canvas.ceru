@@ -48,10 +48,7 @@ fn to_u8(value: u32) -> u8 {
 }
 
 fn usize_f(value: usize) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 pub fn new_canvas(width: usize, height: usize, background: u32) -> Canvas {

@@ -91,6 +91,7 @@ Hex and base64 encoding over `Bytes` / `Text`.
 
 - `pub fn hex_encode(value: Bytes) -> Text`
 - `pub fn hex_decode(value: Text) -> Result[Bytes, ParseError]`
+- `pub fn base64_decode(value: Text) -> Result[Bytes, ParseError]`
 - `pub fn base64_encode(value: Bytes) -> Text`
 
 ## `std.env`
@@ -115,6 +116,7 @@ Filesystem helpers over the `Fs` capability.
 ### Functions
 
 - `pub fn read_text(fs: Fs, path: Text) -> Result[Text, IoError]`
+- `pub fn read_bytes(fs: Fs, path: Text) -> Result[Bytes, IoError]`
 - `pub fn write_text(fs: Fs, path: Text, value: Text) -> Result[(), IoError]`
 - `pub fn read_or(fs: Fs, path: Text, fallback: Text) -> Text`
 - `pub fn scoped(fs: Fs, path: Text) -> Result[Fs, IoError]`
@@ -473,6 +475,7 @@ pub struct Media {
 
 ### Functions
 
+- `pub fn load_bytes(path: Text, data: Bytes, width: u32, height: u32, headless: bool) -> Result[Media, MediaError]`
 - `pub fn load_text(path: Text, content: Text, width: u32, height: u32, headless: bool) -> Result[Media, MediaError]`
 - `pub fn load(fs: Fs, path: Text, width: u32, height: u32, headless: bool) -> Result[Media, MediaError]`
 - `pub fn play_media(media: inout Media) -> i32`

@@ -16,6 +16,9 @@ pub fn scope(net: Net, host: Text, port: u16) -> Result[Net, NetError] {
 }
 
 pub fn endpoint(host: Text, port: u16) -> Text {
+    if (host.contains(":") && !host.starts_with("[")) {
+        return f"[{host}]:{port}";
+    }
     return f"{host}:{port}";
 }
 

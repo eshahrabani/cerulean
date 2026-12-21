@@ -138,6 +138,22 @@ fn list_has_text(items: List[Text], needle: Text) -> bool {
     return false;
 }
 
+fn valid_decimal_u64_main(value: Text) -> bool {
+    if (value.len() == 0 || value.len() > 19) {
+        return false;
+    }
+    let bytes = value.bytes();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let digit = bytes.get(i) ?? 0;
+        if (digit < 48 || digit > 57) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
 fn text_usize_main(value: Text) -> usize {
     let bytes = value.bytes();
     var out: usize = 0;
@@ -423,6 +439,10 @@ fn render_audit_json(prog: ast.Program, caps_rows: List[check.CapsEntry], sites:
 }
 
 
+fn fix_is_safe(item: diag.Diag) -> bool {
+    return item.code != "E0501" && item.code != "E0707";
+}
+
 fn fixable_diags(ctx: diag.Ctx) -> List[diag.Diag] {
     var out: List[diag.Diag] = List.new();
     for (item in ctx.diags) {
@@ -521,7 +541,7 @@ fn apply_file_fixes(caps: Caps, file: Text, items: List[diag.Diag]) -> bool {
             return false;
         },
     };
-    return match (caps.fs.write_text(file, text)) {
+    return match (write_file(caps, file, text)) {
         Ok(_) => true,
         Err(_) => false,
     };
@@ -1207,67 +1227,6 @@ fn find_sub(text: Text, needle: Text, start: usize) -> usize {
     return data.len();
 }
 
-fn json_utf8(codepoint: u64, out: inout Bytes) {
-    if (codepoint < 128) {
-        out.push(((codepoint) as? u8 ?? 0u8));
-    } else if (codepoint < 2048) {
-        out.push((((192 + (codepoint / 64))) as? u8 ?? 0u8));
-        out.push((((128 + (codepoint % 64))) as? u8 ?? 0u8));
-    } else {
-        out.push((((224 + (codepoint / 4096))) as? u8 ?? 0u8));
-        out.push((((128 + ((codepoint / 64) % 64))) as? u8 ?? 0u8));
-        out.push((((128 + (codepoint % 64))) as? u8 ?? 0u8));
-    }
-}
-
-fn json_string_at(text: Text, inout pos: usize) -> Text {
-    let data = text.bytes();
-    var out = Bytes.new();
-    if (pos < data.len() && (data.get(pos) ?? 0) == 34) {
-        pos += 1;
-    }
-    while (pos < data.len()) {
-        let byte_value = data.get(pos) ?? 0;
-        if (byte_value == 34) {
-            pos += 1;
-            break;
-        }
-        if (byte_value == 92 && pos + 1 < data.len()) {
-            let esc = data.get(pos + 1) ?? 0;
-            pos += 2;
-            if (esc == 110) {
-                out.push(10);
-            } else if (esc == 114) {
-                out.push(13);
-            } else if (esc == 116) {
-                out.push(9);
-            } else if (esc == 98) {
-                out.push(8);
-            } else if (esc == 102) {
-                out.push(12);
-            } else if (esc == 117 && pos + 4 <= data.len()) {
-                var code: u64 = 0;
-                var k: usize = 0;
-                while (k < 4) {
-                    code = code * 16 + hex_digit_value(data.get(pos + k) ?? 48);
-                    k += 1;
-                }
-                pos += 4;
-                json_utf8(code, inout out);
-            } else {
-                out.push(esc);
-            }
-            continue;
-        }
-        out.push(byte_value);
-        pos += 1;
-    }
-    return match (Text.from_utf8(out)) {
-        Ok(value) => value,
-        Err(_) => "",
-    };
-}
-
 
 fn source_root_text(path: Text) -> Text {
     var slash: usize = 0;
@@ -1942,6 +1901,14 @@ fn relative_diagnostics(value: jsonval.Value, root: Text) -> jsonval.Value {
         items.push(jsonval.obj(keys, vals));
     }
     return jsonval.arr(items);
+}
+
+fn diagnostics_json_value(ctx: diag.Ctx, root: Text) -> jsonval.Value {
+    let rendered = diag.render_json_array(ctx);
+    return match (jsonval.parse(rendered)) {
+        Ok(value) => relative_diagnostics(value, root),
+        Err(_) => jsonval.arr(List.new()),
+    };
 }
 
 fn attest_empty_body(prog: ast.Program, checks: jsonval.Value, diagnostics: jsonval.Value, policy_ok: bool, seed: Text) -> jsonval.Value {
@@ -2723,6 +2690,9 @@ fn slice_closure(prog: ast.Program, units: List[SliceUnit], idx: index.Index, st
                     var calls: List[Text] = List.new();
                     check.fn_calls(mod, idx, decl, inout calls);
                     for (callee in calls) {
+                        if (callee.starts_with("#")) {
+                            continue;
+                        }
                         let callee_key = slice_symbol_unit(units, callee);
                         if (callee_key != "") {
                             queue.push(callee_key);
@@ -3058,7 +3028,7 @@ pub struct SliceStage {
 }
 
 fn slice_stage(caps: Caps, files: List[jsonval.Value], stdlib: Text, target: SliceTarget) -> SliceStage {
-    let stage_dir = "build/bootstrap/slice-stage";
+    let stage_dir = f"build/bootstrap/slice-stage-{unique_nonce(caps)}";
     match (caps.proc.run("rm", ["-rf", stage_dir])) {
         Ok(_) => {
         },
@@ -3790,20 +3760,34 @@ fn patch_write_file_bytes(caps: Caps, path: Text, text: Text) -> bool {
     }
 }
 
-fn patch_stage(caps: Caps, prog: ast.Program, root: Text, parsed: PatchParsed, stdlib: Text) -> PatchStage {
-    let stage_dir = "build/bootstrap/patch-stage";
-    match (caps.proc.run("rm", ["-rf", stage_dir])) {
-        Ok(_) => {
-        },
-        Err(_error) => {
-        },
+fn patch_restore_originals(caps: Caps, root: Text, rels: List[Text], originals: List[Text]) -> bool {
+    var ok = true;
+    var i: usize = 0;
+    while (i < rels.len()) {
+        let rel = rels.get(i) ?? "";
+        let original = originals.get(i) ?? "";
+        let full = patch_full_path(root, rel);
+        if (!patch_write_file_bytes(caps, full, original)) {
+            ok = false;
+        } else {
+            match (caps.fs.read_text(full)) {
+                Ok(current) => {
+                    if (current != original) {
+                        ok = false;
+                    }
+                },
+                Err(_error) => {
+                    ok = false;
+                },
+            }
+        }
+        i += 1;
     }
-    match (caps.proc.run("mkdir", ["-p", stage_dir])) {
-        Ok(_) => {
-        },
-        Err(_error) => {
-        },
-    }
+    return ok;
+}
+
+fn patch_stage(caps: Caps, prog: ast.Program, root: Text, parsed: PatchParsed, stdlib: Text, deny_text: Text) -> PatchStage {
+    let stage_dir = f"build/bootstrap/patch-stage-{unique_nonce(caps)}";
     var project_paths: List[Text] = List.new();
     var project_sources: List[Text] = List.new();
     for (mod in prog.modules) {
@@ -3814,8 +3798,10 @@ fn patch_stage(caps: Caps, prog: ast.Program, root: Text, parsed: PatchParsed, s
         if (rel == "") {
             continue;
         }
-        project_paths.push(rel);
-        project_sources.push(mod.source);
+        if (!list_has_text(project_paths, rel)) {
+            project_paths.push(rel);
+            project_sources.push(mod.source);
+        }
     }
     var pi: usize = 0;
     while (pi < project_paths.len()) {
@@ -3839,24 +3825,38 @@ fn patch_stage(caps: Caps, prog: ast.Program, root: Text, parsed: PatchParsed, s
     }
     var ctx = diag.new_ctx();
     var staged = ast.new_program(stage_dir, stdlib);
-    var fi: usize = 0;
-    while (fi < project_paths.len()) {
-        let rel = project_paths.get(fi) ?? "";
-        var local = diag.new_ctx();
-        let part = driver.load(caps, f"{stage_dir}/{rel}", stdlib, inout local);
-        merge_ctx(inout ctx, local);
-        for (mod in part.modules) {
-            var seen = false;
-            for (existing in staged.modules) {
-                if (existing.name == mod.name) {
-                    seen = true;
-                }
-            }
-            if (!seen) {
-                staged.modules.push(mod);
+    staged.entry = prog.entry.clone();
+    staged.target = prog.target.clone();
+    staged.runtime_profile = prog.runtime_profile.clone();
+    staged.fast_math = prog.fast_math;
+    staged.release = prog.release;
+    staged.fast_math_global = prog.fast_math_global;
+    staged.manifest_path = prog.manifest_path.clone();
+    staged.manifest_hash = prog.manifest_hash.clone();
+    staged.lockfile_hash = prog.lockfile_hash.clone();
+    staged.package_name = prog.package_name.clone();
+    staged.package_version = prog.package_version.clone();
+    staged.policy_deny = prog.policy_deny.clone();
+    staged.require_least_authority = prog.require_least_authority;
+    staged.cfg_features = prog.cfg_features;
+    staged.foreign_meta = prog.foreign_meta;
+    for (mod in prog.modules) {
+        if (slice_module_in_root(mod, root)) {
+            let rel = display_relative(mod.path, root);
+            if (rel != "") {
+                let source = match (caps.fs.read_text(f"{stage_dir}/{rel}")) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        diag.error(inout ctx, "E0101", f"cannot read staged module `{rel}`: {error.message}", f"{stage_dir}/{rel}", 0, 0, 0, 0);
+                        ""
+                    },
+                };
+                let parsed_mod = parser.parse_module(source, f"{stage_dir}/{rel}", mod.name, inout ctx);
+                staged.modules.push(parsed_mod);
+                continue;
             }
         }
-        fi += 1;
+        staged.modules.push(mod);
     }
     var fmt_ok = true;
     var patched_rels: List[Text] = List.new();
@@ -3872,7 +3872,19 @@ fn patch_stage(caps: Caps, prog: ast.Program, root: Text, parsed: PatchParsed, s
         }
     }
     if (!ctx.failed) {
-        check.program(staged, index.build(staged), inout ctx);
+        var staged_idx = index.build(staged);
+        check.program(staged, staged_idx, inout ctx);
+        if (!ctx.failed) {
+            var deny_all = deny_text.clone();
+            if (prog.policy_deny != "") {
+                if (deny_all == "") {
+                    deny_all = prog.policy_deny.clone();
+                } else {
+                    deny_all = f"{deny_all},{prog.policy_deny}";
+                }
+            }
+            check.policy(staged, staged_idx, deny_all, inout ctx);
+        }
     }
     var diagnostics = jsonval.arr(List.new());
     if (ctx.failed) {
@@ -4865,32 +4877,43 @@ fn write_binary(caps: Caps, path: Text, value: Bytes) -> Result[(), ParseError] 
     }
 }
 
+fn unique_nonce(caps: Caps) -> Text {
+    let stamp = caps.clock.now().nanos;
+    return f"{stamp}-{caps.rng.next_u64()}";
+}
+
 fn write_file(caps: Caps, path: Text, value: Text) -> Result[(), ParseError] {
-    match (caps.fs.write_text(path, value)) {
+    let parent = parent_dir_path(path);
+    if (parent != "") {
+        match (caps.proc.run("mkdir", ["-p", parent])) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(io_error(f"cannot create directory `{parent}`: {error.message}"));
+            },
+        }
+    }
+    let tmp = f"{path}.tmp-{unique_nonce(caps)}";
+    match (caps.fs.write_text(tmp, value)) {
         Ok(_) => {
-            return Ok(());
         },
         Err(error) => {
-            let parent = parent_dir_path(path);
-            if (parent != "") {
-                match (caps.proc.run("mkdir", ["-p", parent])) {
-                    Ok(_) => {
-                    },
-                    Err(_) => {
-                    },
-                }
-                match (caps.fs.write_text(path, value)) {
-                    Ok(_) => {
-                        return Ok(());
-                    },
-                    Err(second) => {
-                        return Err(io_error(f"cannot write `{path}`: {second.message}"));
-                    },
-                }
-            }
-            return Err(io_error(f"cannot write `{path}`: {error.message}"));
+            return Err(io_error(f"cannot write temporary file `{tmp}`: {error.message}"));
         },
     }
+    match (caps.proc.run("mv", ["-f", tmp, path])) {
+        Ok(result) => {
+            if (result.status != 0) {
+                let _cleanup = caps.proc.run("rm", ["-f", tmp]);
+                return Err(io_error(f"cannot atomically replace `{path}`: {result.stderr}"));
+            }
+        },
+        Err(error) => {
+            let _cleanup = caps.proc.run("rm", ["-f", tmp]);
+            return Err(io_error(f"cannot atomically replace `{path}`: {error.message}"));
+        },
+    }
+    return Ok(());
 }
 
 fn flag_value(args: List[Text], index: usize, fallback: Text) -> Text {
@@ -4958,6 +4981,35 @@ fn pkg_name(lib: Text) -> Text {
     return "";
 }
 
+fn pkg_flag_safe(item: Text, flag: Text) -> bool {
+    if (item == "-pthread") {
+        return true;
+    }
+    if (flag == "--cflags") {
+        if (item.starts_with("-I") && item.len() > 2) {
+            return !item.contains("..") && !item.contains("\\") && !item.contains(";");
+        }
+        return false;
+    }
+    if (item.starts_with("-L") && item.len() > 2) {
+        return !item.contains("..") && !item.contains("\\") && !item.contains(";");
+    }
+    if (item.starts_with("-l") && item.len() > 2) {
+        let data = item.bytes();
+        var i: usize = 2;
+        while (i < data.len()) {
+            let c = data.get(i) ?? 0;
+            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 45 || c == 43;
+            if (!ok) {
+                return false;
+            }
+            i += 1;
+        }
+        return true;
+    }
+    return false;
+}
+
 fn pkg_flags(caps: Caps, package: Text, flag: Text) -> List[Text] {
     let result = match (caps.proc.run("pkg-config", [flag, package])) {
         Ok(value) => value,
@@ -4968,7 +5020,13 @@ fn pkg_flags(caps: Caps, package: Text, flag: Text) -> List[Text] {
     if (result.status != 0) {
         return List.new();
     }
-    return split_words(result.stdout);
+    var out: List[Text] = List.new();
+    for (item in split_words(result.stdout)) {
+        if (pkg_flag_safe(item, flag)) {
+            out.push(item);
+        }
+    }
+    return out;
 }
 
 fn append_all(target: inout List[Text], extra: List[Text]) {
@@ -6233,6 +6291,7 @@ fn agent_fix_payload(caps: Caps, params: json.Json) -> Text {
                 files.push(item.file);
             }
         }
+        var all_ok = true;
         for (file in files) {
             var bucket: List[diag.Diag] = List.new();
             for (item in selected) {
@@ -6240,9 +6299,11 @@ fn agent_fix_payload(caps: Caps, params: json.Json) -> Text {
                     bucket.push(item);
                 }
             }
-            let _ok = apply_file_fixes(caps, file, bucket);
+            if (!apply_file_fixes(caps, file, bucket)) {
+                all_ok = false;
+            }
         }
-        applied = true;
+        applied = all_ok;
     }
     let applied_text = if (applied) { "true" } else { "false" };
     return f"{{\"applied\": {applied_text}, \"fixes\": {fixes_text}, \"schema\": \"cerulean.fix.v1\"}}";
@@ -6807,6 +6868,116 @@ fn agent_capabilities(caps: Caps, path: Text, stdlib: Text) -> Text {
     return check.capabilities_payload(prog, symbols);
 }
 
+struct CheckpointRecord {
+    pub error: Text,
+    pub names: List[Text],
+    pub contents: List[Text],
+}
+
+fn valid_checkpoint_id(id: Text) -> bool {
+    if (id.len() == 0 || id.len() > 64) {
+        return false;
+    }
+    let data = id.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45;
+        if (!ok) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn checkpoint_path_error(path: Text) -> Text {
+    let base = patch_path_error(path);
+    if (base != "") {
+        return base;
+    }
+    let normalized = patch_normalized_path(path);
+    if (normalized == "" || normalized != path) {
+        return f"checkpoint path is not normalized: {path}";
+    }
+    return "";
+}
+
+fn checkpoint_source_hex(paths: List[Text], contents: List[Text]) -> Text {
+    var sorted_paths: List[Text] = List.new();
+    var sorted_contents: List[Text] = List.new();
+    var i: usize = 0;
+    while (i < paths.len() && i < contents.len()) {
+        let path = paths.get(i) ?? "";
+        let content = contents.get(i) ?? "";
+        var at = sorted_paths.len();
+        var j: usize = 0;
+        while (j < sorted_paths.len()) {
+            if (path < (sorted_paths.get(j) ?? path)) {
+                at = j;
+                break;
+            }
+            j += 1;
+        }
+        sorted_paths.insert(at, path);
+        sorted_contents.insert(at, content);
+        i += 1;
+    }
+    var payload = "";
+    var k: usize = 0;
+    while (k < sorted_paths.len()) {
+        let path = sorted_paths.get(k) ?? "";
+        let content = sorted_contents.get(k) ?? "";
+        payload = f"{payload}{path.bytes().len()}:{content.bytes().len()}:{path}{content}";
+        k += 1;
+    }
+    return sha256.sha256_text(payload);
+}
+
+fn checkpoint_parse_record(record: jsonval.Value, cp_id: Text) -> CheckpointRecord {
+    var names: List[Text] = List.new();
+    var contents: List[Text] = List.new();
+    if (record.kind != "obj") {
+        return CheckpointRecord { error: "malformed checkpoint", names: names, contents: contents };
+    }
+    let schema = jsonval.get(record, "schema");
+    if (schema.kind != "str" || schema.text != "cerulean.checkpoint.v1") {
+        return CheckpointRecord { error: "unsupported checkpoint schema", names: names, contents: contents };
+    }
+    let id_value = jsonval.get(record, "id");
+    if (id_value.kind != "str" || id_value.text != cp_id) {
+        return CheckpointRecord { error: "checkpoint id does not match its record", names: names, contents: contents };
+    }
+    let files = jsonval.get(record, "files");
+    if (files.kind != "obj") {
+        return CheckpointRecord { error: "malformed checkpoint files", names: names, contents: contents };
+    }
+    var i: usize = 0;
+    while (i < files.keys.len()) {
+        let name = files.keys.get(i) ?? "";
+        let value = files.vals.get(i) ?? jsonval.null_value();
+        let path_error = checkpoint_path_error(name);
+        if (path_error != "") {
+            return CheckpointRecord { error: path_error, names: names, contents: contents };
+        }
+        if (list_has_text(names, name)) {
+            return CheckpointRecord { error: f"duplicate checkpoint path `{name}`", names: names, contents: contents };
+        }
+        if (value.kind != "str") {
+            return CheckpointRecord { error: f"checkpoint content for `{name}` is not text", names: names, contents: contents };
+        }
+        names.push(name);
+        contents.push(value.text);
+        i += 1;
+    }
+    let expected = f"sha256:{checkpoint_source_hex(names, contents)}";
+    let source_hash = jsonval.get(record, "source_hash");
+    if (source_hash.kind != "str" || source_hash.text != expected) {
+        return CheckpointRecord { error: "checkpoint source hash mismatch", names: names, contents: contents };
+    }
+    return CheckpointRecord { error: "", names: names, contents: contents };
+}
+
 fn agent_checkpoint_payload(caps: Caps, params: json.Json) -> Text {
     var file = json_text_field(params, "file", json_text_field(params, "path", ""));
     if (file == "") {
@@ -6833,34 +7004,32 @@ fn agent_checkpoint_payload(caps: Caps, params: json.Json) -> Text {
     var paths: List[Text] = List.new();
     var contents: List[Text] = List.new();
     for (mod in prog.modules) {
-        var at = paths.len();
-        var j: usize = 0;
-        while (j < paths.len()) {
-            if (mod.path < (paths.get(j) ?? mod.path)) {
-                at = j;
-                break;
-            }
-            j += 1;
+        let path_error = checkpoint_path_error(mod.path);
+        if (path_error != "") {
+            return f"{{\"error\": \"{diag.json_escape(path_error)}\"}}";
         }
-        paths.insert(at, mod.path);
-        contents.insert(at, mod.source);
+        if (!list_has_text(paths, mod.path)) {
+            paths.push(mod.path);
+            contents.push(mod.source);
+        }
     }
     var keys: List[Text] = List.new();
     var vals: List[jsonval.Value] = List.new();
     var i: usize = 0;
-    var source_hash = "";
     while (i < paths.len()) {
         keys.push(paths.get(i) ?? "");
         vals.push(jsonval.str_value(contents.get(i) ?? ""));
-        source_hash = f"{source_hash}{contents.get(i) ?? ""}";
         i += 1;
     }
     let files_value = jsonval.obj(keys, vals);
     let requested_id = json_text_field(params, "id", json_text_field(params, "checkpoint", ""));
+    if (requested_id != "" && !valid_checkpoint_id(requested_id)) {
+        return "{\"error\": \"checkpoint id must contain only letters, digits, `_`, or `-`\"}";
+    }
+    let digest = checkpoint_source_hex(paths, contents);
     var cp_id = requested_id;
     if (cp_id == "") {
-        let digest = sha256.sha256_text(source_hash);
-        cp_id = slice_text_main(digest, 7, 19);
+        cp_id = slice_text_main(digest, 0, 12);
     }
     let reason = json_text_field(params, "reason", "agent checkpoint");
     var root_keys: List[Text] = List.new();
@@ -6872,23 +7041,12 @@ fn agent_checkpoint_payload(caps: Caps, params: json.Json) -> Text {
     root_keys.push("reason");
     root_vals.push(jsonval.str_value(reason));
     root_keys.push("source_hash");
-    root_vals.push(jsonval.str_value(f"sha256:{sha256.sha256_text(source_hash)}"));
+    root_vals.push(jsonval.str_value(f"sha256:{digest}"));
     root_keys.push("files");
     root_vals.push(files_value);
     let record = jsonval.pretty(jsonval.obj(root_keys, root_vals), 0);
-    let cp_dir = ".ceru/checkpoints";
-    match (caps.proc.run("mkdir", ["-p", cp_dir])) {
-        Ok(value) => {
-            if (value.status != 0) {
-                return "{\"error\": \"cannot create checkpoint directory\"}";
-            }
-        },
-        Err(_) => {
-            return "{\"error\": \"cannot create checkpoint directory\"}";
-        },
-    }
-    let cp_path = f"{cp_dir}/{cp_id}.json";
-    match (caps.fs.write_text(cp_path, f"{record}\n")) {
+    let cp_path = f".ceru/checkpoints/{cp_id}.json";
+    match (write_file(caps, cp_path, f"{record}\n")) {
         Ok(_) => {
         },
         Err(_) => {
@@ -6899,9 +7057,12 @@ fn agent_checkpoint_payload(caps: Caps, params: json.Json) -> Text {
 }
 
 fn agent_restore_payload(caps: Caps, params: json.Json) -> Text {
-    var cp_id = json_text_field(params, "id", json_text_field(params, "checkpoint", ""));
+    let cp_id = json_text_field(params, "id", json_text_field(params, "checkpoint", ""));
     if (cp_id == "") {
         return "{\"error\": \"restore requires a checkpoint id\"}";
+    }
+    if (!valid_checkpoint_id(cp_id)) {
+        return "{\"error\": \"checkpoint id must contain only letters, digits, `_`, or `-`\"}";
     }
     let cp_path = f".ceru/checkpoints/{cp_id}.json";
     let record_text = match (caps.fs.read_text(cp_path)) {
@@ -6916,9 +7077,9 @@ fn agent_restore_payload(caps: Caps, params: json.Json) -> Text {
             return "{\"error\": \"malformed checkpoint\"}";
         },
     };
-    let files = jsonval.get(record, "files");
-    if (files.kind != "obj") {
-        return "{\"error\": \"malformed checkpoint files\"}";
+    let parsed = checkpoint_parse_record(record, cp_id);
+    if (parsed.error != "") {
+        return f"{{\"error\": \"{diag.json_escape(parsed.error)}\"}}";
     }
     var force_restore = false;
     match (json.get(params, "force")) {
@@ -6931,17 +7092,15 @@ fn agent_restore_payload(caps: Caps, params: json.Json) -> Text {
     if (!force_restore) {
         var dirty_paths: List[Text] = List.new();
         var di: usize = 0;
-        while (di < files.keys.len()) {
-            let path_name = files.keys.get(di) ?? "";
-            let value = files.vals.get(di) ?? jsonval.null_value();
-            if (path_name != "" && value.kind == "str") {
-                let same = match (caps.fs.read_text(path_name)) {
-                    Ok(existing) => existing == value.text,
-                    Err(_) => false,
-                };
-                if (!same) {
-                    dirty_paths.push(path_name);
-                }
+        while (di < parsed.names.len()) {
+            let path_name = parsed.names.get(di) ?? "";
+            let expected = parsed.contents.get(di) ?? "";
+            let same = match (caps.fs.read_text(path_name)) {
+                Ok(existing) => existing == expected,
+                Err(_) => false,
+            };
+            if (!same) {
+                dirty_paths.push(path_name);
             }
             di += 1;
         }
@@ -6953,18 +7112,16 @@ fn agent_restore_payload(caps: Caps, params: json.Json) -> Text {
     }
     var restored: List[Text] = List.new();
     var i: usize = 0;
-    while (i < files.keys.len()) {
-        let path_name = files.keys.get(i) ?? "";
-        let value = files.vals.get(i) ?? jsonval.null_value();
-        if (path_name != "" && value.kind == "str") {
-            match (caps.fs.write_text(path_name, value.text)) {
-                Ok(_) => {
-                    restored.push(path_name);
-                },
-                Err(_) => {
-                    return f"{{\"error\": \"cannot restore `{diag.json_escape(path_name)}`\"}}";
-                },
-            }
+    while (i < parsed.names.len()) {
+        let path_name = parsed.names.get(i) ?? "";
+        let expected = parsed.contents.get(i) ?? "";
+        match (write_file(caps, path_name, expected)) {
+            Ok(_) => {
+                restored.push(path_name);
+            },
+            Err(_) => {
+                return f"{{\"error\": \"cannot restore `{diag.json_escape(path_name)}`\"}}";
+            },
         }
         i += 1;
     }
@@ -7100,7 +7257,7 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
     var test_names: List[Text] = List.new();
     var test_props: List[bool] = List.new();
     if (ctx.failed) {
-        return verify_report_text(ctx, false, false, false, false, false, false, false, false, false, "", "");
+        return verify_report_text(ctx, false, false, false, false, false, false, false, false, false, "", "", "x86_64-unknown-linux-gnu");
     }
     let agent_idx = index.build(prog);
     check.program(prog, agent_idx, inout ctx);
@@ -7121,15 +7278,15 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
     var test_message = "skipped: checks failed";
     var agent_test_output = "";
     if (!ctx.failed) {
-        let out = "build/bootstrap/agent-verify-tests";
+        let out = f"build/bootstrap/agent-verify-tests-{unique_nonce(caps)}";
         match (build_tests(caps, prog, "runtime", "cc", out, false, inout ctx)) {
             Ok(_) => {
-                let run_result = match (caps.proc.run(out, [])) {
+                let run_result = match (caps.proc.run(out, ["0"])) {
                     Ok(value) => value,
                     Err(error) => {
                         test_status = "failed";
                         test_message = f"cannot run tests: {error.message}";
-                        return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, false, render_test_results(test_names, test_props, "", "0", true), "");
+                        return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, false, render_test_results(test_names, test_props, "", "0", true), "", prog.target);
                     },
                 };
                 agent_test_output = run_result.stdout;
@@ -7147,7 +7304,7 @@ fn agent_verify(caps: Caps, path: Text, stdlib: Text) -> Text {
             },
         }
     }
-    return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, render_test_results(test_names, test_props, agent_test_output, "0", !tests_ok), "");
+    return verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, render_test_results(test_names, test_props, agent_test_output, "0", !tests_ok), "", prog.target);
 }
 
 fn build_tests(caps: Caps, prog: ast.Program, runtime: Text, cc: Text, out: Text, link_c: bool, ctx: inout diag.Ctx) -> Result[(), ParseError] {
@@ -7298,7 +7455,31 @@ fn merge_ctx(target: inout diag.Ctx, source: diag.Ctx) {
     }
 }
 
+fn relativize_ctx_files(ctx: inout diag.Ctx, paths: List[Text]) {
+    var roots: List[Text] = List.new();
+    for (root in paths) {
+        let normalized_root = source_root_text(root);
+        if (!list_has_text(roots, normalized_root)) {
+            roots.push(normalized_root);
+        }
+    }
+    var i: usize = 0;
+    while (i < ctx.diags.len()) {
+        var item = ctx.diags.get(i) ?? diag.Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" };
+        for (root in roots) {
+            let rel = display_relative(item.file, root);
+            if (rel != item.file) {
+                item.file = rel;
+                ctx.diags.set(i, item);
+                break;
+            }
+        }
+        i += 1;
+    }
+}
+
 fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_mode: bool, human: bool, manifest_opt: Text, runtime_opt: Text, target_opt: Text, features_text: Text, fast_math_opt: bool, deny_opt: Text, want_certificate: bool, certificate_out: Text, least_authority_opt: bool, max_errors: usize) -> Result[Text, ParseError] {
+    var cert_artifact_digest = "";
     var ctx = diag.new_ctx();
     var format_ok = true;
     var tests_ok = true;
@@ -7312,6 +7493,7 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
     var cert_caps: List[Text] = List.new();
     var cert_unsafe: List[Text] = List.new();
     var cert_foreign: List[Text] = List.new();
+    var report_target = "x86_64-unknown-linux-gnu";
     for (root in paths) {
         let files = match (collect_sources(caps, root)) {
             Ok(value) => value,
@@ -7333,11 +7515,17 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
             }
             var local = diag.new_ctx();
             var prog = driver.load_config(caps, file, "stdlib", manifest_opt, runtime_opt, target_opt, features_text, fast_math_opt, inout local);
+            if (prog.target != "") {
+                report_target = prog.target.clone();
+            }
             if (least_authority_opt) {
                 prog.require_least_authority = true;
             }
             if (!local.failed) {
                 let idx = index.build(prog);
+                if (cert_artifact_digest == "") {
+                    cert_artifact_digest = artifact_hash(prog, idx);
+                }
                 check.program(prog, idx, inout local);
                 if (!local.failed) {
                     check_doc_examples(prog, inout local);
@@ -7372,13 +7560,15 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
                         }
                     }
                 }
+            } else {
+                tests_ok = false;
             }
             if (!local.failed && program_has_tests(prog)) {
                 test_binaries += 1;
-                let out = f"build/bootstrap/verify-tests-{test_binaries}";
+                let out = f"build/bootstrap/verify-tests-{unique_nonce(caps)}-{test_binaries}";
                 match (build_tests(caps, prog, runtime, "cc", out, false, inout local)) {
                     Ok(_) => {
-                        let run_result = match (caps.proc.run(out, [])) {
+                        let run_result = match (caps.proc.run(out, [seed])) {
                             Ok(value) => value,
                             Err(error) => {
                                 tests_ok = false;
@@ -7406,6 +7596,7 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
             merge_ctx(inout ctx, local);
         }
     }
+    relativize_ctx_files(inout ctx, paths);
     var pi_diag: usize = 0;
     while (pi_diag < ctx.diags.len()) {
         let item = ctx.diags.get(pi_diag) ?? diag.Diag { code: "", message: "", file: "", start: 0, end: 0, line: 0, col: 0, severity: "error", fixes: "[]", fixable: false, fix_title: "", fix_start: 0, fix_end: 0, fix_replacement: "", labels: "[]", expected: "", found: "" };
@@ -7440,21 +7631,24 @@ fn verify_paths(caps: Caps, paths: List[Text], runtime: Text, seed: Text, json_m
     var certificate_json = "";
     if (want_certificate) {
         let source_hash = f"sha256:{sha256.sha256_text(source_acc)}";
-        let artifact_hash = f"sha256:{sha256.sha256_text(f"{source_hash}|{seed}")}";
+        var artifact_hash = f"sha256:{sha256.sha256_text(f"{source_hash}|{seed}")}";
+        if (cert_artifact_digest != "") {
+            artifact_hash = cert_artifact_digest;
+        }
         let policy_text = if (policy_ok) { "true" } else { "false" };
-        certificate_json = f"{{\"artifact_hash\": \"{diag.json_escape(artifact_hash)}\", \"capabilities\": {agent_strings(sorted_texts(cert_caps))}, \"foreign\": {agent_strings(sorted_texts(cert_foreign))}, \"policy_ok\": {policy_text}, \"source_hash\": \"{diag.json_escape(source_hash)}\", \"target\": \"x86_64-unknown-linux-gnu\", \"toolchain\": \"cerulean 0.1.0\", \"unsafe\": {agent_strings(sorted_texts(cert_unsafe))}}}";
+        certificate_json = f"{{\"artifact_hash\": \"{diag.json_escape(artifact_hash)}\", \"capabilities\": {agent_strings(sorted_texts(cert_caps))}, \"foreign\": {agent_strings(sorted_texts(cert_foreign))}, \"policy_ok\": {policy_text}, \"source_hash\": \"{diag.json_escape(source_hash)}\", \"target\": \"{diag.json_escape(report_target)}\", \"toolchain\": \"cerulean 0.1.0\", \"unsafe\": {agent_strings(sorted_texts(cert_unsafe))}}}";
         if (certificate_out != "") {
-            let cert_report = verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, tests_json, certificate_json);
-            match (caps.fs.write_text(certificate_out, f"{cert_report}\n")) {
+            let cert_report = verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, tests_json, certificate_json, report_target);
+            match (write_file(caps, certificate_out, f"{cert_report}\n")) {
                 Ok(_) => {
                 },
-                Err(_error) => {
-                    eprint(f"ceru-self: cannot write certificate `{certificate_out}`");
+                Err(error) => {
+                    return Err(error);
                 },
             }
         }
     }
-    return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, tests_json, certificate_json, json_mode, human);
+    return finish_verify(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, test_status, tests_json, certificate_json, report_target, json_mode, human);
 }
 
 fn hex_digit_value(byte_value: u8) -> u64 {
@@ -7629,7 +7823,7 @@ fn run_report_text(ctx: diag.Ctx, ok: bool, message: Text) -> Text {
     let caps_ok = !check_code(ctx, "E05");
     let contracts_ok = !check_code(ctx, "E04") && !check_code(ctx, "W0102") && !check_code(ctx, "W0103") && !check_code(ctx, "W0301");
     let policy_ok = !policy_failed(ctx);
-    return verify_report_text(ctx, true, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, ok, tests_json, "");
+    return verify_report_text(ctx, true, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, ok, tests_json, "", "x86_64-unknown-linux-gnu");
 }
 
 fn verify_check(ok: bool) -> Text {
@@ -7637,7 +7831,7 @@ fn verify_check(ok: bool) -> Text {
     return f"{{\n      \"duration_ms\": 0.0,\n      \"ok\": {value}\n    }}";
 }
 
-fn verify_report_text(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, tests_json: Text, certificate_json: Text) -> Text {
+fn verify_report_text(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, tests_json: Text, certificate_json: Text, report_target: Text) -> Text {
     let ok = format_ok && parse_ok && names_ok && types_ok && ownership_ok && caps_ok && contracts_ok && policy_ok && tests_ok;
     let ok_text = if (ok) { "true" } else { "false" };
     var tests_text = "[]";
@@ -7647,19 +7841,19 @@ fn verify_report_text(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: 
     let diagnostics = diag.render_json_array(ctx);
     var certificate_text = "null";
     if (certificate_json != "") {
-        certificate_text = certificate_json;
+        certificate_text = certificate_json.clone();
     }
     var tests_check = verify_check(tests_ok);
     if (tests_json == "") {
         let tests_value = if (tests_ok) { "true" } else { "false" };
         tests_check = f"{{\n      \"duration_ms\": 0.0,\n      \"message\": \"no tests\",\n      \"ok\": {tests_value}\n    }}";
     }
-    return f"{{\n  \"certificate\": {certificate_text},\n  \"checks\": {{\n    \"caps\": {verify_check(caps_ok)},\n    \"contracts\": {verify_check(contracts_ok)},\n    \"fmt\": {verify_check(format_ok)},\n    \"names\": {verify_check(names_ok)},\n    \"ownership\": {verify_check(ownership_ok)},\n    \"parse\": {verify_check(parse_ok)},\n    \"policy\": {verify_check(policy_ok)},\n    \"tests\": {tests_check},\n    \"types\": {verify_check(types_ok)}\n  }},\n  \"diagnostics\": {diagnostics},\n  \"ok\": {ok_text},\n  \"schema\": \"cerulean.verify.v1\",\n  \"target\": \"x86_64-unknown-linux-gnu\",\n  \"tests\": {tests_text},\n  \"toolchain\": \"cerulean 0.1.0\"\n}}";
+    return f"{{\n  \"certificate\": {certificate_text},\n  \"checks\": {{\n    \"caps\": {verify_check(caps_ok)},\n    \"contracts\": {verify_check(contracts_ok)},\n    \"fmt\": {verify_check(format_ok)},\n    \"names\": {verify_check(names_ok)},\n    \"ownership\": {verify_check(ownership_ok)},\n    \"parse\": {verify_check(parse_ok)},\n    \"policy\": {verify_check(policy_ok)},\n    \"tests\": {tests_check},\n    \"types\": {verify_check(types_ok)}\n  }},\n  \"diagnostics\": {diagnostics},\n  \"ok\": {ok_text},\n  \"schema\": \"cerulean.verify.v1\",\n  \"target\": \"{diag.json_escape(report_target)}\",\n  \"tests\": {tests_text},\n  \"toolchain\": \"cerulean 0.1.0\"\n}}";
 }
 
-fn finish_verify(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, test_status: Text, tests_json: Text, certificate_json: Text, json_mode: bool, human: bool) -> Result[Text, ParseError] {
+fn finish_verify(ctx: diag.Ctx, format_ok: bool, parse_ok: bool, names_ok: bool, types_ok: bool, ownership_ok: bool, caps_ok: bool, contracts_ok: bool, policy_ok: bool, tests_ok: bool, test_status: Text, tests_json: Text, certificate_json: Text, report_target: Text, json_mode: bool, human: bool) -> Result[Text, ParseError] {
     let ok = format_ok && parse_ok && names_ok && types_ok && ownership_ok && caps_ok && contracts_ok && policy_ok && tests_ok;
-    let report = verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, tests_json, certificate_json);
+    let report = verify_report_text(ctx, format_ok, parse_ok, names_ok, types_ok, ownership_ok, caps_ok, contracts_ok, policy_ok, tests_ok, tests_json, certificate_json, report_target);
     if (json_mode) {
         print(report);
     } else if (human) {
@@ -7726,6 +7920,16 @@ fn manifest_roots_json(roots: List[Text]) -> Text {
 }
 
 fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifest_path: Text, json_mode: bool, name: Text, dependency_path: Text, version_in: Text, hash_in: Text) -> Result[bool, ParseError] {
+    var original_manifest = "";
+    if (command == "add" || command == "remove") {
+        match (caps.fs.read_text(manifest_path)) {
+            Ok(value) => {
+                original_manifest = value;
+            },
+            Err(_error) => {
+            },
+        }
+    }
     if (command == "add") {
         if (dependency_path == "") {
             return Err(manifest_error("`ceru add` requires --dependency-path for a local content-addressed dependency"));
@@ -7739,6 +7943,7 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                             Ok(_) => {
                             },
                             Err(error) => {
+                                let _restored = write_file(caps, manifest_path, original_manifest);
                                 return Err(manifest_error(error.message));
                             },
                         }
@@ -7750,6 +7955,7 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                         return Ok(true);
                     },
                     Err(error) => {
+                        let _restored = write_file(caps, manifest_path, original_manifest);
                         return Err(manifest_error(error.message));
                     },
                 }
@@ -7769,6 +7975,7 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                             Ok(_) => {
                             },
                             Err(error) => {
+                                let _restored = write_file(caps, manifest_path, original_manifest);
                                 return Err(manifest_error(error.message));
                             },
                         }
@@ -7780,6 +7987,7 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                         return Ok(true);
                     },
                     Err(error) => {
+                        let _restored = write_file(caps, manifest_path, original_manifest);
                         return Err(manifest_error(error.message));
                     },
                 }
@@ -7798,11 +8006,13 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                         match (manifest.write_lock(caps, res, lock_path)) {
                             Ok(_) => {
                             },
-                            Err(_) => {
+                            Err(error) => {
+                                return Err(manifest_error(error.message));
                             },
                         }
                     },
-                    Err(_) => {
+                    Err(error) => {
+                        return Err(manifest_error(error.message));
                     },
                 }
                 var roots: List[Text] = List.new();
@@ -7836,9 +8046,9 @@ fn run_manifest_loaded(caps: Caps, command: Text, mf: manifest.Manifest, manifes
                 },
             }
             if (json_mode) {
-                print(f"{{\n  \"schema\": \"cerulean.lock.v1\",\n  \"ok\": true,\n  \"lockfile\": \"{diag.json_escape(lock_path)}\",\n  \"lockfile_hash\": \"{diag.json_escape(res.lockfile_hash)}\",\n  \"packages\": {manifest_packages_json(res.packages)}\n}}");
+                print(f"{{\n  \"schema\": \"cerulean.lock.v1\",\n  \"ok\": true,\n  \"lockfile\": \"{diag.json_escape(lock_path)}\",\n  \"lockfile_hash\": \"{diag.json_escape(res.lock_hash)}\",\n  \"packages\": {manifest_packages_json(res.packages)}\n}}");
             } else {
-                print(f"wrote {lock_path} ({res.lockfile_hash})");
+                print(f"wrote {lock_path} ({res.lock_hash})");
             }
             return Ok(true);
         },
@@ -7955,7 +8165,31 @@ fn inv_sorted(items: List[Text]) -> List[Text] {
     return out;
 }
 
+fn safe_reported_path(file: Text, root: Text) -> Text {
+    let rel = display_relative(file, root);
+    if (!rel.starts_with("/")) {
+        return rel;
+    }
+    let src_at = find_sub(rel, "/src/", 0);
+    if (src_at < rel.len()) {
+        return slice_text_main(rel, src_at + 1, rel.len());
+    }
+    var slash: usize = 0;
+    var i: usize = 0;
+    while (i < rel.len()) {
+        if ((rel.bytes().get(i) ?? 0) == 47) {
+            slash = i;
+        }
+        i += 1;
+    }
+    if (slash + 1 < rel.len()) {
+        return slice_text_main(rel, slash + 1, rel.len());
+    }
+    return rel;
+}
+
 fn build_inventory_fragment(prog: ast.Program) -> Text {
+    let inv_root = source_root_text(prog.entry);
     let idx = index.build(prog);
     let caps_rows = check.caps_map(prog, idx);
     var sorted_rows: List[check.CapsEntry] = List.new();
@@ -7990,7 +8224,7 @@ fn build_inventory_fragment(prog: ast.Program) -> Text {
         if (ui > 0) {
             unsafe_text = f"{unsafe_text},";
         }
-        unsafe_text = f"{unsafe_text} {{\"function\": \"{diag.json_escape(site.function)}\", \"reason\": \"{diag.json_escape(site.reason)}\", \"file\": \"{diag.json_escape(site.file)}\", \"start\": {site.start}, \"end\": {site.end}}}";
+        unsafe_text = f"{unsafe_text} {{\"function\": \"{diag.json_escape(site.function)}\", \"reason\": \"{diag.json_escape(site.reason)}\", \"file\": \"{diag.json_escape(safe_reported_path(site.file, inv_root))}\", \"start\": {site.start}, \"end\": {site.end}}}";
         ui += 1;
     }
     unsafe_text = f"{unsafe_text}]";
@@ -8104,7 +8338,7 @@ fn build_inventory_fragment(prog: ast.Program) -> Text {
     let sorted_deny = inv_sorted(deny_names);
     var asm_site_items: List[Text] = List.new();
     for (asite in check.audit_asm(prog)) {
-        asm_site_items.push(f"{{\"function\": \"{diag.json_escape(asite.function)}\", \"template\": \"{diag.json_escape(asite.template)}\", \"operands\": \"{diag.json_escape(asite.operands)}\", \"file\": \"{diag.json_escape(asite.file)}\", \"start\": {asite.start}, \"end\": {asite.end}}}");
+        asm_site_items.push(f"{{\"function\": \"{diag.json_escape(asite.function)}\", \"template\": \"{diag.json_escape(asite.template)}\", \"operands\": \"{diag.json_escape(asite.operands)}\", \"file\": \"{diag.json_escape(safe_reported_path(asite.file, inv_root))}\", \"start\": {asite.start}, \"end\": {asite.end}}}");
     }
     return f",\n  \"capabilities\": {caps_text},\n  \"unsafe\": {unsafe_text},\n  \"foreign\": [{join_text(foreign_items, ", ")}],\n  \"intrinsics\": [{join_text(intrinsic_items, ", ")}],\n  \"asm\": [{join_text(asm_site_items, ", ")}],\n  \"libraries\": {agent_strings(sorted_libs)},\n  \"policy_deny\": {agent_strings(sorted_deny)}";
 }
@@ -8144,7 +8378,24 @@ fn build_manifest_text(prog: ast.Program, backend: Text, out: Text, executable_h
     return f"{{\n  \"schema\": \"cerulean.build.v1\",\n  \"backend\": \"{diag.json_escape(backend)}\",\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"target\": \"{diag.json_escape(prog.target)}\",\n  \"runtime_profile\": \"{diag.json_escape(prog.runtime_profile)}\",\n  \"fast_math\": {fast}{inventory},\n  \"package\": {package_json},\n  \"manifest_hash\": {manifest_hash_json},\n  \"lockfile_hash\": {lock_hash_json},\n  \"executable\": \"{diag.json_escape(certificate_output_path(out))}\",\n  \"executable_hash\": \"{diag.json_escape(executable_hash)}\",\n  \"artifact_hash\": \"{diag.json_escape(executable_hash)}\"{ir_field},\n  \"reproducible\": {repro}\n}}\n";
 }
 
-fn write_wasm_manifest(caps: Caps, prog: ast.Program, out: Text, wasm: wasmgen.WasmOutput, reproducible: bool) {
+fn hash_output_file(caps: Caps, out: Text) -> Result[Text, ParseError] {
+    let digest = match (caps.proc.run("sha256sum", [out])) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(io_error(f"cannot hash artifact `{out}`: {error.message}"));
+        },
+    };
+    if (digest.status != 0) {
+        return Err(io_error(f"cannot hash artifact `{out}`: {digest.stderr}"));
+    }
+    let first = text.trim(digest.stdout.split(" ").get(0) ?? "");
+    if (first.len() != 64) {
+        return Err(io_error(f"cannot hash artifact `{out}`: malformed digest"));
+    }
+    return Ok(f"sha256:{first}");
+}
+
+fn write_wasm_manifest(caps: Caps, prog: ast.Program, out: Text, wasm: wasmgen.WasmOutput, reproducible: bool) -> Result[(), ParseError] {
     let package_json = if (prog.package_name != "") { f"{{\"name\": \"{diag.json_escape(prog.package_name)}\", \"version\": \"{diag.json_escape(prog.package_version)}\"}}" } else { "null" };
     let manifest_hash_json = if (prog.manifest_hash != "") { f"\"{diag.json_escape(prog.manifest_hash)}\"" } else { "null" };
     let lock_hash_json = if (prog.lockfile_hash != "") { f"\"{diag.json_escape(prog.lockfile_hash)}\"" } else { "null" };
@@ -8162,24 +8413,12 @@ fn write_wasm_manifest(caps: Caps, prog: ast.Program, out: Text, wasm: wasmgen.W
     }
     exports_text = f"{exports_text}]";
     let doc = f"{{\n  \"schema\": \"cerulean.build.v1\",\n  \"backend\": \"wasm\",\n  \"toolchain\": \"cerulean-self 0.1.0\",\n  \"target\": \"wasm32-unknown-unknown\",\n  \"runtime_profile\": \"{diag.json_escape(prog.runtime_profile)}\",\n  \"fast_math\": {fast}{inventory},\n  \"package\": {package_json},\n  \"manifest_hash\": {manifest_hash_json},\n  \"lockfile_hash\": {lock_hash_json},\n  \"executable\": \"{diag.json_escape(certificate_output_path(out))}\",\n  \"artifact_hash\": \"{diag.json_escape(wasm.artifact_hash)}\",\n  \"wasm_hash\": \"{diag.json_escape(wasm.artifact_hash)}\",\n  \"wasm_bytes\": {wasm.wasm_bytes},\n  \"exports\": {exports_text},\n  \"imports\": {agent_strings(wasm.imports)},\n  \"reproducible\": {repro}\n}}\n";
-    match (caps.fs.write_text(f"{out}.manifest.json", doc)) {
-        Ok(_) => {
-        },
-        Err(_error) => {
-            eprint(f"ceru-self: cannot write build manifest for {out}");
-        },
-    }
+    return write_file(caps, f"{out}.manifest.json", doc);
 }
 
-fn write_build_manifest(caps: Caps, prog: ast.Program, out: Text, backend: Text, executable_hash: Text, ir_hash: Text, reproducible: bool) {
+fn write_build_manifest(caps: Caps, prog: ast.Program, out: Text, backend: Text, executable_hash: Text, ir_hash: Text, reproducible: bool) -> Result[(), ParseError] {
     let doc = build_manifest_text(prog, backend, out, executable_hash, ir_hash, reproducible);
-    match (caps.fs.write_text(f"{out}.manifest.json", doc)) {
-        Ok(_) => {
-        },
-        Err(_error) => {
-            eprint(f"ceru-self: cannot write build manifest for {out}");
-        },
-    }
+    return write_file(caps, f"{out}.manifest.json", doc);
 }
 
 fn doc_comment_before(source: Text, line: usize) -> Text {
@@ -8744,34 +8983,7 @@ fn context_select_task(prog: ast.Program, task: Text) -> Text {
             }
         }
     }
-    if (best_key != "") {
-        return best_key;
-    }
-    var fallback_key = "";
-    for (mod in prog.modules) {
-        for (decl in mod.fns) {
-            if (!decl.is_foreign && decl.name != "main" && decl.pub_visibility) {
-                let key = f"{mod.name}.{decl.name}";
-                if (fallback_key == "" || key < fallback_key) {
-                    fallback_key = key;
-                }
-            }
-        }
-    }
-    if (fallback_key != "") {
-        return fallback_key;
-    }
-    for (mod in prog.modules) {
-        for (decl in mod.fns) {
-            if (!decl.is_foreign && decl.name != "main") {
-                let key = f"{mod.name}.{decl.name}";
-                if (fallback_key == "" || key < fallback_key) {
-                    fallback_key = key;
-                }
-            }
-        }
-    }
-    return fallback_key;
+    return best_key;
 }
 
 fn main(caps: Caps) -> Result[(), ParseError] {
@@ -8915,10 +9127,18 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             }
             if (flag == "--budget") {
                 let budget_raw = flag_value(args, ctx_i + 1, "0");
+                if (!valid_decimal_u64_main(budget_raw)) {
+                    eprint("ceru-self: --budget requires a non-negative integer");
+                    return Err(io_error("invalid --budget value"));
+                }
                 budget = match (text.parse_i64(budget_raw)) {
                     Ok(value) => value,
-                    Err(_) => 0,
+                    Err(_) => -1,
                 };
+                if (budget < 0) {
+                    eprint("ceru-self: --budget is out of range");
+                    return Err(io_error("invalid --budget value"));
+                }
                 ctx_i += 2;
                 continue;
             }
@@ -9023,8 +9243,9 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 continue;
             }
             for (tdecl in mod.tests) {
-                if (tdecl.name.contains(target.name) && !list_has_text(selected, tdecl.name)) {
-                    selected.push(tdecl.name);
+                let key = f"{mod.name}::test::{tdecl.name}";
+                if (tdecl.name.contains(target.name) && !list_has_text(selected, key)) {
+                    selected.push(key);
                 }
             }
         }
@@ -9032,8 +9253,9 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             for (mod in prog.modules) {
                 for (tdecl in mod.tests) {
                     let refs = check.test_path_names(tdecl);
-                    if (list_has_text(refs, target.name) && !list_has_text(selected, tdecl.name)) {
-                        selected.push(tdecl.name);
+                    let key = f"{mod.name}::test::{tdecl.name}";
+                    if (list_has_text(refs, target.name) && !list_has_text(selected, key)) {
+                        selected.push(key);
                     }
                 }
             }
@@ -9042,8 +9264,8 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         var test_hashes: List[Text] = List.new();
         for (mod in prog.modules) {
             for (tdecl in mod.tests) {
-                if (list_has_text(selected, tdecl.name)) {
-                    let key = f"{mod.name}::test::{tdecl.name}";
+                let key = f"{mod.name}::test::{tdecl.name}";
+                if (list_has_text(selected, key)) {
                     if (!list_has_text(test_keys, key)) {
                         test_keys.push(key);
                         test_hashes.push(test_hash_text(prog, mod, tdecl));
@@ -9053,8 +9275,8 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         let span_start = span_start_with_pub(target_mod, target);
         let item_source = slice_text_main(source, span_start, target.end);
-        let packet_source_hash = f"sha256:{sha256.sha256_text(source)}";
         let item_hash = f"sha256:{sha256.sha256_text(item_source)}";
+        let packet_source_hash = item_hash.clone();
         let program_digest = program_hash(prog);
         var param_types: List[Text] = List.new();
         for (param in target.params) {
@@ -9199,12 +9421,46 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         var ctx = diag.new_ctx();
         let prog = driver.load(caps, entry, "stdlib", inout ctx);
         if (ctx.failed) {
+            if (want_json) {
+                var ids: List[Text] = List.new();
+                var ivs: List[jsonval.Value] = List.new();
+                ids.push("artifact_hash"); ivs.push(jsonval.null_value());
+                ids.push("diagnostics"); ivs.push(diagnostics_json_value(ctx, source_root_text(entry)));
+                ids.push("ok"); ivs.push(jsonval.bool_value(false));
+                ids.push("program_hash"); ivs.push(jsonval.null_value());
+                ids.push("schema"); ivs.push(jsonval.str_value("cerulean.identity.v1"));
+                ids.push("symbols"); ivs.push(jsonval.obj(List.new(), List.new()));
+                ids.push("target"); ivs.push(jsonval.str_value(prog.target));
+                ids.push("toolchain"); ivs.push(jsonval.str_value("cerulean 0.1.0"));
+                print(jsonval.pretty(jsonval.obj(ids, ivs), 0));
+                unsafe "explicit exit status" {
+                    sys.ceru_exit(1);
+                }
+                return Ok(());
+            }
             eprint(diag.render(ctx));
             return Err(io_error("identity analysis failed"));
         }
         let symbols = index.build(prog);
         check.program(prog, symbols, inout ctx);
         if (ctx.failed) {
+            if (want_json) {
+                var ids: List[Text] = List.new();
+                var ivs: List[jsonval.Value] = List.new();
+                ids.push("artifact_hash"); ivs.push(jsonval.null_value());
+                ids.push("diagnostics"); ivs.push(diagnostics_json_value(ctx, source_root_text(entry)));
+                ids.push("ok"); ivs.push(jsonval.bool_value(false));
+                ids.push("program_hash"); ivs.push(jsonval.null_value());
+                ids.push("schema"); ivs.push(jsonval.str_value("cerulean.identity.v1"));
+                ids.push("symbols"); ivs.push(jsonval.obj(List.new(), List.new()));
+                ids.push("target"); ivs.push(jsonval.str_value(prog.target));
+                ids.push("toolchain"); ivs.push(jsonval.str_value("cerulean 0.1.0"));
+                print(jsonval.pretty(jsonval.obj(ids, ivs), 0));
+                unsafe "explicit exit status" {
+                    sys.ceru_exit(1);
+                }
+                return Ok(());
+            }
             eprint(diag.render(ctx));
             return Err(io_error("identity analysis failed"));
         }
@@ -9823,6 +10079,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         var want_json = false;
         var dry_run = false;
         var all_fixes = false;
+        var safe_fixes = false;
         var paths: List[Text] = List.new();
         var fix_i: usize = 1;
         while (fix_i < args.len()) {
@@ -9843,6 +10100,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 continue;
             }
             if (flag == "--safe") {
+                safe_fixes = true;
                 fix_i += 1;
                 continue;
             }
@@ -9863,7 +10121,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             let symbols = index.build(prog);
             check.program(prog, symbols, inout ctx);
         }
-        let selected = fixable_diags(ctx);
+        let candidates = fixable_diags(ctx);
+        var selected: List[diag.Diag] = List.new();
+        for (item in candidates) {
+            if (all_fixes || (!safe_fixes && fix_is_safe(item)) || (safe_fixes && fix_is_safe(item))) {
+                selected.push(item);
+            }
+        }
         if (dry_run || selected.is_empty()) {
             if (want_json || dry_run) {
                 print(render_fix_dry(selected));
@@ -9877,6 +10141,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 files.push(item.file);
             }
         }
+        var applied_ok = true;
         for (file in files) {
             var bucket: List[diag.Diag] = List.new();
             for (item in selected) {
@@ -9884,7 +10149,16 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                     bucket.push(item);
                 }
             }
-            let _ok = apply_file_fixes(caps, file, bucket);
+            if (!apply_file_fixes(caps, file, bucket)) {
+                applied_ok = false;
+            }
+        }
+        if (!applied_ok) {
+            eprint("ceru-self: one or more fix writes failed");
+            unsafe "explicit exit status" {
+                sys.ceru_exit(1);
+            }
+            return Ok(());
         }
         print(render_fix_applied(selected));
         return Ok(());
@@ -9954,7 +10228,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         let entry = paths.get(0) ?? ".";
         var ctx = diag.new_ctx();
-        let prog = driver.load_config(caps, entry, "stdlib", audit_manifest, audit_runtime, audit_target, "", false, inout ctx);
+        var prog = driver.load_config(caps, entry, "stdlib", audit_manifest, audit_runtime, audit_target, "", false, inout ctx);
         if (prog.policy_deny != "") {
             for (part in prog.policy_deny.split(",")) {
                 let item = text.trim(part);
@@ -9965,6 +10239,9 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         if (prog.require_least_authority) {
             least = true;
+        }
+        if (least) {
+            prog.require_least_authority = true;
         }
         if (ctx.failed) {
             if (want_json) {
@@ -10236,8 +10513,14 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     var entries: List[Text] = List.new();
     var out = "build/bootstrap/program";
     var out_set = false;
-    var stdlib = "stdlib";
-    var runtime = "runtime";
+    var stdlib = match (caps.env.get("CERULEAN_STDLIB")) {
+        Some(value) => value,
+        None => "stdlib",
+    };
+    var runtime = match (caps.env.get("CERULEAN_RUNTIME")) {
+        Some(value) => value,
+        None => "runtime",
+    };
     var cc = "cc";
     var backend = "llvm";
     var backend_set = false;
@@ -10331,7 +10614,12 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             continue;
         }
         if (flag == "--seed") {
-            seed = flag_value(args, i + 1, seed);
+            let seed_value = flag_value(args, i + 1, "");
+            if (!valid_decimal_u64_main(seed_value)) {
+                eprint("ceru-self: --seed requires a non-negative unsigned integer");
+                return Err(io_error("invalid --seed value"));
+            }
+            seed = seed_value;
             i += 2;
             continue;
         }
@@ -10355,7 +10643,12 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             continue;
         }
         if (flag == "--budget") {
-            slice_budget = flag_value(args, i + 1, slice_budget);
+            let budget_value = flag_value(args, i + 1, "");
+            if (!valid_decimal_u64_main(budget_value)) {
+                eprint("ceru-self: --budget requires a non-negative integer");
+                return Err(io_error("invalid --budget value"));
+            }
+            slice_budget = budget_value;
             i += 2;
             continue;
         }
@@ -10427,6 +10720,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         if (flag == "--max-errors") {
             let limit_text = flag_value(args, i + 1, "");
+            if (!valid_decimal_u64_main(limit_text)) {
+                eprint("ceru-self: --max-errors requires a non-negative integer");
+                return Err(io_error("invalid --max-errors value"));
+            }
             let parsed_limit = text_usize_main(limit_text);
             if (limit_text == "0") {
                 max_errors = 0;
@@ -10511,6 +10808,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
     }
     if (command == "restore") {
         let cp_id = entries.get(0) ?? "";
+        if (!valid_checkpoint_id(cp_id)) {
+            eprint("invalid checkpoint id");
+            unsafe "explicit exit status" {
+                sys.ceru_exit(1);
+            }
+            return Ok(());
+        }
         let cp_path = f".ceru/checkpoints/{cp_id}.json";
         let record = match (caps.fs.read_text(cp_path)) {
             Ok(value) => value,
@@ -10522,64 +10826,26 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 return Ok(());
             },
         };
-        let files_pos = find_sub(record, "\"files\": {", 0);
-        var pos = files_pos;
-        if (files_pos >= record.len()) {
-            eprint(f"malformed checkpoint `{cp_id}`");
+        let record_value = match (jsonval.parse(record)) {
+            Ok(value) => value,
+            Err(_error) => {
+                eprint(f"malformed checkpoint `{cp_id}`");
+                unsafe "explicit exit status" {
+                    sys.ceru_exit(1);
+                }
+                return Ok(());
+            },
+        };
+        let parsed = checkpoint_parse_record(record_value, cp_id);
+        if (parsed.error != "") {
+            eprint(f"invalid checkpoint `{cp_id}`: {parsed.error}");
             unsafe "explicit exit status" {
                 sys.ceru_exit(1);
             }
             return Ok(());
         }
-        pos = files_pos + "\"files\": {".len();
-        var names: List[Text] = List.new();
-        var contents: List[Text] = List.new();
-        while (pos < record.len()) {
-            while (pos < record.len()) {
-                let probe = record.bytes().get(pos) ?? 0;
-                if (probe == 32 || probe == 10 || probe == 13 || probe == 9 || probe == 44) {
-                    pos += 1;
-                    continue;
-                }
-                break;
-            }
-            if (pos >= record.len() || (record.bytes().get(pos) ?? 0) == 125) {
-                break;
-            }
-            let file_name = json_string_at(record, inout pos);
-            while (pos < record.len()) {
-                let probe = record.bytes().get(pos) ?? 0;
-                if (probe == 32 || probe == 10 || probe == 13 || probe == 9) {
-                    pos += 1;
-                    continue;
-                }
-                break;
-            }
-            if (pos < record.len() && (record.bytes().get(pos) ?? 0) == 58) {
-                pos += 1;
-            }
-            while (pos < record.len()) {
-                let probe = record.bytes().get(pos) ?? 0;
-                if (probe == 32 || probe == 10 || probe == 13 || probe == 9) {
-                    pos += 1;
-                    continue;
-                }
-                break;
-            }
-            let content = json_string_at(record, inout pos);
-            names.push(file_name);
-            contents.push(content);
-            var scan = pos;
-            while (scan < record.len()) {
-                let probe = record.bytes().get(scan) ?? 0;
-                if (probe == 32 || probe == 10 || probe == 13 || probe == 9 || probe == 44) {
-                    scan += 1;
-                    continue;
-                }
-                break;
-            }
-            pos = scan;
-        }
+        let names = parsed.names;
+        let contents = parsed.contents;
         var dirty: List[Text] = List.new();
         var i: usize = 0;
         while (i < names.len()) {
@@ -10647,7 +10913,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         let entry = entries.get(0) ?? ".";
         let root = source_root_text(entry);
         var ctx = diag.new_ctx();
-        let prog = driver.load(caps, entry, stdlib, inout ctx);
+        var prog = driver.load_config(caps, entry, stdlib, manifest_flag, effective_runtime, target_flag, feature_flags, fast_math, inout ctx);
+        if (least_authority) {
+            prog.require_least_authority = true;
+        }
         var first_file = display_relative(slice_first_module_path(prog), root);
         if (first_file == "") {
             first_file = display_relative(entry, root);
@@ -10858,7 +11127,16 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 return Ok(());
             }
         }
-        let stage = patch_stage(caps, prog, root, parsed, stdlib);
+        var patch_deny = deny.clone();
+        if (sandbox_mode) {
+            let sandbox_deny = "fs,net,proc,env,clock,rng,spawn,args,stdin,gpu,foreign,unsafe";
+            if (patch_deny == "") {
+                patch_deny = sandbox_deny;
+            } else {
+                patch_deny = f"{patch_deny},{sandbox_deny}";
+            }
+        }
+        let stage = patch_stage(caps, prog, root, parsed, stdlib, patch_deny);
         if (!stage.fmt_ok) {
             var rel_text = "";
             for (edit in parsed.edits) {
@@ -10908,9 +11186,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         var tests_value = jsonval.arr(List.new());
         if (patch_apply) {
             var tctx = diag.new_ctx();
-            match (build_tests(caps, stage.program, runtime, cc, "build/bootstrap/patch-tests", false, inout tctx)) {
+            let patch_tests_out = f"build/bootstrap/patch-tests-{unique_nonce(caps)}";
+            match (build_tests(caps, stage.program, runtime, cc, patch_tests_out, false, inout tctx)) {
                 Ok(_) => {
-                    match (caps.proc.run("build/bootstrap/patch-tests", [])) {
+                    match (caps.proc.run(patch_tests_out, [seed])) {
                         Ok(test_run) => {
                             tests_ok = test_run.status == 0;
                         },
@@ -11050,8 +11329,24 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 var ai: usize = 0;
                 while (ai < original_rels.len()) {
                     let rel = original_rels.get(ai) ?? "";
-                    let patched = patch_apply_edits(original_texts.get(ai) ?? "", patch_file_edits(parsed, rel));
+                    let expected_original = original_texts.get(ai) ?? "";
                     let full = patch_full_path(root, rel);
+                    var current_ok = false;
+                    match (caps.fs.read_text(full)) {
+                        Ok(current) => {
+                            if (current == expected_original) {
+                                current_ok = true;
+                            }
+                        },
+                        Err(_error) => {
+                        },
+                    }
+                    if (!current_ok) {
+                        write_error = f"`{rel}` changed after the patch was checked; re-read the base and rebuild the patch";
+                        exit_code = 2;
+                        break;
+                    }
+                    let patched = patch_apply_edits(expected_original, patch_file_edits(parsed, rel));
                     if (!patch_write_file_bytes(caps, full, patched)) {
                         write_error = "cannot write the patched tree";
                         exit_code = 2;
@@ -11061,38 +11356,22 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                     ai += 1;
                 }
                 if (write_error != "" && !written.is_empty()) {
-                    var ri: usize = 0;
-                    while (ri < written.len()) {
-                        let rel = written.get(ri) ?? "";
-                        var oi: usize = 0;
-                        while (oi < original_rels.len()) {
-                            if ((original_rels.get(oi) ?? "") == rel) {
-                                let _restored = patch_write_file_bytes(caps, patch_full_path(root, rel), original_texts.get(oi) ?? "");
-                            }
-                            oi += 1;
-                        }
-                        ri += 1;
+                    if (!patch_restore_originals(caps, root, original_rels, original_texts)) {
+                        write_error = f"{write_error}; rollback could not be verified";
+                        exit_code = 2;
                     }
                 }
                 if (write_error == "") {
                     var rctx = diag.new_ctx();
-                    let recheck = driver.load(caps, entry, stdlib, inout rctx);
+                    let recheck = driver.load_config(caps, entry, stdlib, manifest_flag, effective_runtime, target_flag, feature_flags, fast_math, inout rctx);
                     let actual = slice_program_hash(recheck);
-                    if (actual != staged_hash) {
-                        var ri: usize = 0;
-                        while (ri < original_rels.len()) {
-                            let rel = original_rels.get(ri) ?? "";
-                            var oi: usize = 0;
-                            while (oi < original_rels.len()) {
-                                if ((original_rels.get(oi) ?? "") == rel) {
-                                    let _restored = patch_write_file_bytes(caps, patch_full_path(root, rel), original_texts.get(oi) ?? "");
-                                }
-                                oi += 1;
-                            }
-                            ri += 1;
+                    if (rctx.failed || actual != staged_hash) {
+                        if (!patch_restore_originals(caps, root, original_rels, original_texts)) {
+                            write_error = "the applied tree does not match the staged result; rollback could not be verified";
+                        } else {
+                            let actual_text = if (actual == "") { "unreadable" } else { actual };
+                            write_error = f"the applied tree does not match the staged result ({actual_text} != {staged_hash})";
                         }
-                        let actual_text = if (actual == "") { "unreadable" } else { actual };
-                        write_error = f"the applied tree does not match the staged result ({actual_text} != {staged_hash})";
                         exit_code = 2;
                     } else {
                         applied = true;
@@ -11458,12 +11737,28 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             };
             let stored_seed = jsonval.get(stored_record, "seed");
             if (stored_seed.kind == "num") {
+                if (!valid_decimal_u64_main(stored_seed.text)) {
+                    eprint(f"malformed attestation {verify_file}: invalid seed");
+                    unsafe "explicit exit status" {
+                        sys.ceru_exit(2);
+                    }
+                    return Ok(());
+                }
                 seed = stored_seed.text;
             }
         }
         var ctx = diag.new_ctx();
         let prog = driver.load(caps, entry, stdlib, inout ctx);
         if (ctx.failed) {
+            if (json_mode) {
+                let checks = attest_checks(false, false, false, false, false, false, false, false, false);
+                let empty = attest_empty_body(prog, checks, diagnostics_json_value(ctx, root), false, seed);
+                print(jsonval.pretty(empty, 0));
+                unsafe "explicit exit status" {
+                    sys.ceru_exit(1);
+                }
+                return Ok(());
+            }
             eprint(diag.render(ctx));
             return Err(io_error("attestation analysis failed"));
         }
@@ -11482,9 +11777,10 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         let policy_ok = !policy_failed(ctx);
         var tests_ok = true;
         if (!ctx.failed && program_has_tests(prog)) {
-            match (build_tests(caps, prog, runtime, cc, "build/bootstrap/attest-tests", false, inout ctx)) {
+            let attest_tests_out = f"build/bootstrap/attest-tests-{unique_nonce(caps)}";
+            match (build_tests(caps, prog, runtime, cc, attest_tests_out, false, inout ctx)) {
                 Ok(_) => {
-                    match (caps.proc.run("build/bootstrap/attest-tests", [])) {
+                    match (caps.proc.run(attest_tests_out, [seed])) {
                         Ok(test_run) => {
                             tests_ok = test_run.status == 0;
                         },
@@ -11698,46 +11994,55 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             return Ok(());
         }
         var cctx = diag.new_ctx();
-        let cprog = driver.load(caps, entries.get(0) ?? "", stdlib, inout cctx);
+        var cprog = driver.load_config(caps, entries.get(0) ?? "", stdlib, manifest_flag, effective_runtime, target_flag, feature_flags, fast_math, inout cctx);
         if (cctx.failed) {
             eprint(diag.render(cctx));
             return Err(io_error("checkpoint analysis failed"));
         }
+        var entry_i: usize = 1;
+        while (entry_i < entries.len()) {
+            var ectx = diag.new_ctx();
+            let extra = driver.load_config(caps, entries.get(entry_i) ?? "", stdlib, manifest_flag, effective_runtime, target_flag, feature_flags, fast_math, inout ectx);
+            if (ectx.failed) {
+                eprint(diag.render(ectx));
+                return Err(io_error("checkpoint analysis failed"));
+            }
+            for (mod in extra.modules) {
+                var seen = false;
+                for (existing in cprog.modules) {
+                    if (existing.name == mod.name || existing.path == mod.path) {
+                        seen = true;
+                    }
+                }
+                if (!seen) {
+                    cprog.modules.push(mod);
+                }
+            }
+            entry_i += 1;
+        }
         var file_paths: List[Text] = List.new();
         var file_sources: List[Text] = List.new();
         for (mod in cprog.modules) {
-            var at = file_paths.len();
-            var j: usize = 0;
-            while (j < file_paths.len()) {
-                if (mod.path < (file_paths.get(j) ?? mod.path)) {
-                    at = j;
-                    break;
+            let path_error = checkpoint_path_error(mod.path);
+            if (path_error != "") {
+                eprint(f"checkpoint path rejected: {path_error}");
+                return Err(io_error(path_error));
+            }
+            if (!list_has_text(file_paths, mod.path)) {
+                var at = file_paths.len();
+                var j: usize = 0;
+                while (j < file_paths.len()) {
+                    if (mod.path < (file_paths.get(j) ?? mod.path)) {
+                        at = j;
+                        break;
+                    }
+                    j += 1;
                 }
-                j += 1;
+                file_paths.insert(at, mod.path);
+                file_sources.insert(at, mod.source);
             }
-            file_paths.insert(at, mod.path);
-            file_sources.insert(at, mod.source);
         }
-        var blob = Bytes.new();
-        var fi: usize = 0;
-        while (fi < file_paths.len()) {
-            let pb = (file_paths.get(fi) ?? "").bytes();
-            var pi: usize = 0;
-            while (pi < pb.len()) {
-                blob.push(pb.get(pi) ?? 0);
-                pi += 1;
-            }
-            blob.push(0);
-            let cb = (file_sources.get(fi) ?? "").bytes();
-            var ci: usize = 0;
-            while (ci < cb.len()) {
-                blob.push(cb.get(ci) ?? 0);
-                ci += 1;
-            }
-            blob.push(0);
-            fi += 1;
-        }
-        let source_hex = sha256.sha256_bytes(blob);
+        let source_hex = checkpoint_source_hex(file_paths, file_sources);
         let cp_id = slice_text_main(source_hex, 0, 16);
         var file_entries: List[Text] = List.new();
         var fj: usize = 0;
@@ -11870,7 +12175,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 return Err(error);
             },
         }
-        let run_result = match (caps.proc.run(out, [])) {
+        let run_result = match (caps.proc.run(out, [seed])) {
             Ok(value) => value,
             Err(error) => {
                 return Err(io_error(f"cannot run tests: {error.message}"));
@@ -11882,7 +12187,7 @@ fn main(caps: Caps) -> Result[(), ParseError] {
             var props: List[bool] = List.new();
             append_test_names(prog, names, props);
             let tests_json = render_test_results(names, props, run_result.stdout, seed, !tests_ok);
-            let report = verify_report_text(ctx, true, !check_code(ctx, "E000"), !check_code(ctx, "E010"), !check_code(ctx, "E020"), !check_code(ctx, "E030"), !check_code(ctx, "E050"), !check_code(ctx, "E040"), !check_code(ctx, "E080"), tests_ok, tests_json, "");
+            let report = verify_report_text(ctx, true, !check_code(ctx, "E000"), !check_code(ctx, "E010"), !check_code(ctx, "E020"), !check_code(ctx, "E030"), !check_code(ctx, "E050"), !check_code(ctx, "E040"), !check_code(ctx, "E080"), tests_ok, tests_json, "", prog.target);
             print(report);
         } else {
             print_captured(run_result.stdout);
@@ -11946,7 +12251,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 },
             }
         }
-        write_wasm_manifest(caps, prog, wasm_out, wasm, wasm_repro);
+        match (write_wasm_manifest(caps, prog, wasm_out, wasm, wasm_repro)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
         if (command == "run") {
             let harness_path = f"{wasm_out}.run.cjs";
             let harness_text = "const fs = require('fs');\nconst bytes = fs.readFileSync(process.argv[2]);\nlet instance;\nconst text = (p, l) => Buffer.from(new Uint8Array(instance.exports.memory.buffer, p, l)).toString();\nconst imports = { env: {\n  ceru_print: (p, l) => { process.stdout.write(text(p, l) + '\\n'); },\n  ceru_print_i64: (v) => { process.stdout.write(String(v) + '\\n'); },\n  ceru_print_f64: (v) => { process.stdout.write(String(v) + '\\n'); },\n} };\nconst wasmModule = new WebAssembly.Module(bytes);\ninstance = new WebAssembly.Instance(wasmModule, imports);\nif (!instance.exports.main) throw new Error('missing main export');\ninstance.exports.main();\n";
@@ -12024,7 +12335,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                         },
                     }
                 }
-                write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro);
+                match (write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro)) {
+                    Ok(_) => {
+                    },
+                    Err(error) => {
+                        return Err(error);
+                    },
+                }
                 if (!quiet) {
                     print(f"built {out} (machine)");
                 }
@@ -12095,7 +12412,12 @@ fn main(caps: Caps) -> Result[(), ParseError] {
         }
         built_backend = "llvm";
         built_ir_hash = f"sha256:{sha256.sha256_text(generated.ir)}";
-        built_hash = built_ir_hash.clone();
+        built_hash = match (hash_output_file(caps, out)) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(error);
+            },
+        };
         if (repro) {
             let second = llvmgen.generate(caps, prog, runtime, release, inout ctx);
             if (ctx.failed) {
@@ -12107,9 +12429,32 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 eprint("ceru-self: E0801: build is not reproducible (LLVM backend)");
                 return Err(io_error("build is not reproducible"));
             }
+            match (build_llvm_native(caps, cc, out, ir_path, runtime, generated.libs, generated.c_sources, generated.cxx_sources, generated.rust_sources, generated.asm_sources, !link_c)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            let second_artifact = match (hash_output_file(caps, out)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(error);
+                },
+            };
+            if (second_artifact != built_hash) {
+                eprint("ceru-self: E0801: build is not reproducible (LLVM backend artifact)");
+                return Err(io_error("build is not reproducible"));
+            }
             built_repro = true;
         }
-        write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro);
+        match (write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro)) {
+            Ok(_) => {
+            },
+            Err(error) => {
+                return Err(error);
+            },
+        }
         if (!quiet) {
             print(f"built {out} (LLVM)");
         }
@@ -12163,7 +12508,13 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                 }
             }
             built_backend = "c";
-            built_hash = f"sha256:{sha256.sha256_text(source)}";
+            let source_hash = f"sha256:{sha256.sha256_text(source)}";
+            built_hash = match (hash_output_file(caps, out)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(error);
+                },
+            };
             if (repro) {
                 let second_gen = cgen.generate(caps, prog, runtime, inout ctx);
                 if (ctx.failed) {
@@ -12171,13 +12522,46 @@ fn main(caps: Caps) -> Result[(), ParseError] {
                     return Err(io_error("code generation failed"));
                 }
                 let second_hash = f"sha256:{sha256.sha256_text(second_gen.source)}";
-                if (second_hash != built_hash) {
+                if (second_hash != source_hash) {
                     eprint("ceru-self: E0801: build is not reproducible (C backend)");
+                    return Err(io_error("build is not reproducible"));
+                }
+                if (link_c) {
+                    match (build_command(caps, cc, out, cpath, generated.libs, generated.cxx, generated.rust, generated.asm_sources, generated.c_sources)) {
+                        Ok(_) => {
+                        },
+                        Err(error) => {
+                            return Err(error);
+                        },
+                    }
+                } else {
+                    match (build_freestanding_c(caps, cc, out, cpath, runtime)) {
+                        Ok(_) => {
+                        },
+                        Err(error) => {
+                            return Err(error);
+                        },
+                    }
+                }
+                let second_artifact = match (hash_output_file(caps, out)) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Err(error);
+                    },
+                };
+                if (second_artifact != built_hash) {
+                    eprint("ceru-self: E0801: build is not reproducible (C backend artifact)");
                     return Err(io_error("build is not reproducible"));
                 }
                 built_repro = true;
             }
-            write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro);
+            match (write_build_manifest(caps, prog, out, built_backend, built_hash, built_ir_hash, built_repro)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
             if (!quiet) {
                 print(f"built {out}");
             }

@@ -37,22 +37,65 @@ pub fn with_query(base: Url, query: Text) -> Url {
     return Url { scheme: base.scheme, host: base.host, port: base.port, path: base.path, query: query };
 }
 
+fn contains_crlf(value: Text) -> bool {
+    for (byte_value in value.bytes()) {
+        if (byte_value == 13u8 || byte_value == 10u8) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn encode_component(value: Text, allow_slash: bool) -> Text {
+    let hex = "0123456789ABCDEF";
+    var out = Bytes.new();
+    for (byte_value in value.bytes()) {
+        let allowed = (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 48u8 && byte_value <= 57u8) || byte_value == 45u8 || byte_value == 95u8 || byte_value == 46u8 || byte_value == 126u8 || (allow_slash && byte_value == 47u8);
+        if (allowed) {
+            out.push(byte_value);
+        } else {
+            let high = ((byte_value >> 4) & 15u8) as usize;
+            let low = (byte_value & 15u8) as usize;
+            out.push(37u8);
+            out.push(hex.bytes().get(high) ?? 48u8);
+            out.push(hex.bytes().get(low) ?? 48u8);
+        }
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(encoded) => encoded,
+        Err(_) => "",
+    };
+}
+
+fn host_port(host: Text, port: u16) -> Text {
+    if (host.contains(":") && !host.starts_with("[")) {
+        return f"[{host}]:{port}";
+    }
+    return f"{host}:{port}";
+}
+
 pub fn request_line(method: Text, target: Url) -> Text {
+    assert(!contains_crlf(method), "invalid HTTP method");
+    assert(!contains_crlf(target.host), "invalid HTTP host");
     let path = if (target.query == "") {
-        target.path
+        encode_component(target.path, true)
     } else {
-        f"{target.path}?{target.query}"
+        f"{encode_component(target.path, true)}?{encode_component(target.query, false)}"
     };
     return f"{method} {path} HTTP/1.1";
 }
 
 pub fn host_header(target: Url) -> Text {
+    assert(!contains_crlf(target.host), "invalid HTTP host");
     let default_http = target.scheme == "http" && target.port == DEFAULT_HTTP_PORT;
     let default_https = target.scheme == "https" && target.port == DEFAULT_HTTPS_PORT;
     if (default_http || default_https) {
+        if (target.host.contains(":") && !target.host.starts_with("[")) {
+            return f"[{target.host}]";
+        }
         return target.host.clone();
     }
-    return f"{target.host}:{target.port}";
+    return host_port(target.host, target.port);
 }
 
 pub fn request(method: Text, target: Url, headers: [Text], body: Text) -> Text {
@@ -60,10 +103,11 @@ pub fn request(method: Text, target: Url, headers: [Text], body: Text) -> Text {
     lines.push(request_line(method, target));
     lines.push(f"Host: {host_header(target)}");
     for (header in headers) {
+        assert(!contains_crlf(header), "invalid HTTP header");
         lines.push(header);
     }
     if (body != "") {
-        lines.push(f"Content-Length: {body.len()}");
+        lines.push(f"Content-Length: {body.bytes().len()}");
     }
     lines.push("Connection: close");
     lines.push("");
@@ -85,9 +129,10 @@ pub fn status_line(response: Text) -> Text {
 }
 
 pub fn header_value(response: Text, name: Text) -> Option[Text] {
-    let prefix = f"{name}:";
+    let prefix = f"{name.to_lower()}:";
     for (line in response.split("\r\n")) {
-        if (line.len() >= prefix.len() && text.prefix(line, prefix.len()) == prefix) {
+        let lower = line.to_lower();
+        if (lower.len() >= prefix.len() && text.prefix(lower, prefix.len()) == prefix) {
             return Some(text.trim(text.suffix_from(line, prefix.len())));
         }
     }
@@ -95,7 +140,10 @@ pub fn header_value(response: Text, name: Text) -> Option[Text] {
 }
 
 pub fn fetch(net: Net, target: Url) -> Result[Text, NetError] {
-    let address = f"{target.host}:{target.port}";
+    if (target.scheme != "http") {
+        return Err(NetError { message: f"unsupported HTTP scheme `{target.scheme}`; TLS is not available" });
+    }
+    let address = host_port(target.host, target.port);
     let connection = match (net.connect(address)) {
         Ok(value) => value,
         Err(error) => {

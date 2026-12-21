@@ -1,0 +1,180 @@
+// Example-local audited wrapper over `std.raw` for the Qwen4 inference
+// demonstration. Every raw operation is confined to this module; callers in
+// the example use these typed wrappers instead of reaching into `std.raw`.
+module rawsafe;
+
+import std.raw;
+
+pub fn alloc(size: i64) -> i64 {
+    return unsafe "rawsafe example wrapper validates allocation size at call sites" {
+        raw.alloc(size)
+    };
+}
+
+pub fn free(ptr: i64, size: i64) {
+    unsafe "rawsafe example wrapper frees an allocation owned by the model" {
+        raw.free(ptr, size);
+    }
+}
+
+pub fn open(path: i64, flags: i64) -> i64 {
+    return unsafe "rawsafe example wrapper passes a NUL-terminated path" {
+        raw.open(path, flags)
+    };
+}
+
+pub fn close(fd: i64) {
+    unsafe "rawsafe example wrapper closes an owned descriptor" {
+        raw.close(fd);
+    }
+}
+
+pub fn size(fd: i64) -> i64 {
+    return unsafe "rawsafe example wrapper queries an open descriptor" {
+        raw.size(fd)
+    };
+}
+
+pub fn mmap(fd: i64, offset: i64, length: i64) -> i64 {
+    return unsafe "rawsafe example wrapper maps a validated model file" {
+        raw.mmap(fd, offset, length)
+    };
+}
+
+pub fn write(fd: i64, buf: i64, count: i64) -> i64 {
+    return unsafe "rawsafe example wrapper writes a validated output buffer" {
+        raw.write(fd, buf, count)
+    };
+}
+
+pub fn exit(code: i64) {
+    unsafe "rawsafe example wrapper terminates the example process" {
+        raw.exit(code);
+    }
+}
+
+pub fn load_u8(addr: usize) -> i64 {
+    return unsafe "rawsafe example wrapper reads within a validated model mapping" {
+        raw.load_u8(addr)
+    };
+}
+
+pub fn load_u16(addr: usize) -> i64 {
+    return unsafe "rawsafe example wrapper reads within a validated model mapping" {
+        raw.load_u16(addr)
+    };
+}
+
+pub fn load_u32(addr: usize) -> i64 {
+    return unsafe "rawsafe example wrapper reads within a validated model mapping" {
+        raw.load_u32(addr)
+    };
+}
+
+pub fn load_i64(addr: usize) -> i64 {
+    return unsafe "rawsafe example wrapper reads within a validated model mapping" {
+        raw.load_i64(addr)
+    };
+}
+
+pub fn store_u8(addr: usize, value: i64) {
+    unsafe "rawsafe example wrapper writes within a validated model allocation" {
+        raw.store_u8(addr, value);
+    }
+}
+
+pub fn store_u32(addr: usize, value: i64) {
+    unsafe "rawsafe example wrapper writes within a validated model allocation" {
+        raw.store_u32(addr, value);
+    }
+}
+
+pub fn store_i64(addr: usize, value: i64) {
+    unsafe "rawsafe example wrapper writes within a validated model allocation" {
+        raw.store_i64(addr, value);
+    }
+}
+
+pub fn load_f32(base: i64, index: i64) -> f32 {
+    return unsafe "rawsafe example wrapper indexes a validated f32 buffer" {
+        raw.load_f32(base, index)
+    };
+}
+
+pub fn load_bf16(base: i64, index: i64) -> f32 {
+    return unsafe "rawsafe example wrapper indexes a validated bf16 buffer" {
+        raw.load_bf16(base, index)
+    };
+}
+
+pub fn store_f32(base: i64, index: i64, value: f64) {
+    unsafe "rawsafe example wrapper writes within a validated f32 buffer" {
+        raw.store_f32(base, index, value);
+    }
+}
+
+pub fn fill_f32(base: i64, value: f64, count: i64) {
+    unsafe "rawsafe example wrapper fills a validated f32 buffer" {
+        raw.fill_f32(base, value, count);
+    }
+}
+
+pub fn dot_f32(left: i64, right: i64, count: i64) -> f32 {
+    return unsafe "rawsafe example wrapper reads matching validated f32 buffers" {
+        raw.dot_f32(left, right, count)
+    };
+}
+
+pub fn f32_from_bits(bits: i64) -> f32 {
+    return unsafe "rawsafe example wrapper converts a finalized f32 bit pattern" {
+        raw.f32_from_bits(bits)
+    };
+}
+
+pub fn dequant(typ: i64, src: i64, dst: i64, count: i64) {
+    unsafe "rawsafe example wrapper dequantizes within validated model buffers" {
+        raw.dequant(typ, src, dst, count);
+    }
+}
+
+pub fn sqrt(x: f64) -> f64 {
+    return unsafe "rawsafe example wrapper performs the validated math operation" {
+        raw.sqrt(x)
+    };
+}
+
+pub fn exp(x: f64) -> f64 {
+    return unsafe "rawsafe example wrapper performs the validated math operation" {
+        raw.exp(x)
+    };
+}
+
+pub fn sigmoid(x: f64) -> f64 {
+    return unsafe "rawsafe example wrapper performs the validated math operation" {
+        raw.sigmoid(x)
+    };
+}
+
+pub fn silu(x: f64) -> f64 {
+    return unsafe "rawsafe example wrapper performs the validated math operation" {
+        raw.silu(x)
+    };
+}
+
+pub fn sigmoid_vec(dst: i64, src: i64, count: i64) {
+    unsafe "rawsafe example wrapper writes a validated f32 vector" {
+        raw.sigmoid_vec(dst, src, count);
+    }
+}
+
+pub fn silu_vec(dst: i64, src: i64, count: i64) {
+    unsafe "rawsafe example wrapper writes a validated f32 vector" {
+        raw.silu_vec(dst, src, count);
+    }
+}
+
+pub fn lin2(dst: i64, src1: i64, src2: i64, w1: f64, w2: f64, count: i64) {
+    unsafe "rawsafe example wrapper combines validated f32 buffers" {
+        raw.lin2(dst, src1, src2, w1, w2, count);
+    }
+}

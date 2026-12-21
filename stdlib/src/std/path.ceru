@@ -2,6 +2,20 @@ module std.path;
 
 import std.text;
 
+fn path_slice(value: Text, start: usize, end: usize) -> Text {
+    let bytes = value.bytes();
+    var out = Bytes.new();
+    var i = start;
+    while (i < end && i < bytes.len()) {
+        out.push(bytes.get(i) ?? 0);
+        i += 1;
+    }
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+}
+
 pub fn join(base: Text, child: Text) -> Text {
     if (base.is_empty()) {
         return child.clone();
@@ -19,63 +33,88 @@ pub fn join(base: Text, child: Text) -> Text {
 }
 
 pub fn basename(path: Text) -> Text {
-    let parts = path.split("/");
-    if (parts.is_empty()) {
+    if (path == "") {
         return "";
     }
-    return parts.get(parts.len() - 1) ?? "";
+    let bytes = path.bytes();
+    var end = bytes.len();
+    while (end > 0 && (bytes.get(end - 1) ?? 0) == 47) {
+        end -= 1;
+    }
+    if (end == 0) {
+        return "/";
+    }
+    var start = end;
+    while (start > 0 && (bytes.get(start - 1) ?? 0) != 47) {
+        start -= 1;
+    }
+    return path_slice(path, start, end);
 }
 
 pub fn dirname(path: Text) -> Text {
-    if (!path.contains("/")) {
+    if (path == "") {
         return ".";
     }
-    let absolute = path.starts_with("/");
-    let parts = path.split("/");
-    if (parts.is_empty()) {
-        return ".";
+    let bytes = path.bytes();
+    var end = bytes.len();
+    while (end > 0 && (bytes.get(end - 1) ?? 0) == 47) {
+        end -= 1;
     }
-    var out: List[Text] = List.new();
+    if (end == 0) {
+        return "/";
+    }
+    var slash: i64 = -1;
     var i: usize = 0;
-    while (i + 1 < parts.len()) {
-        let part = parts.get(i) ?? "";
-        if (!part.is_empty()) {
-            out.push(part);
+    while (i < end) {
+        if ((bytes.get(i) ?? 0) == 47) {
+            slash = i as? i64 ?? -1;
         }
         i += 1;
     }
-    if (out.is_empty()) {
+    if (slash < 0) {
+        return ".";
+    }
+    let at = slash as? usize ?? 0;
+    if (at == 0) {
         return "/";
     }
-    let joined = text.join_list(out, "/");
-    if (absolute) {
-        return f"/{joined}";
+    return path_slice(path, 0, at);
+}
+
+fn last_dot_index(name: Text) -> i64 {
+    let bytes = name.bytes();
+    var dot: i64 = -1;
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        if ((bytes.get(i) ?? 0) == 46) {
+            dot = i as? i64 ?? -1;
+        }
+        i += 1;
     }
-    return joined;
+    return dot;
 }
 
 pub fn extension(path: Text) -> Text {
     let name = basename(path);
-    let parts = name.split(".");
-    if (parts.len() <= 1) {
+    let dot = last_dot_index(name);
+    if (dot <= 0) {
         return "";
     }
-    return parts.get(parts.len() - 1) ?? "";
+    let at = dot as? usize ?? 0;
+    if (at + 1 >= name.len()) {
+        return "";
+    }
+    return path_slice(name, at + 1, name.len());
 }
 
 pub fn stem(path: Text) -> Text {
     let name = basename(path);
-    let parts = name.split(".");
-    if (parts.len() <= 1) {
+    let dot = last_dot_index(name);
+    if (dot <= 0) {
         return name;
     }
-    var out: List[Text] = List.new();
-    var i: usize = 0;
-    while (i + 1 < parts.len()) {
-        out.push(parts.get(i) ?? "");
-        i += 1;
-    }
-    return text.join_list(out, ".");
+    let at = dot as? usize ?? 0;
+    return path_slice(name, 0, at);
 }
 
 pub fn normalize_separators(path: Text) -> Text {

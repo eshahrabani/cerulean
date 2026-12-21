@@ -247,8 +247,7 @@ fn detect_format(data: Bytes) -> Text {
     return "";
 }
 
-pub fn load_text(path: Text, content: Text, width: u32, height: u32, headless: bool) -> Result[Media, MediaError] {
-    let data = content.bytes();
+pub fn load_bytes(path: Text, data: Bytes, width: u32, height: u32, headless: bool) -> Result[Media, MediaError] {
     let format = detect_format(data);
     if (format == "") {
         return Err(MediaError { message: "unsupported media format" });
@@ -275,9 +274,13 @@ pub fn load_text(path: Text, content: Text, width: u32, height: u32, headless: b
     return Ok(Media { path: path, format: format, duration_ms: total_duration, position_ms: 0, width: actual_width, height: actual_height, state: STATE_STOPPED, volume: 100, headless: headless, video: video, has_frame: false });
 }
 
+pub fn load_text(path: Text, content: Text, width: u32, height: u32, headless: bool) -> Result[Media, MediaError] {
+    return load_bytes(path, content.bytes(), width, height, headless);
+}
+
 pub fn load(fs: Fs, path: Text, width: u32, height: u32, headless: bool) -> Result[Media, MediaError] {
-    return match (fs.read_text(path)) {
-        Ok(content) => load_text(path, content, width, height, headless),
+    return match (fs.read_bytes(path)) {
+        Ok(content) => load_bytes(path, content, width, height, headless),
         Err(error) => Err(MediaError { message: error.message }),
     };
 }

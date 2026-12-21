@@ -4,8 +4,8 @@
    - ASCII identifiers: [A-Za-z_][A-Za-z0-9_]*
    - Whitespace and comments are skipped between tokens.
    - Newline is whitespace. There is no ASI and no indentation sensitivity.
-   - `ident`, `int`, `float`, `string`, `char`, `raw-string`, `f-string`,
-     and `raw-code` are lexical tokens.
+   - `ident`, `int`, `float`, `string`, `bytes`, `char`, `raw-string`,
+     `f-string`, and `raw-code` are lexical tokens.
    - `raw-string` is `r"..."` with no escapes; it may span lines and ends at
      the first following `"`. CRLF and lone CR inside it normalize to LF.
    - Ordinary `"..."` and `f"..."` strings are single-line.
@@ -56,9 +56,9 @@ attr-value       = string | int | ident | "true" | "false" ;
 (* Functions and contracts                                          *)
 (* ---------------------------------------------------------------- *)
 
-fn-decl          = [ "async" ], [ "unsafe" ], "fn", ident,
+fn-decl          = { attribute }, [ "async" ], [ "unsafe" ], "fn", ident,
                    [ type-params ], "(", [ params ], ")",
-                   "->", type, { contract }, block ;
+                   [ "->", type ], { contract }, block ;
 
 fn-sig           = "fn", ident, [ type-params ], "(", [ params ], ")",
                    "->", type, { contract }, ";" ;
@@ -74,8 +74,9 @@ param-list       = param, { ",", param }, [ "," ] ;
 receiver         = [ "inout" | "take" ], "self" ;
 param            = ident, ":", [ "inout" | "take" ], type ;
 
-contract         = "requires", expr
-                 | "ensures", expr ;
+contract         = "requires", contract-expr
+                 | "ensures", contract-expr ;
+contract-expr    = expr, [ "implies", contract-expr ] ;
 
 (* ---------------------------------------------------------------- *)
 (* Structs, enums, interfaces, impls                                *)
@@ -95,10 +96,10 @@ variant-fields   = "{" , { field }, "}"
                  | "(", [ types ], ")" ;
 
 interface-decl   = "interface", ident, [ type-params ], "{",
-                   { fn-sig }, "}" ;
+                   { { attribute }, fn-sig }, "}" ;
 
 impl-decl        = "impl", type, [ "for", type ], "{",
-                   { [ "pub" ], fn-decl }, "}" ;
+                   { { attribute }, [ "pub" ], fn-decl }, "}" ;
 
 type-alias       = "type", ident, "=", type, ";" ;
 
@@ -150,6 +151,8 @@ statement        = let-stmt
                  | return-stmt
                  | break-stmt
                  | continue-stmt
+                 | assume-stmt
+                 | assign-stmt
                  | block
                  | if-expr
                  | match-expr
@@ -168,15 +171,19 @@ loop-stmt        = "loop", block ;
 return-stmt      = "return", [ expr ], ";" ;
 break-stmt       = "break", ";" ;
 continue-stmt    = "continue", ";" ;
+assume-stmt      = "assume", expr, ";" ;
+assign-stmt      = expr, assign-op, expr, ";" ;
+assign-op        = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+                 | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 
 (* ---------------------------------------------------------------- *)
 (* Expressions                                                      *)
 (* ---------------------------------------------------------------- *)
 
-expr             = coalesce-expr ;
+expr             = range-expr ;
 
-coalesce-expr    = range-expr, { "??", range-expr } ;
-range-expr       = or-expr, [ ( ".." | "..=" ), or-expr ] ;
+range-expr       = coalesce-expr, [ ( ".." | "..=" ), coalesce-expr ] ;
+coalesce-expr    = or-expr, [ "??", coalesce-expr ] ;
 or-expr          = and-expr, { "||", and-expr } ;
 and-expr         = equality-expr, { "&&", equality-expr } ;
 equality-expr    = is-expr, { ( "==" | "!=" ), is-expr } ;
@@ -188,8 +195,8 @@ bitand-expr      = shift-expr, { "&", shift-expr } ;
 shift-expr       = additive-expr, { ( "<<" | ">>" ), additive-expr } ;
 additive-expr    = multiplicative-expr, { ( "+" | "-" ), multiplicative-expr } ;
 multiplicative-expr = cast-expr, { ( "*" | "/" | "%" ), cast-expr } ;
-cast-expr        = prefix-expr, { ( "as" | "as?" | "as!" ), type } ;
-prefix-expr      = ( "!" | "-" | "&" | "try" | "await" ), prefix-expr
+cast-expr        = prefix-expr, { "as", [ "?" | "!" ], type } ;
+prefix-expr      = ( "!" | "-" | "*" | "&" | "try" | "await" ), prefix-expr
                  | postfix-expr ;
 
 postfix-expr     = primary, { postfix } ;
@@ -228,7 +235,7 @@ if-expr          = "if", "(", expr, ")", block,
 match-expr       = "match", "(", [ "take" ], expr, ")", "{",
                    { match-arm }, "}" ;
 
-match-arm        = pattern, [ "if", expr ], "=>", expr, "," ;
+match-arm        = pattern, [ "if", expr ], "=>", expr, [ "," ] ;
 
 unsafe-expr      = "unsafe", string, block ;
 
@@ -250,7 +257,7 @@ closure          = [ "move" ], "||", ( expr | block )
 closure-params   = closure-param, { ",", closure-param }, [ "," ] ;
 closure-param    = ident, [ ":", type ] ;
 
-literal          = int | float | string | raw-string | f-string | char
+literal          = int | float | string | raw-string | f-string | bytes | char
                  | "true" | "false" ;
 
 (* ---------------------------------------------------------------- *)

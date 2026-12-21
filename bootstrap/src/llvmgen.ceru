@@ -1275,6 +1275,9 @@ fn method_return_type(recv_ty: Text, name: Text, _argc: usize) -> Text {
     if (name == "read_text" || name == "read") {
         return "Result[Text, IoError]";
     }
+    if (name == "read_bytes") {
+        return "Result[Bytes, IoError]";
+    }
     if (name == "join") {
         let task_inner = generic_inner_type(recv_ty, "Task");
         if (task_inner != "") {

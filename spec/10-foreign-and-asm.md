@@ -315,26 +315,24 @@ one compiler pass while omitting them in another.
 module std.platform;
 
 foreign "intrinsic" raw {
-  pub fn load_u32_le(addr: usize) -> u32;
-  pub fn store_u32_le(addr: usize, value: u32);
+  pub fn load_u32_le(ptr: *const u8) -> u32;
+  pub fn store_u32_le(ptr: *mut u8, value: u32);
 }
 
-pub fn read_u32_le(addr: usize, len: usize) -> Result[u32, MemoryError]
-  ensures result.is_err() implies result.error == MemoryError.InvalidRange
-{
-  if (addr == 0 || len < 4 || addr % 4 != 0) {
+pub fn read_u32_le(view: ByteView) -> Result[u32, MemoryError] {
+  if (view.len() < 4) {
     return Err(MemoryError.InvalidRange);
   }
-  unsafe "addr is aligned and len is the remaining length of a validated allocation containing four initialized bytes" {
-    return Ok(raw.load_u32_le(addr));
+  unsafe "view is a live borrow for this call and its length was checked to cover four initialized bytes" {
+    return Ok(raw.load_u32_le(view.ptr()));
   }
 }
 ```
 
-The registry entry for `load_u32_le` states the alignment and four-byte bounds
-precondition, little-endian interpretation, `mem.read` effect, and target
-availability. The safe wrapper enforces the null, length, and alignment checks
-and documents that `len` is the remaining length of a validated allocation; the
+The registry entry for `load_u32_le` states the pointer-validity, alignment, and
+four-byte bounds precondition, little-endian interpretation, `mem.read` effect,
+and target availability. The safe wrapper receives a live `ByteView` borrow,
+checks its length, and passes its pointer only inside an unsafe block; the
 unsafe block records why the precondition holds. An audit records the unsafe
 block and intrinsic call.
 

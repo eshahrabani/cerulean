@@ -568,6 +568,37 @@ fn prologue(g: inout Asm, frame: usize) {
     }
 }
 
+fn extend_narrow_return(g: inout Asm, ty: Text) {
+    if (ty == "i8") {
+        a8(inout g, 0x48);
+        a8(inout g, 0x0F);
+        a8(inout g, 0xBE);
+        a8(inout g, 0xC0);
+    } else if (ty == "u8" || ty == "bool") {
+        a8(inout g, 0x48);
+        a8(inout g, 0x0F);
+        a8(inout g, 0xB6);
+        a8(inout g, 0xC0);
+    } else if (ty == "i16") {
+        a8(inout g, 0x48);
+        a8(inout g, 0x0F);
+        a8(inout g, 0xBF);
+        a8(inout g, 0xC0);
+    } else if (ty == "u16") {
+        a8(inout g, 0x48);
+        a8(inout g, 0x0F);
+        a8(inout g, 0xB7);
+        a8(inout g, 0xC0);
+    } else if (ty == "i32") {
+        a8(inout g, 0x48);
+        a8(inout g, 0x63);
+        a8(inout g, 0xC0);
+    } else if (ty == "u32") {
+        a8(inout g, 0x89);
+        a8(inout g, 0xC0);
+    }
+}
+
 fn syscall_instr(g: inout Asm) {
     a8(inout g, 0x0F);
     a8(inout g, 0x05);
@@ -1810,6 +1841,7 @@ fn m2_is_literal_int(e: ast.Ex) -> bool {
 }
 
 fn m2_choose_int_type(left_ty: Text, right_ty: Text, left: ast.Ex, right: ast.Ex) -> Text {
+    if (m2_is_literal_int(left) && m2_is_literal_int(right)) { return "i64"; }
     if (m2_is_literal_int(left) && is_int_type(right_ty)) { return right_ty; }
     if (m2_is_literal_int(right) && is_int_type(left_ty)) { return left_ty; }
     if (is_int_type(left_ty)) { return left_ty; }
@@ -2258,6 +2290,9 @@ fn cap_method_type(ty: Text, op: Text) -> Text {
         if (op == "read_text") {
             return "Result[Text, IoError]";
         }
+        if (op == "read_bytes") {
+            return "Result[Bytes, IoError]";
+        }
         if (op == "write_text" || op == "append_text") {
             return "Result[(), IoError]";
         }
@@ -2337,7 +2372,7 @@ fn cap_method_type(ty: Text, op: Text) -> Text {
             return "Result[Listener, NetError]";
         }
         if (op == "scope") {
-            return "Net";
+            return "Result[Net, NetError]";
         }
     }
     if (ty == "Conn") {
@@ -2446,15 +2481,47 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
     }
     if (ty == "Proc") {
         if (op == "scope") {
-            return match (emit_expr(inout g, mod, fn_name, scope, base)) {
-                Ok(_) => Ok(()),
-                Err(error) => Err(error),
-            };
+            if (args.len() != 1) {
+                return Err("machine2: Proc.scope takes one allowlist");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            mov_ri(inout g, 7, 24);
+            call_label(inout g, "rt_alloc");
+            pop_r(inout g, 8);
+            pop_r(inout g, 9);
+            mov_ri(inout g, 7, 0x0FA5E004);
+            mov_mr_base(inout g, 7, 0, 0);
+            mov_mr_base(inout g, 8, 0, 8);
+            mov_mr_base(inout g, 9, 0, 16);
+            return Ok(());
         }
         if (op == "run") {
             if (args.len() != 2) {
                 return Err("machine2: Proc.run takes program and arguments");
             }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
             match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
                 Ok(_) => {
                 },
@@ -2470,7 +2537,8 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
                     return Err(error);
                 },
             }
-            mov_rr(inout g, 6, 0);
+            mov_rr(inout g, 2, 0);
+            pop_r(inout g, 6);
             pop_r(inout g, 7);
             call_label(inout g, "rt_proc_run");
             return Ok(());
@@ -2481,6 +2549,14 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
             if (args.len() != 1) {
                 return Err(f"machine2: Net.{op} takes one address");
             }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
             match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
                 Ok(_) => {
                 },
@@ -2488,7 +2564,8 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
                     return Err(error);
                 },
             }
-            mov_rr(inout g, 7, 0);
+            mov_rr(inout g, 6, 0);
+            pop_r(inout g, 7);
             if (op == "connect") {
                 call_label(inout g, "rt_net_connect");
             } else {
@@ -2497,10 +2574,37 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
             return Ok(());
         }
         if (op == "scope") {
-            return match (emit_expr(inout g, mod, fn_name, scope, base)) {
-                Ok(_) => Ok(()),
-                Err(error) => Err(error),
-            };
+            if (args.len() != 2) {
+                return Err("machine2: Net.scope takes a host and port");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(1) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rr(inout g, 2, 0);
+            pop_r(inout g, 6);
+            pop_r(inout g, 7);
+            call_label(inout g, "rt_net_scope");
+            return Ok(());
         }
     }
     if (ty == "Conn") {
@@ -2628,15 +2732,17 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
     }
     if (ty == "Env") {
         if (op == "scope") {
-            return match (emit_expr(inout g, mod, fn_name, scope, base)) {
-                Ok(_) => Ok(()),
-                Err(error) => Err(error),
-            };
-        }
-        if (op == "get") {
             if (args.len() != 1) {
-                return Err("machine2: Env.get takes one key");
+                return Err("machine2: Env.scope takes one key list");
             }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
             match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
                 Ok(_) => {
                 },
@@ -2644,7 +2750,38 @@ fn emit_cap_method(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, b
                     return Err(error);
                 },
             }
-            mov_rr(inout g, 7, 0);
+            push_r(inout g, 0);
+            mov_ri(inout g, 7, 24);
+            call_label(inout g, "rt_alloc");
+            pop_r(inout g, 8);
+            pop_r(inout g, 9);
+            mov_ri(inout g, 7, 0x0FA5E003);
+            mov_mr_base(inout g, 7, 0, 0);
+            mov_mr_base(inout g, 8, 0, 8);
+            mov_mr_base(inout g, 9, 0, 16);
+            return Ok(());
+        }
+        if (op == "get") {
+            if (args.len() != 1) {
+                return Err("machine2: Env.get takes one key");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? base)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rr(inout g, 6, 0);
+            pop_r(inout g, 7);
             call_label(inout g, "rt_env_get");
             return Ok(());
         }
@@ -7667,43 +7804,13 @@ fn emit_intrinsic_static(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
             if (args.len() != 2) {
                 return Err("machine2: raw.atomic_fetch_add_u64 takes two arguments");
             }
-            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
-                Ok(_) => {
-                },
-                Err(error) => {
-                    return Err(error);
-                },
-            }
-            mov_rm_base(inout g, 0, 7, 0);
-            mov_rr(inout g, 1, 0);
-            add_rr(inout g, 0, 6);
-            mov_mr_base(inout g, 0, 7, 0);
-            mov_rr(inout g, 0, 1);
-            return Ok(());
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_raw_atomic_add_i64", args, 2);
         }
         if (method == "atomic_compare_exchange_u64") {
             if (args.len() != 3) {
                 return Err("machine2: raw.atomic_compare_exchange_u64 takes three arguments");
             }
-            match (emit_raw_args(inout g, mod, fn_name, scope, args)) {
-                Ok(_) => {
-                },
-                Err(error) => {
-                    return Err(error);
-                },
-            }
-            let fail_label = fresh_label(inout g, "cas_fail");
-            let done_label = fresh_label(inout g, "cas_done");
-            mov_rm_base(inout g, 0, 7, 0);
-            cmp_rr(inout g, 0, 6);
-            jcc_label(inout g, 5, fail_label);
-            mov_mr_base(inout g, 2, 7, 0);
-            mov_ri(inout g, 0, 1);
-            jmp_label(inout g, done_label);
-            mark(inout g, fail_label);
-            xor_rr(inout g, 0, 0);
-            mark(inout g, done_label);
-            return Ok(());
+            return emit_raw_call_label(inout g, mod, fn_name, scope, "rt_raw_atomic_cmpxchg_i64", args, 3);
         }
         return Err(f"machine2: unsupported raw intrinsic `{method}`");
     }
@@ -8618,6 +8725,30 @@ fn emit_method_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
             call_label(inout g, "rt_fs_read");
             return Ok(());
         }
+        if (method == "read_bytes") {
+            if (args.len() != 1) {
+                return Err("machine2: Fs.read_bytes takes one path");
+            }
+            match (emit_expr(inout g, mod, fn_name, scope, recv)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            push_r(inout g, 0);
+            match (emit_expr(inout g, mod, fn_name, scope, args.get(0) ?? recv)) {
+                Ok(_) => {
+                },
+                Err(error) => {
+                    return Err(error);
+                },
+            }
+            mov_rr(inout g, 6, 0);
+            pop_r(inout g, 7);
+            call_label(inout g, "rt_fs_read_bytes");
+            return Ok(());
+        }
         if (method == "write_text") {
             if (args.len() != 2) {
                 return Err("machine2: Fs.write_text takes a path and data");
@@ -8882,7 +9013,7 @@ fn emit_method_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Sc
         }
         return Err(f"machine2: unsupported Stdin method `{method}`");
     }
-    if (recv_ty == "FakeFs" && method == "read_text") {
+    if (recv_ty == "FakeFs" && (method == "read_text" || method == "read_bytes")) {
         if (args.len() != 1) {
             return Err("machine2: FakeFs.read_text takes one path");
         }
@@ -10197,6 +10328,8 @@ fn emit_foreign_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: S
             movq_r_xmm0(inout g, 0);
         } else if (foreign_ret_type == "f64") {
             movq_r_xmm0(inout g, 0);
+        } else {
+            extend_narrow_return(inout g, foreign_ret_type);
         }
         mov_rr(inout g, 4, 12);
         sub_rsp(inout g, 8);
@@ -10299,6 +10432,8 @@ fn emit_foreign_call_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: S
         movq_r_xmm0(inout g, 0);
     } else if (foreign_ret_type == "f64") {
         movq_r_xmm0(inout g, 0);
+    } else {
+        extend_narrow_return(inout g, foreign_ret_type);
     }
     mov_rr(inout g, 4, 12);
     sub_rsp(inout g, 8);
@@ -10841,12 +10976,14 @@ fn emit_expr(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, e: ast.
             } else {
                 let uty = expr_kind(mod, fn_name, scope, inner);
                 neg_r(inout g, 0);
-                if (!g.release) {
-                    if (m2_int_signed(uty) || uty == "int") {
-                        emit_m2_overflow_branch(inout g, 1, "rt_fail_overflow");
+                if (!m2_is_literal_int(inner)) {
+                    if (!g.release) {
+                        if (m2_int_signed(uty) || uty == "int") {
+                            emit_m2_overflow_branch(inout g, 1, "rt_fail_overflow");
+                        }
                     }
+                    emit_m2_range_check(inout g, uty, g.release);
                 }
-                emit_m2_range_check(inout g, uty, g.release);
             }
             return Ok(());
         }
@@ -11958,6 +12095,12 @@ fn emit_assign(g: inout Asm, mod: ast.Module, fn_name: Text, scope: Scope, stmt:
         }
         pop_r(inout g, 1);
         pop_r(inout g, 8);
+        mov_rm_base(inout g, 2, 8, 0);
+        let index_ok = fresh_label(inout g, "index_set_ok");
+        cmp_rr(inout g, 1, 2);
+        jcc_label(inout g, 2, index_ok);
+        call_label(inout g, "rt_fail_bounds");
+        mark(inout g, index_ok);
         shl_ri(inout g, 1, 3);
         mov_rm_base(inout g, 2, 8, 16);
         add_rr(inout g, 2, 1);
@@ -14638,6 +14781,11 @@ fn emit_runtime(g: inout Asm) {
     // runtime: bump allocator over lazily mapped 256 MiB arenas
     mark(inout g, "rt_alloc");
     prologue(inout g, 64);
+    mov_ri(inout g, 9, 0x0FFFFFF0);
+    cmp_rr(inout g, 7, 9);
+    jcc_label(inout g, 6, "alloc_size_ok");
+    call_label(inout g, "rt_fail");
+    mark(inout g, "alloc_size_ok");
     mov_rr(inout g, 12, 7);
     add_ri(inout g, 12, 15);
     and_ri(inout g, 12, 0xFFFFFFF0);
@@ -15022,28 +15170,42 @@ fn emit_runtime(g: inout Asm) {
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_list_set");
+    prologue(inout g, 32);
+    mov_rm_base(inout g, 8, 7, 0);
+    cmp_rr(inout g, 6, 8);
+    jcc_label(inout g, 2, "h_lset_ok");
+    call_label(inout g, "rt_fail_bounds");
+    mark(inout g, "h_lset_ok");
     mov_rm_base(inout g, 8, 7, 16);
     mov_rr(inout g, 1, 6);
     shl_ri(inout g, 1, 3);
     add_rr(inout g, 8, 1);
     mov_mr_base(inout g, 2, 8, 0);
     xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_list_insert");
     prologue(inout g, 128);
     mov_mr_local(inout g, 7, -8);
     mov_mr_local(inout g, 6, -16);
     mov_mr_local(inout g, 2, -24);
+    mov_rm_local(inout g, 8, -8);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_rm_local(inout g, 1, -16);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 6, "h_lins_bounds_ok");
+    call_label(inout g, "rt_fail_bounds");
+    mark(inout g, "h_lins_bounds_ok");
     mov_rm_local(inout g, 7, -8);
     xor_rr(inout g, 6, 6);
     call_label(inout g, "rt_list_push");
     mov_rm_local(inout g, 8, -8);
     mov_rm_base(inout g, 9, 8, 0);
     mov_rm_base(inout g, 10, 8, 16);
-    mov_rm_local(inout g, 1, -16);
     mov_rr(inout g, 11, 9);
     dec_r(inout g, 11);
     mark(inout g, "h_lins_shift");
+    mov_rm_local(inout g, 1, -16);
     cmp_rr(inout g, 11, 1);
     jcc_label(inout g, 0xE, "h_lins_done");
     mov_rr(inout g, 2, 11);
@@ -15058,7 +15220,7 @@ fn emit_runtime(g: inout Asm) {
     dec_r(inout g, 11);
     jmp_label(inout g, "h_lins_shift");
     mark(inout g, "h_lins_done");
-    mov_rr(inout g, 2, 1);
+    mov_rm_local(inout g, 2, -16);
     shl_ri(inout g, 2, 3);
     add_rr(inout g, 2, 10);
     mov_rm_local(inout g, 6, -24);
@@ -15071,8 +15233,18 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 6, -16);
     mov_rm_local(inout g, 8, -8);
     mov_rm_base(inout g, 9, 8, 0);
-    mov_rm_base(inout g, 10, 8, 16);
     mov_rm_local(inout g, 1, -16);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 2, "h_lrem_in_bounds");
+    call_label(inout g, "rt_fail_bounds");
+    mark(inout g, "h_lrem_in_bounds");
+    mov_rm_local(inout g, 8, -8);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_rm_base(inout g, 10, 8, 16);
+    mov_rr(inout g, 11, 1);
+    shl_ri(inout g, 11, 3);
+    add_rr(inout g, 11, 10);
+    mov_rm_base(inout g, 0, 11, 0);
     mark(inout g, "h_lrem_loop");
     mov_rr(inout g, 2, 1);
     inc_r(inout g, 2);
@@ -15093,12 +15265,26 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_base(inout g, 9, 8, 0);
     dec_r(inout g, 9);
     mov_mr_base(inout g, 9, 8, 0);
-    xor_rr(inout g, 0, 0);
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "rt_write_fd");
+    mark(inout g, "wf_loop");
+    test_reg(inout g, 2);
+    jcc_label(inout g, 4, "wf_done");
     mov_eax(inout g, 1);
     syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "wf_error");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "wf_done");
+    add_rr(inout g, 6, 0);
+    sub_rr(inout g, 2, 0);
+    jmp_label(inout g, "wf_loop");
+    mark(inout g, "wf_error");
+    add_ri(inout g, 0, 4);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "wf_loop");
+    mark(inout g, "wf_done");
     ret_instr(inout g);
     mark(inout g, "rt_text_len");
     prologue(inout g, 64);
@@ -15453,6 +15639,10 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 6, -16);
     call_label(inout g, "rt_concat");
     mov_mr_local(inout g, 0, -24);
+    mov_rm_local(inout g, 7, -24);
+    call_label(inout g, "rt_has_symlink");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "h_fo_error");
     mov_ri(inout g, 7, 8);
     call_label(inout g, "rt_alloc");
     mov_rm_local(inout g, 1, -24);
@@ -15490,7 +15680,7 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 8, -16);
     mov_rr(inout g, 7, 8);
     add_ri(inout g, 7, 8);
-    xor_rr(inout g, 6, 6);
+    mov_ri(inout g, 6, 0x20000);
     xor_rr(inout g, 2, 2);
     mov_eax(inout g, 2);
     syscall_instr(inout g);
@@ -15554,6 +15744,7 @@ fn emit_runtime(g: inout Asm) {
     let h_fmap_empty = add_text(inout g, "");
     mov_ri(inout g, 7, h_fmap_empty);
     mov_rm_local(inout g, 6, -16);
+    mov_ri(inout g, 2, 1);
     call_label(inout g, "rt_read_text");
     mov_rm_base(inout g, 1, 0, 0);
     test_reg(inout g, 1);
@@ -15606,6 +15797,28 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "h_fs_read_real");
     mov_rm_local(inout g, 7, -8);
     mov_rm_local(inout g, 6, -16);
+    mov_ri(inout g, 2, 1);
+    call_label(inout g, "rt_read_text");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_fs_read_bytes(fs=rdi, path=rsi) -> Result[Bytes, IoError]
+    mark(inout g, "rt_fs_read_bytes");
+    prologue(inout g, 48);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_rm_local(inout g, 8, -8);
+    mov_rm_base(inout g, 8, 8, 0);
+    cmp_ri(inout g, 8, 0x0FA5E001);
+    jcc_label(inout g, 5, "h_fs_read_bytes_real");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    call_label(inout g, "rt_fakefs_read");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "h_fs_read_bytes_real");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -16);
+    xor_rr(inout g, 2, 2);
     call_label(inout g, "rt_read_text");
     leave_instr(inout g);
     ret_instr(inout g);
@@ -16231,7 +16444,7 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 2, 1, 0);
     mov_rr(inout g, 7, 1);
     mov_ri(inout g, 6, 1);
-    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 2, 0x7FFFFFFF);
     xor_rr(inout g, 8, 8);
     xor_rr(inout g, 10, 10);
     mov_eax(inout g, 202);
@@ -16319,7 +16532,8 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rt_task_join");
     prologue(inout g, 64);
     mov_mr_local(inout g, 7, -8);
-    test_rax(inout g);
+    mov_rm_local(inout g, 7, -8);
+    test_reg(inout g, 7);
     jcc_label(inout g, 4, "task_join_missing");
     mark(inout g, "task_join_loop");
     mov_rm_local(inout g, 0, -8);
@@ -16464,8 +16678,10 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rt_task_cancel");
     xor_rr(inout g, 0, 0);
     ret_instr(inout g);
-    // rt_endpoint_parse(text=rdi, sockaddr=rsi): loopback endpoints only
+    // rt_endpoint_parse(text=rdi, sockaddr=rsi): 127.0.0.1/localhost/[::1] only
     mark(inout g, "rt_endpoint_parse");
+    mov_rr(inout g, 2, 7);
+    xor_rr(inout g, 8, 8);
     add_ri(inout g, 7, 8);
     mark(inout g, "endpoint_scan");
     mov_r10b_rm_rdi(inout g);
@@ -16476,6 +16692,48 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 7);
     jmp_label(inout g, "endpoint_scan");
     mark(inout g, "endpoint_port");
+    // r7 points at ':'; host starts at r2 + 8.
+    mov_rr(inout g, 8, 7);
+    sub_rr(inout g, 8, 2);
+    sub_ri(inout g, 8, 8);
+    cmp_ri(inout g, 8, 9);
+    jcc_label(inout g, 2, "endpoint_invalid");
+    jcc_label(inout g, 7, "endpoint_invalid");
+    mov_rm32_base(inout g, 0, 2, 8);
+    mov_ri(inout g, 9, 0x61636f6c);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 4, "ep_try_local_rest");
+    mov_ri(inout g, 9, 0x2e373231);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    mov_rm32_base(inout g, 0, 2, 12);
+    mov_ri(inout g, 9, 0x2e302e30);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    movzx_r_byte(inout g, 0, 2, 16);
+    cmp_ri(inout g, 0, 0x31);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    jmp_label(inout g, "endpoint_port_valid");
+    mark(inout g, "ep_try_local_rest");
+    mov_rm32_base(inout g, 0, 2, 12);
+    mov_ri(inout g, 9, 0x736f686c);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    movzx_r_byte(inout g, 0, 2, 16);
+    cmp_ri(inout g, 0, 0x74);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    jmp_label(inout g, "endpoint_port_valid");
+    mark(inout g, "ep_try_v6");
+    cmp_ri(inout g, 8, 5);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    mov_rm32_base(inout g, 0, 2, 8);
+    mov_ri(inout g, 9, 0x313a3a5b);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    movzx_r_byte(inout g, 0, 2, 12);
+    cmp_ri(inout g, 0, 0x5d);
+    jcc_label(inout g, 5, "endpoint_invalid");
+    mark(inout g, "endpoint_port_valid");
     inc_r(inout g, 7);
     xor_rr(inout g, 8, 8);
     mark(inout g, "endpoint_digits");
@@ -16492,6 +16750,11 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 7);
     jmp_label(inout g, "endpoint_digits");
     mark(inout g, "endpoint_done");
+    test_reg(inout g, 8);
+    jcc_label(inout g, 4, "endpoint_invalid");
+    mov_ri(inout g, 1, 65535);
+    cmp_rr(inout g, 8, 1);
+    jcc_label(inout g, 7, "endpoint_invalid");
     mov_rr(inout g, 7, 6);
     mov_ri(inout g, 10, 2);
     mov_rm_rdi_r10b(inout g);
@@ -16531,12 +16794,201 @@ fn emit_runtime(g: inout Asm) {
     inc_r(inout g, 7);
     dec_r(inout g, 1);
     jcc_label(inout g, 5, "endpoint_pad");
+    mov_ri(inout g, 0, 1);
     ret_instr(inout g);
-    // rt_net_connect(text=rdi) -> Result[Conn, NetError]
+    mark(inout g, "endpoint_invalid");
+    xor_rr(inout g, 0, 0);
+    ret_instr(inout g);
+    // rt_net_scope_allowed(net=rdi, address=rsi) -> 1 if allowed by every scope layer
+    mark(inout g, "rt_net_scope_allowed");
+    prologue(inout g, 128);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mark(inout g, "nsa_chain");
+    mov_rm_local(inout g, 7, -8);
+    mov_ri(inout g, 9, 4096);
+    cmp_rr(inout g, 7, 9);
+    jcc_label(inout g, 2, "nsa_yes");
+    mov_rm_base(inout g, 8, 7, 0);
+    mov_ri(inout g, 9, 0x0FA5E005);
+    cmp_rr(inout g, 8, 9);
+    jcc_label(inout g, 5, "nsa_no");
+    mov_rm_base(inout g, 8, 7, 8);
+    mov_mr_local(inout g, 8, -32);
+    mov_rm_local(inout g, 6, -16);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_rm_base(inout g, 0, 6, 0);
+    cmp_rr(inout g, 0, 9);
+    jcc_label(inout g, 2, "nsa_no");
+    mov_rr(inout g, 10, 0);
+    sub_rr(inout g, 10, 9);
+    cmp_ri(inout g, 10, 2);
+    jcc_label(inout g, 2, "nsa_no");
+    xor_rr(inout g, 1, 1);
+    mov_mr_local(inout g, 1, -40);
+    mark(inout g, "nsa_host_loop");
+    mov_rm_local(inout g, 1, -40);
+    mov_rm_local(inout g, 9, -32);
+    mov_rm_base(inout g, 9, 9, 0);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 3, "nsa_host_done");
+    mov_rm_local(inout g, 8, -32);
+    add_ri(inout g, 8, 8);
+    add_rr(inout g, 8, 1);
+    movzx_r_byte(inout g, 0, 8, 0);
+    mov_rm_local(inout g, 10, -16);
+    add_ri(inout g, 10, 8);
+    add_rr(inout g, 10, 1);
+    movzx_r_byte(inout g, 11, 10, 0);
+    cmp_rr(inout g, 0, 11);
+    jcc_label(inout g, 5, "nsa_no");
+    inc_r(inout g, 1);
+    mov_mr_local(inout g, 1, -40);
+    jmp_label(inout g, "nsa_host_loop");
+    mark(inout g, "nsa_host_done");
+    mov_rm_local(inout g, 9, -32);
+    mov_rm_base(inout g, 9, 9, 0);
+    mov_rm_local(inout g, 10, -16);
+    add_ri(inout g, 10, 8);
+    add_rr(inout g, 10, 9);
+    movzx_r_byte(inout g, 0, 10, 0);
+    cmp_ri(inout g, 0, 58);
+    jcc_label(inout g, 5, "nsa_no");
+    // parse decimal port after ':'
+    mov_rr(inout g, 0, 10);
+    add_ri(inout g, 0, 1);
+    mov_rr(inout g, 8, 0);
+    add_ri(inout g, 8, 8);
+    mov_rm_local(inout g, 1, -16);
+    add_ri(inout g, 1, 8);
+    add_rr(inout g, 8, 1);
+    mov_rr(inout g, 11, 10);
+    sub_rr(inout g, 11, 1); // offset of port start relative to address base? recompute below
+    // pos = host_len + 1
+    mov_rm_local(inout g, 11, -32);
+    mov_rm_base(inout g, 11, 11, 0);
+    inc_r(inout g, 11);
+    mov_mr_local(inout g, 11, -48);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -56);
+    mov_rm_base(inout g, 9, 6, 0);
+    mark(inout g, "nsa_port_loop");
+    mov_rm_local(inout g, 1, -48);
+    mov_rm_local(inout g, 9, -16);
+    mov_rm_base(inout g, 9, 9, 0);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 3, "nsa_port_done");
+    mov_rm_local(inout g, 8, -16);
+    add_ri(inout g, 8, 8);
+    add_rr(inout g, 8, 1);
+    movzx_r_byte(inout g, 2, 8, 0);
+    cmp_ri(inout g, 2, 48);
+    jcc_label(inout g, 2, "nsa_no");
+    cmp_ri(inout g, 2, 57);
+    jcc_label(inout g, 7, "nsa_no");
+    mov_rm_local(inout g, 0, -56);
+    mov_rr(inout g, 10, 0);
+    shl_ri(inout g, 10, 3);
+    mov_rr(inout g, 9, 0);
+    shl_ri(inout g, 9, 1);
+    add_rr(inout g, 10, 9);
+    mov_rr(inout g, 9, 2);
+    sub_ri(inout g, 9, 48);
+    add_rr(inout g, 10, 9);
+    mov_mr_local(inout g, 10, -56);
+    mov_rm_local(inout g, 1, -48);
+    inc_r(inout g, 1);
+    mov_mr_local(inout g, 1, -48);
+    jmp_label(inout g, "nsa_port_loop");
+    mark(inout g, "nsa_port_done");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_base(inout g, 0, 7, 16);
+    mov_rm_local(inout g, 1, -56);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 5, "nsa_no");
+    mov_rm_base(inout g, 7, 7, 24);
+    mov_mr_local(inout g, 7, -8);
+    jmp_label(inout g, "nsa_chain");
+    mark(inout g, "nsa_yes");
+    mov_ri(inout g, 0, 1);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "nsa_no");
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_net_scope(base=rdi, host=rsi, port=rdx) -> Result[Net, NetError]
+    mark(inout g, "rt_net_scope");
+    prologue(inout g, 64);
+    let net_scope_error = add_text(inout g, "invalid network scope");
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -24);
+    mov_rm_local(inout g, 0, -24);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_scope_bad");
+    mov_ri(inout g, 1, 65535);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 7, "net_scope_bad");
+    mov_rm_local(inout g, 0, -16);
+    mov_rm_base(inout g, 1, 0, 0);
+    test_reg(inout g, 1);
+    jcc_label(inout g, 4, "net_scope_bad");
+    mov_rm_local(inout g, 0, -8);
+    mov_ri(inout g, 1, 4096);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 2, "net_scope_base_ok");
+    mov_rm_local(inout g, 0, -8);
+    mov_rm_base(inout g, 1, 0, 0);
+    mov_ri(inout g, 2, 0x0FA5E005);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 5, "net_scope_bad");
+    mov_rm_local(inout g, 7, -16);
+    mov_rm_local(inout g, 1, -8);
+    mov_rm_base(inout g, 6, 1, 8);
+    call_label(inout g, "rt_text_eq");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_scope_bad");
+    mov_rm_local(inout g, 0, -24);
+    mov_rm_local(inout g, 1, -8);
+    mov_rm_base(inout g, 1, 1, 16);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 5, "net_scope_bad");
+    mark(inout g, "net_scope_base_ok");
+    mov_ri(inout g, 7, 32);
+    call_label(inout g, "rt_alloc");
+    mov_mr_local(inout g, 0, -32);
+    mov_ri(inout g, 7, 0x0FA5E005);
+    mov_mr_base(inout g, 7, 0, 0);
+    mov_rm_local(inout g, 8, -16);
+    mov_mr_base(inout g, 8, 0, 8);
+    mov_rm_local(inout g, 8, -24);
+    mov_mr_base(inout g, 8, 0, 16);
+    mov_rm_local(inout g, 8, -8);
+    mov_mr_base(inout g, 8, 0, 24);
+    mov_rm_local(inout g, 7, -32);
+    call_label(inout g, "rt_result_ok");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "net_scope_bad");
+    mov_ri(inout g, 7, net_scope_error);
+    call_label(inout g, "rt_error_new");
+    mov_rr(inout g, 7, 0);
+    call_label(inout g, "rt_result_err");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_net_connect(net=rdi, text=rsi) -> Result[Conn, NetError]
     mark(inout g, "rt_net_connect");
     prologue(inout g, 256);
     let net_error_text = add_text(inout g, "network error");
-    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 7, -96);
+    mov_mr_local(inout g, 6, -8);
+    mov_rm_local(inout g, 7, -96);
+    mov_rm_local(inout g, 6, -8);
+    call_label(inout g, "rt_net_scope_allowed");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_error");
+    mov_rm_local(inout g, 0, -8);
     mov_rm_local(inout g, 0, -8);
     mov_rm_base(inout g, 1, 0, 0);
     cmp_ri(inout g, 1, 5);
@@ -16627,6 +17079,8 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 6, 5);
     sub_ri(inout g, 6, 48);
     call_label(inout g, "rt_endpoint_parse");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_error");
     mov_ri(inout g, 7, 2);
     mov_ri(inout g, 6, 1);
     xor_rr(inout g, 2, 2);
@@ -16663,15 +17117,23 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-    // rt_net_listen(text=rdi) -> Result[Listener, NetError]
+    // rt_net_listen(net=rdi, text=rsi) -> Result[Listener, NetError]
     mark(inout g, "rt_net_listen");
     prologue(inout g, 128);
     let net_error_text2 = add_text(inout g, "network error");
-    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 7, -96);
+    mov_mr_local(inout g, 6, -8);
+    mov_rm_local(inout g, 7, -96);
+    mov_rm_local(inout g, 6, -8);
+    call_label(inout g, "rt_net_scope_allowed");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_listen_error");
     mov_rm_local(inout g, 7, -8);
     mov_rr(inout g, 6, 5);
     sub_ri(inout g, 6, 48);
     call_label(inout g, "rt_endpoint_parse");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "net_listen_error");
     mov_ri(inout g, 7, 2);
     mov_ri(inout g, 6, 1);
     xor_rr(inout g, 2, 2);
@@ -16778,68 +17240,79 @@ fn emit_runtime(g: inout Asm) {
     ret_instr(inout g);
     // rt_conn_read_text(conn=rdi) -> Result[Text, NetError]
     mark(inout g, "rt_conn_read_text");
-    prologue(inout g, 128);
-    let net_error_text4 = add_text(inout g, "network error");
-    mov_rm_base(inout g, 0, 7, 0);
+    prologue(inout g, 32);
+    mov_ri(inout g, 6, 16777216);
+    call_label(inout g, "rt_conn_read");
     mov_mr_local(inout g, 0, -8);
-    mov_ri(inout g, 7, 65544);
-    call_label(inout g, "rt_alloc");
-    mov_mr_local(inout g, 0, -16);
-    mov_rm_local(inout g, 7, -8);
-    mov_rm_local(inout g, 6, -16);
-    mov_ri(inout g, 2, 65536);
-    mov_eax(inout g, 0);
-    syscall_instr(inout g);
+    mov_rm_base(inout g, 0, 0, 0);
     test_rax(inout g);
-    jcc_label(inout g, 8, "conn_read_error");
-    mov_mr_local(inout g, 0, -24);
-    mov_rm_local(inout g, 7, -24);
-    add_ri(inout g, 7, 9);
-    call_label(inout g, "rt_alloc");
-    mov_mr_local(inout g, 0, -32);
-    mov_rm_local(inout g, 2, -24);
-    mov_mr_base(inout g, 2, 0, 0);
-    mov_rm_local(inout g, 6, -16);
-    mov_rr(inout g, 7, 0);
-    add_ri(inout g, 7, 8);
-    mov_rm_local(inout g, 1, -24);
-    mark(inout g, "conn_read_copy");
-    test_rcx(inout g);
-    jcc_label(inout g, 4, "conn_read_copied");
-    mov_r10b_rm_rsi(inout g);
-    mov_rm_rdi_r10b(inout g);
-    inc_r(inout g, 6);
-    inc_r(inout g, 7);
-    dec_r(inout g, 1);
-    jmp_label(inout g, "conn_read_copy");
-    mark(inout g, "conn_read_copied");
-    zero_at_rdi(inout g);
-    mov_rm_local(inout g, 6, -32);
-    xor_rr(inout g, 7, 7);
-    call_label(inout g, "rt_option_new");
+    jcc_label(inout g, 5, "conn_read_text_err");
+    mov_rm_local(inout g, 1, -8);
+    mov_rm_base(inout g, 7, 1, 8);
+    call_label(inout g, "rt_text_from_utf8");
     leave_instr(inout g);
     ret_instr(inout g);
-    mark(inout g, "conn_read_error");
-    mov_ri(inout g, 7, 8);
-    call_label(inout g, "rt_alloc");
-    mov_ri(inout g, 1, net_error_text4);
-    mov_mr_base(inout g, 1, 0, 0);
-    mov_rr(inout g, 6, 0);
-    mov_ri(inout g, 7, 1);
-    call_label(inout g, "rt_option_new");
+    mark(inout g, "conn_read_text_err");
+    mov_rm_local(inout g, 7, -8);
     leave_instr(inout g);
     ret_instr(inout g);
     // rt_conn_read(conn=rdi, limit=rsi) -> Result[Bytes, NetError]
     mark(inout g, "rt_conn_read");
-    prologue(inout g, 64);
-    let net_error_text5 = add_text(inout g, "byte reads are not supported");
-    mov_ri(inout g, 7, 8);
+    prologue(inout g, 128);
+    let net_error_text5 = add_text(inout g, "network error");
+    mov_rm_base(inout g, 0, 7, 0);
+    mov_mr_local(inout g, 0, -8);
+    mov_mr_local(inout g, 6, -16);
+    call_label(inout g, "rt_list_new");
+    mov_mr_local(inout g, 0, -24);
+    test_reg(inout g, 6);
+    jcc_label(inout g, 4, "conn_read_done");
+    mov_ri(inout g, 7, 65536);
     call_label(inout g, "rt_alloc");
-    mov_ri(inout g, 1, net_error_text5);
-    mov_mr_base(inout g, 1, 0, 0);
-    mov_rr(inout g, 6, 0);
-    mov_ri(inout g, 7, 1);
-    call_label(inout g, "rt_option_new");
+    mov_mr_local(inout g, 0, -32);
+    mov_rm_local(inout g, 1, -16);
+    mov_ri(inout g, 9, 65536);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 6, "conn_read_limit");
+    mov_ri(inout g, 1, 65536);
+    mark(inout g, "conn_read_limit");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_local(inout g, 6, -32);
+    mov_rr(inout g, 2, 1);
+    xor_rr(inout g, 0, 0);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "conn_read_error");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "conn_read_done");
+    mov_mr_local(inout g, 0, -48);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -56);
+    mark(inout g, "conn_read_push_loop");
+    mov_rm_local(inout g, 1, -56);
+    mov_rm_local(inout g, 9, -48);
+    cmp_rr(inout g, 1, 9);
+    jcc_label(inout g, 3, "conn_read_push_done");
+    mov_rm_local(inout g, 8, -32);
+    add_rr(inout g, 8, 1);
+    movzx_r_byte(inout g, 6, 8, 0);
+    mov_rm_local(inout g, 7, -24);
+    call_label(inout g, "rt_list_push");
+    mov_rm_local(inout g, 1, -56);
+    inc_r(inout g, 1);
+    mov_mr_local(inout g, 1, -56);
+    jmp_label(inout g, "conn_read_push_loop");
+    mark(inout g, "conn_read_push_done");
+    mark(inout g, "conn_read_done");
+    mov_rm_local(inout g, 7, -24);
+    call_label(inout g, "rt_result_ok");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "conn_read_error");
+    mov_ri(inout g, 7, net_error_text5);
+    call_label(inout g, "rt_error_new");
+    mov_rr(inout g, 7, 0);
+    call_label(inout g, "rt_result_err");
     leave_instr(inout g);
     ret_instr(inout g);
     // rt_listener_accept(listener=rdi) -> Result[Conn, NetError]
@@ -16873,7 +17346,83 @@ fn emit_runtime(g: inout Asm) {
     call_label(inout g, "rt_option_new");
     leave_instr(inout g);
     ret_instr(inout g);
-    // rt_proc_run(program=rdi, args=rsi) -> Result[Output, ProcError]
+    // rt_proc_scope_allowed(proc=rdi, program=rsi) -> 1 if allowed by every scope
+    mark(inout g, "rt_proc_scope_allowed");
+    prologue(inout g, 128);
+    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 6, -16);
+    mark(inout g, "psa_chain");
+    mov_rm_local(inout g, 7, -8);
+    mov_ri(inout g, 9, 4096);
+    cmp_rr(inout g, 7, 9);
+    jcc_label(inout g, 2, "psa_yes");
+    mov_rm_base(inout g, 8, 7, 0);
+    mov_ri(inout g, 9, 0x0FA5E004);
+    cmp_rr(inout g, 8, 9);
+    jcc_label(inout g, 5, "psa_no");
+    mov_rm_base(inout g, 8, 7, 8);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_mr_local(inout g, 9, -32);
+    mov_rm_base(inout g, 10, 8, 16);
+    mov_mr_local(inout g, 10, -40);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -48);
+    mark(inout g, "psa_list_loop");
+    mov_rm_local(inout g, 0, -48);
+    mov_rm_local(inout g, 1, -32);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 3, "psa_no");
+    mov_rm_local(inout g, 8, -40);
+    shl_ri(inout g, 0, 3);
+    add_rr(inout g, 8, 0);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_mr_local(inout g, 9, -64);
+    mov_rm_base(inout g, 0, 9, 0);
+    mov_mr_local(inout g, 0, -56);
+    mov_rm_local(inout g, 6, -16);
+    mov_rm_base(inout g, 1, 6, 0);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 5, "psa_next");
+    xor_rr(inout g, 2, 2);
+    mov_mr_local(inout g, 2, -72);
+    mark(inout g, "psa_bytes_loop");
+    mov_rm_local(inout g, 2, -72);
+    mov_rm_local(inout g, 0, -56);
+    cmp_rr(inout g, 2, 0);
+    jcc_label(inout g, 3, "psa_matched");
+    mov_rm_local(inout g, 8, -64);
+    add_ri(inout g, 8, 8);
+    add_rr(inout g, 8, 2);
+    movzx_r_byte(inout g, 9, 8, 0);
+    mov_rm_local(inout g, 10, -16);
+    add_ri(inout g, 10, 8);
+    add_rr(inout g, 10, 2);
+    movzx_r_byte(inout g, 11, 10, 0);
+    cmp_rr(inout g, 9, 11);
+    jcc_label(inout g, 5, "psa_next");
+    mov_rm_local(inout g, 2, -72);
+    inc_r(inout g, 2);
+    mov_mr_local(inout g, 2, -72);
+    jmp_label(inout g, "psa_bytes_loop");
+    mark(inout g, "psa_next");
+    mov_rm_local(inout g, 0, -48);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -48);
+    jmp_label(inout g, "psa_list_loop");
+    mark(inout g, "psa_matched");
+    mov_rm_local(inout g, 7, -8);
+    mov_rm_base(inout g, 7, 7, 16);
+    mov_mr_local(inout g, 7, -8);
+    jmp_label(inout g, "psa_chain");
+    mark(inout g, "psa_yes");
+    mov_ri(inout g, 0, 1);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "psa_no");
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_proc_run(proc=rdi, program=rsi, args=rdx) -> Result[Output, ProcError]
     mark(inout g, "rt_proc_run");
     prologue(inout g, 256);
     let empty_text = add_text(inout g, "");
@@ -16883,8 +17432,14 @@ fn emit_runtime(g: inout Asm) {
     let proc_pre2 = add_text(inout g, "/bin/");
     let proc_pre3 = add_text(inout g, "/usr/sbin/");
     let proc_pre4 = add_text(inout g, "/sbin/");
-    mov_mr_local(inout g, 7, -8);
-    mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 7, -96);
+    mov_mr_local(inout g, 6, -8);
+    mov_mr_local(inout g, 2, -16);
+    mov_rm_local(inout g, 7, -96);
+    mov_rm_local(inout g, 6, -8);
+    call_label(inout g, "rt_proc_scope_allowed");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "proc_error");
     mov_rm_local(inout g, 8, -8);
     mov_rm_base(inout g, 9, 8, 0);
     add_ri(inout g, 8, 8);
@@ -17262,10 +17817,102 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_base(inout g, 0, 9, 0);
     leave_instr(inout g);
     ret_instr(inout g);
-    // rt_env_get(key=rdi) -> Option[Text]
+    // rt_env_allowed(env=rdi, key=rsi) -> 1 if unscoped or key matches every scope layer
+    mark(inout g, "rt_env_allowed");
+    prologue(inout g, 96);
+    mov_mr_local(inout g, 7, -16);
+    mov_mr_local(inout g, 6, -8);
+    mark(inout g, "env_allowed_chain");
+    mov_rm_local(inout g, 7, -16);
+    mov_ri(inout g, 8, 4096);
+    cmp_rr(inout g, 7, 8);
+    jcc_label(inout g, 2, "env_allowed_yes");
+    mov_rm_base(inout g, 8, 7, 0);
+    mov_ri(inout g, 9, 0x0FA5E003);
+    cmp_rr(inout g, 8, 9);
+    jcc_label(inout g, 5, "env_allowed_no");
+    mov_rm_base(inout g, 8, 7, 8);
+    mov_ri(inout g, 9, 4096);
+    cmp_rr(inout g, 8, 9);
+    jcc_label(inout g, 2, "env_allowed_no");
+    mov_mr_local(inout g, 8, -24);
+    mov_rm_base(inout g, 9, 8, 0);
+    mov_mr_local(inout g, 9, -32);
+    mov_rm_base(inout g, 9, 8, 16);
+    mov_mr_local(inout g, 9, -40);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -48);
+    mark(inout g, "env_allowed_list_loop");
+    mov_rm_local(inout g, 0, -48);
+    mov_rm_local(inout g, 1, -32);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 3, "env_allowed_no");
+    mov_rm_local(inout g, 10, -40);
+    shl_ri(inout g, 0, 3);
+    add_rr(inout g, 10, 0);
+    mov_rm_base(inout g, 8, 10, 0);
+    mov_ri(inout g, 9, 4096);
+    cmp_rr(inout g, 8, 9);
+    jcc_label(inout g, 2, "env_allowed_entry_next");
+    mov_mr_local(inout g, 8, -56);
+    mov_rm_local(inout g, 9, -8);
+    mov_rm_base(inout g, 9, 9, 0);
+    mov_rm_local(inout g, 10, -56);
+    mov_rm_base(inout g, 10, 10, 0);
+    mov_mr_local(inout g, 10, -64);
+    cmp_rr(inout g, 10, 9);
+    jcc_label(inout g, 7, "env_allowed_entry_next");
+    test_reg(inout g, 10);
+    jcc_label(inout g, 4, "env_allowed_entry_next");
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -72);
+    mark(inout g, "env_allowed_bytes_loop");
+    mov_rm_local(inout g, 0, -72);
+    mov_rm_local(inout g, 1, -64);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 3, "env_allowed_chain_next");
+    mov_rm_local(inout g, 8, -56);
+    add_ri(inout g, 8, 8);
+    add_rr(inout g, 8, 0);
+    movzx_r_byte(inout g, 9, 8, 0);
+    mov_rm_local(inout g, 10, -8);
+    add_ri(inout g, 10, 8);
+    add_rr(inout g, 10, 0);
+    movzx_r_byte(inout g, 11, 10, 0);
+    cmp_rr(inout g, 9, 11);
+    jcc_label(inout g, 5, "env_allowed_entry_next");
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -72);
+    jmp_label(inout g, "env_allowed_bytes_loop");
+    mark(inout g, "env_allowed_entry_next");
+    mov_rm_local(inout g, 0, -48);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -48);
+    jmp_label(inout g, "env_allowed_list_loop");
+    mark(inout g, "env_allowed_chain_next");
+    mov_rm_local(inout g, 7, -16);
+    mov_rm_base(inout g, 7, 7, 16);
+    mov_mr_local(inout g, 7, -16);
+    jmp_label(inout g, "env_allowed_chain");
+    mark(inout g, "env_allowed_yes");
+    mov_ri(inout g, 0, 1);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "env_allowed_no");
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    // rt_env_get(env=rdi, key=rsi) -> Option[Text]
     mark(inout g, "rt_env_get");
     prologue(inout g, 128);
-    mov_mr_local(inout g, 7, -8);
+    mov_mr_local(inout g, 7, -48);
+    mov_mr_local(inout g, 6, -8);
+    mov_rm_local(inout g, 7, -48);
+    mov_rm_local(inout g, 6, -8);
+    call_label(inout g, "rt_env_allowed");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "env_get_missing");
+    mov_rm_local(inout g, 7, -8);
     mov_rm_base(inout g, 8, 7, 0);
     mov_mr_local(inout g, 8, -16);
     mov_ri(inout g, 9, data_base() + 16);
@@ -18173,6 +18820,30 @@ fn emit_runtime(g: inout Asm) {
     mark(inout g, "rt_raw_store_i64");
     mov_mr_base(inout g, 6, 7, 0);
     ret_instr(inout g);
+    mark(inout g, "rt_raw_atomic_add_i64");
+    // lock xadd [rdi], rsi
+    a8(inout g, 0xF0);
+    a8(inout g, 0x48);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xC1);
+    a8(inout g, 0x37);
+    mov_rr(inout g, 0, 6);
+    ret_instr(inout g);
+    mark(inout g, "rt_raw_atomic_cmpxchg_i64");
+    mov_rr(inout g, 0, 6);
+    // lock cmpxchg [rdi], rdx
+    a8(inout g, 0xF0);
+    a8(inout g, 0x48);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xB1);
+    a8(inout g, 0x17);
+    a8(inout g, 0x0F);
+    a8(inout g, 0x94);
+    a8(inout g, 0xC0);
+    a8(inout g, 0x0F);
+    a8(inout g, 0xB6);
+    a8(inout g, 0xC0);
+    ret_instr(inout g);
     mark(inout g, "rt_raw_load_f32");
     shl_ri(inout g, 6, 2);
     add_rr(inout g, 7, 6);
@@ -18789,6 +19460,79 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 0, -32);
     leave_instr(inout g);
     ret_instr(inout g);
+    // rt_has_symlink(path=rdi) -> 1 if any existing path prefix is a symlink
+    mark(inout g, "rt_has_symlink");
+    prologue(inout g, 128);
+    mov_mr_local(inout g, 7, -8);
+    mov_rm_base(inout g, 0, 7, 0);
+    mov_mr_local(inout g, 0, -16);
+    test_rax(inout g);
+    jcc_label(inout g, 4, "sym_not_found");
+    mov_rr(inout g, 7, 0);
+    add_ri(inout g, 7, 1);
+    call_label(inout g, "rt_alloc");
+    mov_mr_local(inout g, 0, -24);
+    mov_rm_local(inout g, 7, -24);
+    mov_rm_local(inout g, 8, -8);
+    add_ri(inout g, 8, 8);
+    mov_rm_local(inout g, 1, -16);
+    mark(inout g, "sym_copy_loop");
+    test_reg(inout g, 1);
+    jcc_label(inout g, 4, "sym_copy_done");
+    movzx_r_byte(inout g, 2, 8, 0);
+    mov_mr8_base(inout g, 2, 7, 0);
+    inc_r(inout g, 8);
+    inc_r(inout g, 7);
+    dec_r(inout g, 1);
+    jmp_label(inout g, "sym_copy_loop");
+    mark(inout g, "sym_copy_done");
+    xor_rr(inout g, 2, 2);
+    mov_mr8_base(inout g, 2, 7, 0);
+    mov_ri(inout g, 1, 1);
+    mov_mr_local(inout g, 1, -32);
+    mark(inout g, "sym_loop");
+    mov_rm_local(inout g, 0, -32);
+    mov_rm_local(inout g, 1, -16);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 7, "sym_not_found");
+    jcc_label(inout g, 4, "sym_check");
+    mov_rm_local(inout g, 8, -24);
+    add_rr(inout g, 8, 0);
+    movzx_r_byte(inout g, 2, 8, 0);
+    cmp_ri(inout g, 2, 47);
+    jcc_label(inout g, 5, "sym_next");
+    mark(inout g, "sym_check");
+    mov_rm_local(inout g, 8, -24);
+    add_rr(inout g, 8, 0);
+    movzx_r_byte(inout g, 2, 8, 0);
+    mov_mr_local(inout g, 2, -40);
+    xor_rr(inout g, 1, 1);
+    mov_mr8_base(inout g, 1, 8, 0);
+    mov_rm_local(inout g, 7, -24);
+    lea_local(inout g, 6, -64);
+    mov_ri(inout g, 2, 1);
+    mov_eax(inout g, 89);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 9, "sym_found");
+    mov_rm_local(inout g, 0, -32);
+    mov_rm_local(inout g, 8, -24);
+    add_rr(inout g, 8, 0);
+    mov_rm_local(inout g, 1, -40);
+    mov_mr8_base(inout g, 1, 8, 0);
+    mark(inout g, "sym_next");
+    mov_rm_local(inout g, 0, -32);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -32);
+    jmp_label(inout g, "sym_loop");
+    mark(inout g, "sym_found");
+    mov_ri(inout g, 0, 1);
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "sym_not_found");
+    xor_rr(inout g, 0, 0);
+    leave_instr(inout g);
+    ret_instr(inout g);
     // rt_path_escape(text=rdi) -> 1 when absolute or containing a `..` component
     mark(inout g, "rt_path_escape");
     prologue(inout g, 64);
@@ -18863,11 +19607,7 @@ fn emit_runtime(g: inout Asm) {
     leave_instr(inout g);
     ret_instr(inout g);
     mark(inout g, "h_scope_real");
-    mov_rm_local(inout g, 0, -8);
-    mov_rm_base(inout g, 1, 0, 0);
-    cmp_ri(inout g, 1, 0);
-    jcc_label(inout g, 4, "fs_scope_check_done");
-    mov_rr(inout g, 7, 6);
+    mov_rm_local(inout g, 7, -16);
     call_label(inout g, "rt_path_escape");
     test_rax(inout g);
     jcc_label(inout g, 5, "fs_scope_escape");
@@ -18919,6 +19659,10 @@ fn emit_runtime(g: inout Asm) {
     mov_mr_local(inout g, 0, -32);
     mark(inout g, "fs_scope_ok");
     mov_rm_local(inout g, 7, -32);
+    call_label(inout g, "rt_has_symlink");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "fs_scope_escape");
+    mov_rm_local(inout g, 7, -32);
     call_label(inout g, "rt_result_ok");
     leave_instr(inout g);
     ret_instr(inout g);
@@ -18935,6 +19679,7 @@ fn emit_runtime(g: inout Asm) {
     prologue(inout g, 160);
     mov_mr_local(inout g, 7, -8);
     mov_mr_local(inout g, 6, -16);
+    mov_mr_local(inout g, 2, -48);
     mov_rm_local(inout g, 0, -8);
     mov_rm_base(inout g, 1, 0, 0);
     cmp_ri(inout g, 1, 0);
@@ -18948,9 +19693,13 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 6, -16);
     call_label(inout g, "rt_concat");
     mov_mr_local(inout g, 0, -8);
-    mov_rr(inout g, 7, 0);
+    mov_rm_local(inout g, 7, -8);
+    call_label(inout g, "rt_has_symlink");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "h_rd_open_err");
+    mov_rm_local(inout g, 7, -8);
     add_ri(inout g, 7, 8);
-    xor_rr(inout g, 6, 6);
+    mov_ri(inout g, 6, 0x20000);
     xor_rr(inout g, 2, 2);
     mov_eax(inout g, 2);
     syscall_instr(inout g);
@@ -19012,7 +19761,42 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 9, 1);
     xor_rr(inout g, 2, 2);
     mov_mr8_base(inout g, 2, 9, 0);
+    mov_rm_local(inout g, 2, -48);
+    test_reg(inout g, 2);
+    jcc_label(inout g, 4, "h_rd_bytes");
     mov_rm_local(inout g, 7, -32);
+    add_ri(inout g, 7, 8);
+    mov_rm_local(inout g, 6, -40);
+    call_label(inout g, "rt_utf8_valid");
+    test_rax(inout g);
+    jcc_label(inout g, 4, "h_rd_open_err");
+    mov_rm_local(inout g, 7, -32);
+    call_label(inout g, "rt_result_ok");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "h_rd_bytes");
+    call_label(inout g, "rt_list_new");
+    mov_mr_local(inout g, 0, -56);
+    xor_rr(inout g, 0, 0);
+    mov_mr_local(inout g, 0, -64);
+    mark(inout g, "h_rd_bytes_loop");
+    mov_rm_local(inout g, 0, -64);
+    mov_rm_local(inout g, 1, -40);
+    cmp_rr(inout g, 0, 1);
+    jcc_label(inout g, 3, "h_rd_bytes_done");
+    mov_rm_local(inout g, 7, -32);
+    add_ri(inout g, 7, 8);
+    mov_rm_local(inout g, 1, -64);
+    add_rr(inout g, 7, 1);
+    movzx_r_byte(inout g, 6, 7, 0);
+    mov_rm_local(inout g, 7, -56);
+    call_label(inout g, "rt_list_push");
+    mov_rm_local(inout g, 0, -64);
+    inc_r(inout g, 0);
+    mov_mr_local(inout g, 0, -64);
+    jmp_label(inout g, "h_rd_bytes_loop");
+    mark(inout g, "h_rd_bytes_done");
+    mov_rm_local(inout g, 7, -56);
     call_label(inout g, "rt_result_ok");
     leave_instr(inout g);
     ret_instr(inout g);
@@ -19048,14 +19832,18 @@ fn emit_runtime(g: inout Asm) {
     mov_rm_local(inout g, 6, -16);
     call_label(inout g, "rt_concat");
     mov_mr_local(inout g, 0, -40);
-    mov_rr(inout g, 7, 0);
+    mov_rm_local(inout g, 7, -40);
+    call_label(inout g, "rt_has_symlink");
+    test_rax(inout g);
+    jcc_label(inout g, 5, "h_wf_open_err");
+    mov_rm_local(inout g, 7, -40);
     add_ri(inout g, 7, 8);
-    mov_ri(inout g, 6, 577);
+    mov_ri(inout g, 6, 131649);
     mov_rm_local(inout g, 1, -32);
     and_ri(inout g, 1, 2);
     test_reg(inout g, 1);
     jcc_label(inout g, 4, "h_wf_flags_ok");
-    mov_ri(inout g, 6, 1089);
+    mov_ri(inout g, 6, 132161);
     mark(inout g, "h_wf_flags_ok");
     mov_ri(inout g, 2, 438);
     mov_eax(inout g, 2);
@@ -19142,6 +19930,7 @@ fn emit_runtime(g: inout Asm) {
     ret_instr(inout g);
     // rt_stdin_read_line() -> Result[Text, IoError]
     let h_sl_msg = add_text(inout g, "end of input");
+    let h_sl_long_msg = add_text(inout g, "line too long");
     mark(inout g, "rt_stdin_read_line");
     prologue(inout g, 128);
     mov_ri(inout g, 7, 65544);
@@ -19164,6 +19953,16 @@ fn emit_runtime(g: inout Asm) {
     mov_rm32_local(inout g, 1, -24);
     cmp_ri(inout g, 1, 10);
     jcc_label(inout g, 4, "h_sl_finish");
+    mov_rm_local(inout g, 1, -16);
+    cmp_ri(inout g, 1, 65535);
+    jcc_label(inout g, 2, "h_sl_store_room");
+    mov_ri(inout g, 7, h_sl_long_msg);
+    call_label(inout g, "rt_error_new");
+    mov_rr(inout g, 7, 0);
+    call_label(inout g, "rt_result_err");
+    leave_instr(inout g);
+    ret_instr(inout g);
+    mark(inout g, "h_sl_store_room");
     mov_rm_local(inout g, 9, -8);
     add_ri(inout g, 9, 8);
     mov_rm_local(inout g, 2, -16);
@@ -19202,8 +20001,7 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 2, 6);
     mov_rr(inout g, 6, 7);
     mov_edi(inout g, 1);
-    mov_eax(inout g, 1);
-    syscall_instr(inout g);
+    call_label(inout g, "rt_write_fd");
     ret_instr(inout g);
     // runtime: integer to text
     mark(inout g, "rt_int_text");
@@ -20231,7 +21029,13 @@ fn emit_runtime(g: inout Asm) {
     shr_ri(inout g, 8, 32);
     mov_rm_base(inout g, 10, 13, 16);
     mov_rm_base(inout g, 0, 13, 0);
+    mov_rr(inout g, 14, 0);
     add_rr(inout g, 0, 12);
+    mov_ri(inout g, 1, 0x10000000);
+    cmp_rr(inout g, 14, 1);
+    jcc_label(inout g, 2, "rela_offset_ok");
+    jmp_label(inout g, "rela_done");
+    mark(inout g, "rela_offset_ok");
     mov_mr_local(inout g, 0, -48);
     cmp_ri(inout g, 11, 8);
     jcc_label(inout g, 4, "rela_relative");
@@ -20383,6 +21187,9 @@ fn emit_runtime(g: inout Asm) {
     and_ri(inout g, 0, 1);
     test_rax(inout g);
     jcc_label(inout g, 5, "relr_bitmap");
+    mov_ri(inout g, 1, 0x10000000);
+    cmp_rr(inout g, 9, 1);
+    jcc_label(inout g, 3, "relr_loop");
     mov_rm_local(inout g, 0, -24);
     add_rr(inout g, 0, 9);
     mov_mr_local(inout g, 0, -32);
@@ -20405,6 +21212,11 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 1, 8);
     shl_ri(inout g, 1, 3);
     add_rr(inout g, 0, 1);
+    mov_rm_local(inout g, 2, -24);
+    mov_ri(inout g, 1, 0x10000000);
+    add_rr(inout g, 2, 1);
+    cmp_rr(inout g, 0, 2);
+    jcc_label(inout g, 3, "relr_bit_next");
     mov_rm_base(inout g, 1, 0, 0);
     mov_rm_local(inout g, 2, -24);
     add_rr(inout g, 1, 2);
@@ -20684,6 +21496,8 @@ fn emit_runtime(g: inout Asm) {
     mov_rr(inout g, 3, 0);
     mov_ri(inout g, 9, data_base() + 56);
     mov_rm_base(inout g, 10, 9, 0);
+    cmp_ri(inout g, 10, 32);
+    jcc_label(inout g, 3, "dl_bad");
     shl_ri(inout g, 10, 28);
     mov_ri(inout g, 12, 0x700000000000);
     add_rr(inout g, 12, 10);
@@ -20691,15 +21505,38 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 0, 0);
     mov_mr_local(inout g, 0, -400);
     mov_mr_local(inout g, 0, -404);
+    mov_rm_local(inout g, 0, -48);
+    cmp_ri(inout g, 0, 64);
+    jcc_label(inout g, 2, "dl_bad");
     mov_rm32_base(inout g, 0, 3, 0);
     cmp_ri(inout g, 0, 0x464C457F);
     jcc_label(inout g, 5, "dl_bad");
-    mov_rm_base(inout g, 0, 3, 0x20);
-    add_rr(inout g, 0, 3);
-    mov_mr_local(inout g, 0, -72);
-    mov_rm32_base(inout g, 0, 3, 0x38);
-    and_ri(inout g, 0, 0xFFFF);
+    movzx_r_word(inout g, 0, 3, 16);
+    cmp_ri(inout g, 0, 3);
+    jcc_label(inout g, 5, "dl_bad");
+    movzx_r_word(inout g, 0, 3, 18);
+    cmp_ri(inout g, 0, 0x3E);
+    jcc_label(inout g, 5, "dl_bad");
+    movzx_r_word(inout g, 0, 3, 54);
+    cmp_ri(inout g, 0, 56);
+    jcc_label(inout g, 5, "dl_bad");
+    movzx_r_word(inout g, 0, 3, 56);
     mov_mr_local(inout g, 0, -80);
+    cmp_ri(inout g, 0, 256);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_rm_base(inout g, 1, 3, 32);
+    mov_rm_local(inout g, 2, -48);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 0);
+    mov_ri(inout g, 14, 56);
+    imul_rr(inout g, 8, 14);
+    add_rr(inout g, 1, 8);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_rm_base(inout g, 1, 3, 32);
+    add_rr(inout g, 1, 3);
+    mov_mr_local(inout g, 1, -72);
     xor_rr(inout g, 8, 8);
     xor_rr(inout g, 9, 9);
     mov_mr_local(inout g, 9, -88);
@@ -20742,19 +21579,80 @@ fn emit_runtime(g: inout Asm) {
     jmp_label(inout g, "dl_ph_next");
     mark(inout g, "dl_ph_dynamic");
     mov_rm_base(inout g, 1, 13, 16);
+    mov_rm_base(inout g, 2, 13, 40);
+    mov_ri(inout g, 14, 0x10000000);
+    cmp_rr(inout g, 1, 14);
+    jcc_label(inout g, 3, "dl_bad");
+    cmp_rr(inout g, 2, 14);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 1);
+    add_rr(inout g, 8, 2);
+    cmp_rr(inout g, 8, 14);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_mr_local(inout g, 8, -436);
+    mov_rm_base(inout g, 8, 13, 8);
+    mov_rm_local(inout g, 6, -48);
+    cmp_rr(inout g, 8, 6);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rm_base(inout g, 9, 13, 32);
+    add_rr(inout g, 8, 9);
+    cmp_rr(inout g, 8, 6);
+    jcc_label(inout g, 7, "dl_bad");
     mov_rr(inout g, 14, 12);
     add_rr(inout g, 14, 1);
     mov_mr_local(inout g, 14, -88);
+    mov_rm_local(inout g, 14, -436);
+    add_rr(inout g, 14, 12);
+    mov_mr_local(inout g, 14, -432);
     jmp_label(inout g, "dl_ph_next");
     mark(inout g, "dl_ph_tls");
     mov_rm_base(inout g, 1, 13, 16);
+    mov_rm_base(inout g, 2, 13, 40);
+    mov_ri(inout g, 14, 0x10000000);
+    cmp_rr(inout g, 1, 14);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_ri(inout g, 14, 0x1000);
+    cmp_rr(inout g, 2, 14);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_rm_base(inout g, 8, 13, 32);
+    cmp_rr(inout g, 8, 2);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_ri(inout g, 14, 0x10000000);
+    mov_rr(inout g, 9, 1);
+    add_rr(inout g, 9, 2);
+    cmp_rr(inout g, 9, 14);
+    jcc_label(inout g, 7, "dl_bad");
     mov_mr_local(inout g, 1, -328);
-    mov_rm_base(inout g, 1, 13, 32);
-    mov_mr_local(inout g, 1, -336);
-    mov_rm_base(inout g, 1, 13, 40);
-    mov_mr_local(inout g, 1, -344);
+    mov_mr_local(inout g, 8, -336);
+    mov_mr_local(inout g, 2, -344);
     jmp_label(inout g, "dl_ph_next");
     mark(inout g, "dl_ph_load");
+    mov_rm_base(inout g, 1, 13, 8);
+    mov_rm_local(inout g, 2, -48);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rm_base(inout g, 3, 13, 32);
+    mov_rm_base(inout g, 6, 13, 40);
+    cmp_rr(inout g, 3, 6);
+    jcc_label(inout g, 7, "dl_bad");
+    add_rr(inout g, 1, 3);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 7, "dl_bad");
+    mov_rm_base(inout g, 1, 13, 16);
+    mov_ri(inout g, 14, 0x10000000);
+    cmp_rr(inout g, 1, 14);
+    jcc_label(inout g, 3, "dl_bad");
+    cmp_rr(inout g, 6, 14);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 1);
+    add_rr(inout g, 8, 6);
+    cmp_rr(inout g, 8, 14);
+    jcc_label(inout g, 7, "dl_bad");
+    movzx_r_word(inout g, 8, 13, 4);
+    mov_rr(inout g, 1, 8);
+    and_ri(inout g, 1, 3);
+    cmp_ri(inout g, 1, 3);
+    jcc_label(inout g, 4, "dl_bad");
     mov_rm_base(inout g, 7, 13, 16);
     add_rr(inout g, 7, 12);
     mov_rr(inout g, 14, 7);
@@ -20766,7 +21664,7 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 6, 14);
     add_ri(inout g, 6, 0xFFF);
     and_ri(inout g, 6, 0xFFFFF000);
-    mov_ri(inout g, 2, 7);
+    mov_ri(inout g, 2, 3);
     mov_ri(inout g, 10, 0x32);
     mov_ri(inout g, 8, 1);
     neg_r(inout g, 8);
@@ -20790,6 +21688,33 @@ fn emit_runtime(g: inout Asm) {
     dec_r(inout g, 1);
     jmp_label(inout g, "dl_copy_loop");
     mark(inout g, "dl_copy_done");
+    mov_rm_base(inout g, 7, 13, 16);
+    add_rr(inout g, 7, 12);
+    mov_rr(inout g, 14, 7);
+    and_ri(inout g, 14, 0xFFF);
+    sub_rr(inout g, 7, 14);
+    mov_rm_base(inout g, 6, 13, 40);
+    add_rr(inout g, 6, 14);
+    add_ri(inout g, 6, 0xFFF);
+    and_ri(inout g, 6, 0xFFFFF000);
+    movzx_r_word(inout g, 2, 13, 4);
+    and_ri(inout g, 2, 7);
+    // ELF PF_R/W/X bits are 4/2/1; Linux PROT_READ/WRITE/EXEC are 1/2/4.
+    mov_rr(inout g, 8, 2);
+    and_ri(inout g, 8, 2);
+    mov_rr(inout g, 1, 2);
+    and_ri(inout g, 1, 1);
+    shl_ri(inout g, 1, 2);
+    or_rr(inout g, 8, 1);
+    mov_rr(inout g, 1, 2);
+    and_ri(inout g, 1, 4);
+    shr_ri(inout g, 1, 2);
+    or_rr(inout g, 8, 1);
+    mov_rr(inout g, 2, 8);
+    mov_eax(inout g, 10);
+    syscall_instr(inout g);
+    test_rax(inout g);
+    jcc_label(inout g, 8, "dl_bad");
     mark(inout g, "dl_ph_next");
     mov_rm_local(inout g, 9, -136);
     inc_r(inout g, 9);
@@ -20804,6 +21729,10 @@ fn emit_runtime(g: inout Asm) {
     xor_rr(inout g, 3, 3);
     xor_rr(inout g, 8, 8);
     mark(inout g, "dl_dyn_loop");
+    mov_rm_local(inout g, 0, -432);
+    sub_rr(inout g, 0, 13);
+    cmp_ri(inout g, 0, 16);
+    jcc_label(inout g, 2, "dl_bad");
     mov_rm_base(inout g, 0, 13, 0);
     test_rax(inout g);
     jcc_label(inout g, 4, "dl_dyn_done");
@@ -21096,6 +22025,20 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 0, 6);
     test_rax(inout g);
     jcc_label(inout g, 4, "dl_no_relr");
+    mov_rr(inout g, 1, 6);
+    and_ri(inout g, 1, 7);
+    test_reg(inout g, 1);
+    jcc_label(inout g, 5, "dl_bad");
+    mov_rm_local(inout g, 0, -200);
+    mov_rr(inout g, 1, 0);
+    sub_rr(inout g, 1, 12);
+    mov_ri(inout g, 2, 0x10000000);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 1);
+    add_rr(inout g, 8, 6);
+    cmp_rr(inout g, 8, 2);
+    jcc_label(inout g, 7, "dl_bad");
     mov_rr(inout g, 2, 12);
     call_label(inout g, "rt_apply_relr");
     mark(inout g, "dl_no_relr");
@@ -21105,6 +22048,22 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 0, 6);
     test_rax(inout g);
     jcc_label(inout g, 4, "dl_no_rela");
+    mov_rr(inout g, 0, 6);
+    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 1, 24);
+    div_r(inout g, 1);
+    test_reg(inout g, 2);
+    jcc_label(inout g, 5, "dl_bad");
+    mov_rm_local(inout g, 0, -168);
+    mov_rr(inout g, 1, 0);
+    sub_rr(inout g, 1, 12);
+    mov_ri(inout g, 2, 0x10000000);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 1);
+    add_rr(inout g, 8, 6);
+    cmp_rr(inout g, 8, 2);
+    jcc_label(inout g, 7, "dl_bad");
     mov_rr(inout g, 2, 12);
     mov_rm_local(inout g, 1, -104);
     mov_rm_local(inout g, 8, -368);
@@ -21122,6 +22081,22 @@ fn emit_runtime(g: inout Asm) {
     add_rr(inout g, 0, 6);
     test_rax(inout g);
     jcc_label(inout g, 4, "dl_no_jmprel");
+    mov_rr(inout g, 0, 6);
+    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 1, 24);
+    div_r(inout g, 1);
+    test_reg(inout g, 2);
+    jcc_label(inout g, 5, "dl_bad");
+    mov_rm_local(inout g, 0, -184);
+    mov_rr(inout g, 1, 0);
+    sub_rr(inout g, 1, 12);
+    mov_ri(inout g, 2, 0x10000000);
+    cmp_rr(inout g, 1, 2);
+    jcc_label(inout g, 3, "dl_bad");
+    mov_rr(inout g, 8, 1);
+    add_rr(inout g, 8, 6);
+    cmp_rr(inout g, 8, 2);
+    jcc_label(inout g, 7, "dl_bad");
     mov_rr(inout g, 2, 12);
     mov_rm_local(inout g, 1, -104);
     mov_rm_local(inout g, 8, -368);
@@ -21764,6 +22739,16 @@ fn m2_sample_abs(value: i64) -> i64 {
     return value;
 }
 
+fn emit_seed_pick(g: inout Asm, base: usize, count: usize) {
+    mov_ri(inout g, 9, data_base() + 48064);
+    mov_rm_base(inout g, 0, 9, 0);
+    add_ri(inout g, 0, base);
+    xor_rr(inout g, 2, 2);
+    mov_ri(inout g, 1, count);
+    div_r(inout g, 1);
+    mov_rr(inout g, 0, 2);
+}
+
 fn m2_sample_candidates(tdecl: ast.TestDecl) -> List[i64] {
     var out: List[i64] = List.new();
     var collected: List[i64] = List.new();
@@ -21871,6 +22856,51 @@ pub fn generate_tests(prog: ast.Program) -> Result[Bytes, Text] {
     g.release = prog.release;
     emit_runtime(inout g);
     mark(inout g, "_start");
+    mov_rr(inout g, 0, 4);
+    mov_rm_base(inout g, 1, 0, 0);
+    mov_ri(inout g, 9, data_base());
+    mov_mr_base(inout g, 1, 9, 0);
+    mov_ri(inout g, 8, 8);
+    add_rr(inout g, 8, 0);
+    mov_mr_base(inout g, 8, 9, 8);
+    mov_ri(inout g, 8, 16);
+    add_rr(inout g, 8, 0);
+    mov_mr_base(inout g, 8, 9, 16);
+    mov_ri(inout g, 9, data_base() + 48064);
+    xor_rr(inout g, 0, 0);
+    mov_mr_base(inout g, 0, 9, 0);
+    mov_ri(inout g, 9, data_base());
+    mov_rm_base(inout g, 0, 9, 0);
+    cmp_ri(inout g, 0, 2);
+    jcc_label(inout g, 2, "seed_no_arg");
+    mov_rm_base(inout g, 1, 9, 8);
+    mov_rm_base(inout g, 0, 1, 8);
+    mov_rr(inout g, 8, 0);
+    xor_rr(inout g, 0, 0);
+    mark(inout g, "seed_parse");
+    movzx_r_byte(inout g, 1, 8, 0);
+    test_reg(inout g, 1);
+    jcc_label(inout g, 4, "seed_store");
+    cmp_ri(inout g, 1, 48);
+    jcc_label(inout g, 2, "seed_bad");
+    cmp_ri(inout g, 1, 57);
+    jcc_label(inout g, 7, "seed_bad");
+    mov_rr(inout g, 10, 0);
+    shl_ri(inout g, 10, 3);
+    mov_rr(inout g, 11, 0);
+    shl_ri(inout g, 11, 1);
+    add_rr(inout g, 10, 11);
+    sub_ri(inout g, 1, 48);
+    add_rr(inout g, 10, 1);
+    mov_rr(inout g, 0, 10);
+    inc_r(inout g, 8);
+    jmp_label(inout g, "seed_parse");
+    mark(inout g, "seed_bad");
+    xor_rr(inout g, 0, 0);
+    mark(inout g, "seed_store");
+    mov_ri(inout g, 9, data_base() + 48064);
+    mov_mr_base(inout g, 0, 9, 0);
+    mark(inout g, "seed_no_arg");
     prologue(inout g, 4096);
     mov_ri(inout g, 9, data_base() + 48000);
     xor_rr(inout g, 0, 0);
@@ -21883,6 +22913,13 @@ pub fn generate_tests(prog: ast.Program) -> Result[Bytes, Text] {
     var ti: usize = 0;
     for (tdecl in mod.tests) {
         let candidates = m2_sample_candidates(tdecl);
+        var pick_table: usize = 0;
+        if (candidates.len() > 0) {
+            pick_table = data_base() + g.data.len();
+            for (pick_value in candidates) {
+                data_pos(inout g, cast_usize(pick_value), 8);
+            }
+        }
         var samples: usize = 1;
         if (tdecl.is_property && tdecl.params.len() > 0) {
             samples = candidates.len();
@@ -21903,19 +22940,21 @@ pub fn generate_tests(prog: ast.Program) -> Result[Bytes, Text] {
             var param_index: usize = 0;
             while (param_index < tdecl.params.len()) {
                 let param = tdecl.params.get(param_index) ?? ast.new_param("", "", "", 0, 0, 0, 0);
-                var pick: i64 = 0i64;
                 if (candidates.len() > 0) {
-                    pick = candidates.get(((sample_index + param_index * 11) % candidates.len())) ?? 0i64;
-                }
-                var value: usize = cast_usize(pick);
-                if (param.ty == "bool") {
-                    if (pick % 2i64 == 0i64) {
-                        value = 1;
-                    } else {
-                        value = 0;
+                    emit_seed_pick(inout g, sample_index + param_index * 11, candidates.len());
+                    shl_ri(inout g, 0, 3);
+                    mov_ri(inout g, 9, pick_table);
+                    add_rr(inout g, 9, 0);
+                    mov_rm_base(inout g, 0, 9, 0);
+                    if (param.ty == "bool") {
+                        mov_rr(inout g, 1, 0);
+                        and_ri(inout g, 1, 1);
+                        mov_ri(inout g, 0, 1);
+                        xor_rr(inout g, 0, 1);
                     }
+                } else {
+                    mov_ri(inout g, 0, 0);
                 }
-                mov_ri(inout g, 0, value);
                 let slot = scope_add(inout scope, param.name, param.ty);
                 mov_mr_local(inout g, 0, -8 * slot);
                 param_index += 1;
@@ -21949,28 +22988,35 @@ pub fn generate_tests(prog: ast.Program) -> Result[Bytes, Text] {
             mov_ri(inout g, 9, data_base() + 48024);
             mov_rm_base(inout g, 6, 9, 0);
             call_label(inout g, "rt_write_stdout");
-            var minimized = "";
             if (tdecl.params.len() > 0) {
-                minimized = "\n  minimized:";
+                let minimized_prefix = "\n  minimized:";
+                let minimized_addr = add_text(inout g, minimized_prefix);
+                emit_static_write(inout g, minimized_addr, minimized_prefix.len());
                 var mi2: usize = 0;
                 while (mi2 < tdecl.params.len()) {
                     let param = tdecl.params.get(mi2) ?? ast.new_param("", "", "", 0, 0, 0, 0);
-                    var pick2: i64 = 0i64;
-                    if (candidates.len() > 0) {
-                        pick2 = candidates.get(((sample_index + mi2 * 11) % candidates.len())) ?? 0i64;
+                    let label_text = f" {param.name}=";
+                    let label_addr = add_text(inout g, label_text);
+                    emit_static_write(inout g, label_addr, label_text.len());
+                    let slot = scope_slot(scope, param.name);
+                    if (slot >= 0) {
+                        mov_rm_local(inout g, 7, -8 * slot);
+                        if (param.ty == "bool") {
+                            call_label(inout g, "rt_print_bool");
+                        } else {
+                            call_label(inout g, "rt_print_int");
+                        }
                     }
-                    let shown = if (param.ty == "bool") {
-                        if (pick2 % 2i64 == 0i64) { "true" } else { "false" }
-                    } else {
-                        f"{pick2}"
-                    };
-                    minimized = f"{minimized} {param.name}={shown}";
                     mi2 += 1;
                 }
+                let minimized_nl = "\n";
+                let minimized_nl_addr = add_text(inout g, minimized_nl);
+                emit_static_write(inout g, minimized_nl_addr, 1);
+            } else {
+                let minimized_nl = "\n";
+                let minimized_nl_addr = add_text(inout g, minimized_nl);
+                emit_static_write(inout g, minimized_nl_addr, 1);
             }
-            let suffix = f"{minimized}\n";
-            let suffix_addr = add_text(inout g, suffix);
-            emit_static_write(inout g, suffix_addr, suffix.len());
             mov_ri(inout g, 9, data_base() + 48048);
             mov_rm_base(inout g, 0, 9, 0);
             inc_r(inout g, 0);

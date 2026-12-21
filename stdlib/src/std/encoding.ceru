@@ -65,6 +65,88 @@ pub fn hex_decode(value: Text) -> Result[Bytes, ParseError] {
     return Ok(out);
 }
 
+fn base64_value(byte_value: u8) -> i64 {
+    if (byte_value >= 65 && byte_value <= 90) {
+        return (byte_value - 65u8) as? i64 ?? -1;
+    }
+    if (byte_value >= 97 && byte_value <= 122) {
+        return ((byte_value - 97u8) as? i64 ?? -1) + 26;
+    }
+    if (byte_value >= 48 && byte_value <= 57) {
+        return ((byte_value - 48u8) as? i64 ?? -1) + 52;
+    }
+    if (byte_value == 43u8) {
+        return 62;
+    }
+    if (byte_value == 47u8) {
+        return 63;
+    }
+    return -1;
+}
+
+pub fn base64_decode(value: Text) -> Result[Bytes, ParseError] {
+    let bytes = value.bytes();
+    if (bytes.len() % 4 != 0) {
+        return Err(ParseError { message: "base64 input length must be a multiple of four" });
+    }
+    var out = Bytes.new();
+    var i: usize = 0;
+    while (i < bytes.len()) {
+        let c0 = bytes.get(i) ?? 0;
+        let c1 = bytes.get(i + 1) ?? 0;
+        let c2 = bytes.get(i + 2) ?? 0;
+        let c3 = bytes.get(i + 3) ?? 0;
+        let last = i + 4 == bytes.len();
+        let a = base64_value(c0);
+        let b = base64_value(c1);
+        if (a < 0 || b < 0) {
+            return Err(ParseError { message: "invalid base64 character" });
+        }
+        var c: i64 = 0;
+        var d: i64 = 0;
+        let pad2 = c2 == 61u8;
+        let pad3 = c3 == 61u8;
+        if (pad2 && !pad3) {
+            return Err(ParseError { message: "invalid base64 padding" });
+        }
+        if (!pad2) {
+            c = base64_value(c2);
+            if (c < 0) {
+                return Err(ParseError { message: "invalid base64 character" });
+            }
+        }
+        if (!pad3) {
+            d = base64_value(c3);
+            if (d < 0) {
+                return Err(ParseError { message: "invalid base64 character" });
+            }
+        }
+        if ((pad2 || pad3) && !last) {
+            return Err(ParseError { message: "base64 padding must be at the end" });
+        }
+        if (pad2 && pad3 && (b & 15) != 0) {
+            return Err(ParseError { message: "invalid base64 trailing bits" });
+        }
+        if (pad3 && !pad2 && (c & 3) != 0) {
+            return Err(ParseError { message: "invalid base64 trailing bits" });
+        }
+        let au = a as? u32 ?? 0u32;
+        let bu = b as? u32 ?? 0u32;
+        let cu = c as? u32 ?? 0u32;
+        let du = d as? u32 ?? 0u32;
+        let n = (au << 18) | (bu << 12) | (cu << 6) | du;
+        out.push(((n >> 16) & 255) as? u8 ?? 0u8);
+        if (!pad2) {
+            out.push(((n >> 8) & 255) as? u8 ?? 0u8);
+        }
+        if (!pad2 && !pad3) {
+            out.push((n & 255) as? u8 ?? 0u8);
+        }
+        i += 4;
+    }
+    return Ok(out);
+}
+
 pub fn base64_encode(value: Bytes) -> Text {
     let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let chars = alphabet.chars();

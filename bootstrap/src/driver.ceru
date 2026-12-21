@@ -333,7 +333,7 @@ fn cfg_value_matches(prog: ast.Program, key: Text, value: Text) -> bool {
         return value == "true";
     }
     if (key == "test") {
-        return value == "true";
+        return value == "false";
     }
     return false;
 }
@@ -553,7 +553,28 @@ pub fn load_config(caps: Caps, entry: Text, stdlib: Text, manifest_opt: Text, ru
                         lock_hash = res.lockfile_hash;
                         var ri: usize = 1;
                         while (ri < res.roots.len()) {
-                            deps.push(res.roots.get(ri) ?? "");
+                            let dep_root = res.roots.get(ri) ?? "";
+                            deps.push(dep_root);
+                            match (manifest.load(caps, path.join(dep_root, "cerulean.toml"))) {
+                                Ok(dm) => {
+                                    for (spec in dm.foreigns) {
+                                        let dyn_text = if (spec.dynamic) { "true" } else { "false" };
+                                        let opt_text = if (spec.optional) { "true" } else { "false" };
+                                        let encoded = f"{spec.name}|{spec.lang}|{spec.runtime}|{spec.abi}|{spec.target}|{spec.trust}|{dyn_text}|{opt_text}|{spec.soname}|{join_texts(spec.link, ",")}|{join_texts(spec.symbols, ",")}|{join_texts(spec.sources, ",")}|{join_texts(spec.headers, ",")}|{join_texts(spec.include, ",")}";
+                                        var present = false;
+                                        for (existing in foreign_meta) {
+                                            if (existing == encoded) {
+                                                present = true;
+                                            }
+                                        }
+                                        if (!present) {
+                                            foreign_meta.push(encoded);
+                                        }
+                                    }
+                                },
+                                Err(_) => {
+                                },
+                            }
                             ri += 1;
                         }
                     },

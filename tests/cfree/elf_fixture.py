@@ -20,11 +20,11 @@ SYM_OFF = 0x400
 HASH_OFF = 0x460
 DYN_OFF = 0x4A0
 RELA_OFF = 0x550
-GOT_OFF = 0x590
-DATA_OFF = 0x5A0
-INIT_ARRAY_OFF = 0x5A8
-IFUNC_GOT_OFF = 0x5B0
-FILE_SIZE = 0x5D0
+GOT_OFF = 0x1590
+DATA_OFF = 0x15A0
+INIT_ARRAY_OFF = 0x15A8
+IFUNC_GOT_OFF = 0x15B0
+FILE_SIZE = 0x15D0
 
 
 def gnu_hash(name: bytes) -> int:
@@ -118,15 +118,15 @@ def build_demo_shared_object(path: Path, gnu: bool = False) -> None:
         0,
         64,
         56,
-        3,
+        4,
         0,
         0,
         0,
     )
-    # PT_LOAD (RWX, whole image) and PT_DYNAMIC
+    # PT_LOAD (RX code/rodata), PT_DYNAMIC, PT_LOAD (RW data), GNU_STACK.
     struct.pack_into(
         "<IIQQQQQQ", image, 64,
-        1, 7, 0, 0, 0, FILE_SIZE, FILE_SIZE, 0x1000,
+        1, 5, 0, 0, 0, 0x1000, 0x1000, 0x1000,
     )
     struct.pack_into(
         "<IIQQQQQQ", image, 64 + 56,
@@ -134,6 +134,10 @@ def build_demo_shared_object(path: Path, gnu: bool = False) -> None:
     )
     struct.pack_into(
         "<IIQQQQQQ", image, 64 + 112,
+        1, 6, 0x1000, 0x1000, 0x1000, FILE_SIZE - 0x1000, FILE_SIZE - 0x1000, 0x1000,
+    )
+    struct.pack_into(
+        "<IIQQQQQQ", image, 64 + 168,
         0x6474E551, 6, 0, 0, 0, 0, 0, 16,
     )
     path.write_bytes(image)
@@ -145,18 +149,20 @@ def _elf_header(image: bytearray, entry: int, phnum: int, size: int) -> None:
         b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
         3, 62, 1, entry, 64, 0, 0, 64, 56, phnum, 0, 0, 0,
     )
-    struct.pack_into("<IIQQQQQQ", image, 64, 1, 7, 0, 0, 0, size, size, 0x1000)
+    struct.pack_into("<IIQQQQQQ", image, 64, 1, 5, 0, 0, 0, 0x1000, 0x1000, 0x1000)
     struct.pack_into("<IIQQQQQQ", image, 64 + 56, 2, 6, 0, 0, 0, 0, 0, 8)
-    struct.pack_into("<IIQQQQQQ", image, 64 + 112, 0x6474E551, 6, 0, 0, 0, 0, 0, 16)
+    struct.pack_into("<IIQQQQQQ", image, 64 + 112, 1, 6, 0x1000, 0x1000, 0x1000, size - 0x1000, size - 0x1000, 0x1000)
+    struct.pack_into("<IIQQQQQQ", image, 64 + 168, 0x6474E551, 6, 0, 0, 0, 0, 0, 16)
 
 
 def build_dependency_objects(dep_path: Path, main_path: Path) -> None:
     # Dependency: constructor writes 88, dep_value() reads it; it also names
     # libceru_main.so as a cyclic dependency so dedup stops the recursion.
-    dep = bytearray(0x530)
-    dep_disp = 0x510 - (0x200 + 7)
-    dep[0x200:0x207] = bytes.fromhex("488b05") + struct.pack("<i", dep_disp) + b"\xc3"
-    init_disp = 0x510 - (0x210 + 11)
+    dep = bytearray(0x1530)
+    dep_disp = 0x1510 - (0x200 + 7)
+    dep_code = bytes.fromhex("488b05") + struct.pack("<i", dep_disp) + b"\xc3"
+    dep[0x200:0x200 + len(dep_code)] = dep_code
+    init_disp = 0x1510 - (0x210 + 11)
     dep[0x210:0x21C] = bytes.fromhex("48c705") + struct.pack("<i", init_disp) + struct.pack("<I", 88) + b"\xc3"
     dep[0x300:0x31B] = b"\x00dep_value\x00libceru_main.so\x00"
     struct.pack_into("<IBBHQQ", dep, 0x400, 0, 0, 0, 0, 0, 0)
@@ -167,30 +173,31 @@ def build_dependency_objects(dep_path: Path, main_path: Path) -> None:
         dep_hash = (dep_hash * 33 + byte) & 0xFFFFFFFF
     bloom = (1 << (dep_hash % 64)) | (1 << ((dep_hash >> 5) % 64))
     struct.pack_into("<IIIIQII", dep, 0x440, 1, 1, 1, 5, bloom, 1, dep_hash | 1)
-    for index, (tag, value) in enumerate(((1, 11), (5, 0x300), (6, 0x400), (10, 27), (11, 24), (0x6FFFFEF5, 0x440), (25, 0x500), (27, 8), (0, 0))):
+    for index, (tag, value) in enumerate(((1, 11), (5, 0x300), (6, 0x400), (10, 27), (11, 24), (0x6FFFFEF5, 0x440), (25, 0x1500), (27, 8), (0, 0))):
         struct.pack_into("<QQ", dep, 0x470 + index * 16, tag, value)
-    struct.pack_into("<Q", dep, 0x500, 0x210)
-    struct.pack_into("<Q", dep, 0x510, 77)
-    _elf_header(dep, 0x200, 3, 0x530)
+    struct.pack_into("<Q", dep, 0x1500, 0x210)
+    struct.pack_into("<Q", dep, 0x1510, 77)
+    _elf_header(dep, 0x200, 4, 0x1530)
     struct.pack_into("<IIQQQQQQ", dep, 64 + 56, 2, 6, 0x470, 0x470, 0x470, 0x90, 0x90, 8)
     dep_path.write_bytes(dep)
 
     # Main: call_dep() loads an undefined dep_value GOT entry and calls it.
-    main = bytearray(0x540)
-    disp = 0x520 - (0x200 + 7)
-    main[0x200:0x20B] = bytes.fromhex("488b05") + struct.pack("<i", disp) + bytes.fromhex("ffd0c3")
+    main = bytearray(0x1540)
+    disp = 0x1520 - (0x200 + 7)
+    main_code = bytes.fromhex("488b05") + struct.pack("<i", disp) + bytes.fromhex("ffd0c3")
+    main[0x200:0x200 + len(main_code)] = main_code
     main[0x300:0x300 + 35] = b"\x00call_dep\x00dep_value\x00libceru_dep.so\x00"
     struct.pack_into("<IBBHQQ", main, 0x400, 0, 0, 0, 0, 0, 0)
     struct.pack_into("<IBBHQQ", main, 0x418, 1, 0x12, 0, 1, 0x200, 11)
     struct.pack_into("<IBBHQQ", main, 0x430, 10, 0x12, 0, 0, 0, 0)
     struct.pack_into("<IIIIII", main, 0x460, 1, 3, 1, 0, 0, 0)
-    struct.pack_into("<QQq", main, 0x500, 0x520, (2 << 32) | 6, 0)
+    struct.pack_into("<QQq", main, 0x500, 0x1520, (2 << 32) | 6, 0)
     dynamic = (
         (5, 0x300), (6, 0x400), (10, 35), (11, 24), (4, 0x460),
         (7, 0x500), (8, 24), (1, 20), (0, 0),
     )
     for index, (tag, value) in enumerate(dynamic):
         struct.pack_into("<QQ", main, 0x470 + index * 16, tag, value)
-    _elf_header(main, 0x200, 3, 0x540)
+    _elf_header(main, 0x200, 4, 0x1540)
     struct.pack_into("<IIQQQQQQ", main, 64 + 56, 2, 6, 0x470, 0x470, 0x470, len(dynamic) * 16, len(dynamic) * 16, 8)
     main_path.write_bytes(main)

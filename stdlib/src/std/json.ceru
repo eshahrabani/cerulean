@@ -143,6 +143,28 @@ fn parse_string(parser: inout JsonParser) -> Result[Text, JsonError] {
                     codepoint = codepoint * 16u32 + (digit as u32);
                     count += 1;
                 }
+                if (codepoint >= 55296u32 && codepoint <= 56319u32) {
+                    if (parser.pos + 6 > parser.bytes.len() || (parser.bytes.get(parser.pos) ?? 0) != 92 || (parser.bytes.get(parser.pos + 1) ?? 0) != 117) {
+                        return Err(error("unpaired high surrogate", parser.pos));
+                    }
+                    parser.pos += 2;
+                    var low: u32 = 0;
+                    var low_count: usize = 0;
+                    while (low_count < 4) {
+                        let digit = hex_value(advance(inout parser));
+                        if (digit == 255u8) {
+                            return Err(error("invalid low surrogate escape", parser.pos));
+                        }
+                        low = low * 16u32 + (digit as u32);
+                        low_count += 1;
+                    }
+                    if (low < 56320u32 || low > 57343u32) {
+                        return Err(error("invalid low surrogate", parser.pos));
+                    }
+                    codepoint = 65536u32 + ((codepoint - 55296u32) << 10) + (low - 56320u32);
+                } else if (codepoint >= 56320u32 && codepoint <= 57343u32) {
+                    return Err(error("unpaired low surrogate", parser.pos));
+                }
                 push_utf8(inout out, codepoint);
             } else {
                 return Err(error("invalid escape sequence", parser.pos));
@@ -166,13 +188,24 @@ fn parse_number(parser: inout JsonParser) -> Result[Json, JsonError] {
     if (parser.pos >= parser.bytes.len() || !is_digit(peek(parser))) {
         return Err(error("expected a number", start));
     }
-    var integer: i64 = 0;
+    var magnitude: u64 = 0;
     var integer_float: f64 = 0.0;
+    var integer_overflow = false;
     while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
         let byte = advance(inout parser);
-        let digit = (byte as i64) - 48;
-        integer = integer * 10 + digit;
+        let digit = (byte as u64) - 48u64;
+        if (!integer_overflow) {
+            let limit = if (negative) { 9223372036854775808u64 } else { 9223372036854775807u64 };
+            if (magnitude > 922337203685477580u64 || (magnitude == 922337203685477580u64 && digit > (limit - magnitude * 10u64))) {
+                integer_overflow = true;
+            } else {
+                magnitude = magnitude * 10u64 + digit;
+            }
+        }
         integer_float = integer_float * 10.0 + (((byte as i32) - 48) as f64);
+    }
+    if (integer_float > 1.7976931348623157e308) {
+        return Err(error("number out of range", start));
     }
     if (parser.pos < parser.bytes.len() && peek(parser) == 46) {
         parser.pos += 1;
@@ -201,7 +234,16 @@ fn parse_number(parser: inout JsonParser) -> Result[Json, JsonError] {
             var exponent: i64 = 0;
             while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
                 let byte = advance(inout parser);
+                if (exponent > 100000000i64) {
+                    return Err(error("exponent out of range", parser.pos));
+                }
                 exponent = exponent * 10 + ((byte as i64) - 48);
+            }
+            if (exponent > 400i64) {
+                if (exponent_negative) {
+                    return Ok(Json.Float { value: 0.0 });
+                }
+                return Err(error("number out of range", start));
             }
             var i: i64 = 0;
             while (i < exponent) {
@@ -233,7 +275,16 @@ fn parse_number(parser: inout JsonParser) -> Result[Json, JsonError] {
         var exponent: i64 = 0;
         while (parser.pos < parser.bytes.len() && is_digit(peek(parser))) {
             let byte = advance(inout parser);
+            if (exponent > 100000000i64) {
+                return Err(error("exponent out of range", parser.pos));
+            }
             exponent = exponent * 10 + ((byte as i64) - 48);
+        }
+        if (exponent > 400i64) {
+            if (exponent_negative) {
+                return Ok(Json.Float { value: 0.0 });
+            }
+            return Err(error("number out of range", start));
         }
         var value = integer_float;
         var i: i64 = 0;
@@ -248,14 +299,29 @@ fn parse_number(parser: inout JsonParser) -> Result[Json, JsonError] {
         if (negative) {
             value = -value;
         }
+        if (value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
+            return Err(error("number out of range", start));
+        }
         return Ok(Json.Float { value: value });
     }
-    let signed = if (negative) {
-        -integer
-    } else {
-        integer
-    };
-    return Ok(Json.Int { value: signed });
+    if (integer_overflow) {
+        var value = integer_float;
+        if (negative) {
+            value = -value;
+        }
+        if (value > 1.7976931348623157e308 || value < -1.7976931348623157e308) {
+            return Err(error("number out of range", start));
+        }
+        return Ok(Json.Float { value: value });
+    }
+    if (negative) {
+        if (magnitude == 9223372036854775808u64) {
+            let minimum = -9223372036854775807i64 - 1i64;
+            return Ok(Json.Int { value: minimum });
+        }
+        return Ok(Json.Int { value: -((magnitude as? i64) ?? 0i64) });
+    }
+    return Ok(Json.Int { value: (magnitude as? i64) ?? 0i64 });
 }
 
 fn parse_array(parser: inout JsonParser) -> Result[Json, JsonError] {
@@ -368,6 +434,23 @@ pub fn parse(text: Text) -> Result[Json, JsonError] {
     return Ok(value);
 }
 
+fn control_escape(value: u8) -> Text {
+    let digits = "0123456789abcdef";
+    let high = (value >> 4) & 15u8;
+    let low = value & 15u8;
+    var out = Bytes.new();
+    out.push(92);
+    out.push(117);
+    out.push(48);
+    out.push(48);
+    out.push(digits.bytes().get(high as usize) ?? 48);
+    out.push(digits.bytes().get(low as usize) ?? 48);
+    return match (Text.from_utf8(out)) {
+        Ok(text) => text,
+        Err(_) => "\\u0000",
+    };
+}
+
 fn quote(value: Text) -> Text {
     var out = "\"";
     for (ch in value.chars()) {
@@ -382,7 +465,12 @@ fn quote(value: Text) -> Text {
         } else if (ch == "\r") {
             out = out + "\\r";
         } else {
-            out = out + ch;
+            let cb = ch.bytes();
+            if (cb.len() == 1 && (cb.get(0) ?? 0) < 32u8) {
+                out = out + control_escape(cb.get(0) ?? 0);
+            } else {
+                out = out + ch;
+            }
         }
     }
     return out + "\"";
@@ -397,7 +485,11 @@ pub fn stringify(value: Json) -> Text {
             "false"
         },
         Json.Int { value: number } => f"{number}",
-        Json.Float { value: number } => f"{number}",
+        Json.Float { value: number } => if (number != number || number > 1.7976931348623157e308 || number < -1.7976931348623157e308) {
+            "null"
+        } else {
+            f"{number}"
+        },
         Json.Text { value: text } => quote(text),
         Json.Array { items: items } => {
             var out = "[";

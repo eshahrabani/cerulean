@@ -86,6 +86,301 @@ fn list_has(items: List[Text], needle: Text) -> bool {
     return false;
 }
 
+fn valid_package_name(name: Text) -> bool {
+    if (name == "" || name.len() > 64) {
+        return false;
+    }
+    let data = name.bytes();
+    let first = data.get(0) ?? 0;
+    if (first < 97 || first > 122) {
+        return false;
+    }
+    var i: usize = 1;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45;
+        if (!ok) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn quoted_valid(value: Text) -> bool {
+    let trimmed = text.trim(value);
+    let data = trimmed.bytes();
+    if (data.len() < 2 || (data.get(0) ?? 0) != 34 || (data.get(data.len() - 1) ?? 0) != 34) {
+        return false;
+    }
+    var escaped = false;
+    var i: usize = 1;
+    while (i + 1 < data.len()) {
+        let c = data.get(i) ?? 0;
+        if (escaped) {
+            if (c < 32) {
+                return false;
+            }
+            escaped = false;
+        } else if (c == 92) {
+            escaped = true;
+        } else if (c == 34) {
+            return false;
+        } else if (c < 32) {
+            return false;
+        }
+        i += 1;
+    }
+    return !escaped;
+}
+
+fn array_syntax_valid(value: Text, allow_inline: bool) -> bool {
+    let trimmed = text.trim(value);
+    let data = trimmed.bytes();
+    if (data.len() < 2 || (data.get(0) ?? 0) != 91 || (data.get(data.len() - 1) ?? 0) != 93) {
+        return false;
+    }
+    var i: usize = 1;
+    let end = data.len() - 1;
+    while (i < end) {
+        while (i < end && ((data.get(i) ?? 0) == 32 || (data.get(i) ?? 0) == 9)) {
+            i += 1;
+        }
+        if (i >= end) {
+            return true;
+        }
+        let c = data.get(i) ?? 0;
+        if (c == 34) {
+            i += 1;
+            var escaped = false;
+            var closed = false;
+            while (i < end) {
+                let qc = data.get(i) ?? 0;
+                if (escaped) {
+                    escaped = false;
+                } else if (qc == 92) {
+                    escaped = true;
+                } else if (qc == 34) {
+                    closed = true;
+                    i += 1;
+                    break;
+                } else if (qc < 32) {
+                    return false;
+                }
+                i += 1;
+            }
+            if (!closed || escaped) {
+                return false;
+            }
+        } else if (allow_inline && c == 123) {
+            i += 1;
+            var quoted = false;
+            var escaped = false;
+            var closed = false;
+            var nested = false;
+            while (i < end) {
+                let ic = data.get(i) ?? 0;
+                if (quoted) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (ic == 92) {
+                        escaped = true;
+                    } else if (ic == 34) {
+                        quoted = false;
+                    } else if (ic < 32) {
+                        return false;
+                    }
+                } else if (ic == 34) {
+                    quoted = true;
+                } else if (ic == 125) {
+                    closed = true;
+                    i += 1;
+                    break;
+                } else if (ic == 123) {
+                    nested = true;
+                }
+                i += 1;
+            }
+            if (!closed || quoted || escaped || nested) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        while (i < end && ((data.get(i) ?? 0) == 32 || (data.get(i) ?? 0) == 9)) {
+            i += 1;
+        }
+        if (i >= end) {
+            return true;
+        }
+        if ((data.get(i) ?? 0) != 44) {
+            return false;
+        }
+        i += 1;
+        while (i < end && ((data.get(i) ?? 0) == 32 || (data.get(i) ?? 0) == 9)) {
+            i += 1;
+        }
+        if (i >= end) {
+            return true;
+        }
+        if ((data.get(i) ?? 0) == 44) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn inline_table_valid(value: Text, allow_bool: bool) -> bool {
+    let trimmed = text.trim(value);
+    let data = trimmed.bytes();
+    if (data.len() < 2 || (data.get(0) ?? 0) != 123 || (data.get(data.len() - 1) ?? 0) != 125) {
+        return false;
+    }
+    let body = slice_text_bytes(trimmed, 1, trimmed.len() - 1);
+    let bytes = body.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    var saw_field = false;
+    while (i <= bytes.len()) {
+        let at_end = i == bytes.len();
+        let c = if (at_end) { 0 } else { bytes.get(i) ?? 0 };
+        if (!at_end && c == 34) {
+            i += 1;
+            var escaped = false;
+            var closed = false;
+            while (i <= bytes.len()) {
+                if (i == bytes.len()) {
+                    break;
+                }
+                let qc = bytes.get(i) ?? 0;
+                if (escaped) {
+                    escaped = false;
+                } else if (qc == 92) {
+                    escaped = true;
+                } else if (qc == 34) {
+                    closed = true;
+                    i += 1;
+                    break;
+                } else if (qc < 32) {
+                    return false;
+                }
+                i += 1;
+            }
+            if (!closed || escaped) {
+                return false;
+            }
+            continue;
+        }
+        if (!at_end && (c == 123 || c == 125)) {
+            return false;
+        }
+        if (at_end || c == 44) {
+            let segment = text.trim(slice_text_bytes(body, start, i));
+            if (segment == "") {
+                return false;
+            }
+            let eq = find_byte(segment, 61);
+            if (eq >= segment.len()) {
+                return false;
+            }
+            let key_name = text.trim(slice_text_bytes(segment, 0, eq));
+            let val = text.trim(slice_text_bytes(segment, eq + 1, segment.len()));
+            if (!valid_field_key(key_name)) {
+                return false;
+            }
+            if (val != "true" && val != "false" && !quoted_valid(val)) {
+                return false;
+            }
+            if ((val == "true" || val == "false") && !allow_bool) {
+                return false;
+            }
+            saw_field = true;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return saw_field;
+}
+
+fn valid_field_key(name: Text) -> bool {
+    if (name == "") {
+        return false;
+    }
+    let data = name.bytes();
+    var i: usize = 0;
+    while (i < data.len()) {
+        let c = data.get(i) ?? 0;
+        let ok = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
+        if (!ok) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn inline_key_allowed(key_name: Text, allowed: List[Text]) -> bool {
+    for (item in allowed) {
+        if (item == key_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn inline_table_keys_valid(value: Text, allowed: List[Text], allow_bool: bool) -> bool {
+    if (!inline_table_valid(value, allow_bool)) {
+        return false;
+    }
+    let trimmed = text.trim(value);
+    let body = slice_text_bytes(trimmed, 1, trimmed.len() - 1);
+    let bytes = body.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= bytes.len()) {
+        let at_end = i == bytes.len();
+        let c = if (at_end) { 0 } else { bytes.get(i) ?? 0 };
+        if (!at_end && c == 34) {
+            i += 1;
+            var escaped = false;
+            while (i < bytes.len()) {
+                let qc = bytes.get(i) ?? 0;
+                if (escaped) {
+                    escaped = false;
+                } else if (qc == 92) {
+                    escaped = true;
+                } else if (qc == 34) {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if (at_end || c == 44) {
+            let segment = text.trim(slice_text_bytes(body, start, i));
+            let eq = find_byte(segment, 61);
+            let key_name = text.trim(slice_text_bytes(segment, 0, eq));
+            if (!inline_key_allowed(key_name, allowed)) {
+                return false;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn package_hash_rel_included(rel: Text) -> bool {
+    if (rel == "cerulean.lock") {
+        return false;
+    }
+    if (rel.starts_with(".git/") || rel.starts_with("build/") || rel.starts_with("target/") || rel.starts_with(".ceru/")) {
+        return false;
+    }
+    return true;
+}
+
 fn find_byte(text_value: Text, needle: u8) -> usize {
     let data = text_value.bytes();
     var i: usize = 0;
@@ -262,7 +557,12 @@ fn parse_array_item(item: Text) -> Text {
         }
         let name = inline_field(inner, "name");
         if (name != "") {
-            return parse_quoted(name);
+            let parsed_name = parse_quoted(name);
+            let version = inline_field(inner, "version");
+            if (version != "") {
+                return f"{parsed_name}@{parse_quoted(version)}";
+            }
+            return parsed_name;
         }
     }
     return parse_quoted(trimmed);
@@ -278,6 +578,7 @@ fn parse_string_array(value: Text) -> List[Text] {
     var current = "";
     var quoted = false;
     var escaped = false;
+    var brace_depth: usize = 0;
     let data = body.bytes();
     var i: usize = 0;
     while (i < data.len()) {
@@ -294,7 +595,13 @@ fn parse_string_array(value: Text) -> List[Text] {
         } else if (c == 34) {
             quoted = true;
             current = f"{current}\"";
-        } else if (c == 44) {
+        } else if (c == 123) {
+            brace_depth += 1;
+            current = f"{current}{slice_text_bytes(body, i, i + 1)}";
+        } else if (c == 125 && brace_depth > 0) {
+            brace_depth -= 1;
+            current = f"{current}{slice_text_bytes(body, i, i + 1)}";
+        } else if (c == 44 && brace_depth == 0) {
             if (text.trim(current) != "") {
                 out.push(parse_array_item(current));
             }
@@ -368,6 +675,87 @@ fn inline_field(line: Text, key_name: Text) -> Text {
     return "";
 }
 
+fn dep_table_valid(value: Text) -> bool {
+    var allowed: List[Text] = List.new();
+    allowed.push("path");
+    allowed.push("version");
+    allowed.push("hash");
+    allowed.push("optional");
+    return inline_table_keys_valid(value, allowed, true);
+}
+
+fn symbol_table_valid(value: Text) -> bool {
+    var allowed: List[Text] = List.new();
+    allowed.push("name");
+    allowed.push("version");
+    return inline_table_keys_valid(value, allowed, false);
+}
+
+fn raw_array_items(value: Text) -> List[Text] {
+    var out: List[Text] = List.new();
+    let trimmed = text.trim(value);
+    if (trimmed.len() < 2) {
+        return out;
+    }
+    let body = slice_text_bytes(trimmed, 1, trimmed.len() - 1);
+    let data = body.bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    var quoted = false;
+    var escaped = false;
+    var brace_depth: usize = 0;
+    while (i <= data.len()) {
+        let at_end = i == data.len();
+        let c = if (at_end) { 0 } else { data.get(i) ?? 0 };
+        if (!at_end && quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == 92) {
+                escaped = true;
+            } else if (c == 34) {
+                quoted = false;
+            }
+        } else if (!at_end && c == 34) {
+            quoted = true;
+        } else if (!at_end && c == 123) {
+            brace_depth += 1;
+        } else if (!at_end && c == 125 && brace_depth > 0) {
+            brace_depth -= 1;
+        } else if (at_end || (c == 44 && brace_depth == 0)) {
+            let item = text.trim(slice_text_bytes(body, start, i));
+            if (item != "") {
+                out.push(item);
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn safe_dep_path(value: Text) -> bool {
+    if (value == "") {
+        return true;
+    }
+    if (value.starts_with("/") || value.starts_with("~") || value.contains("\\") || value.contains(":")) {
+        return false;
+    }
+    return true;
+}
+
+fn safe_asset_path(value: Text) -> bool {
+    if (value == "") {
+        return false;
+    }
+    if (!safe_dep_path(value)) {
+        return false;
+    }
+    if (value == ".." || value.starts_with("../") || value.ends_with("/..") || value.contains("/../")) {
+        return false;
+    }
+    return true;
+}
+
 fn dep_line(name: Text, line: Text) -> DepSpec {
     let value = value_part(line);
     if (!value.starts_with("{")) {
@@ -383,30 +771,53 @@ fn foreign_empty(name: Text) -> ForeignSpec {
 pub fn parse(source: Text, file: Text) -> Result[Manifest, LoadError] {
     var m = Manifest { path: file, root: path.dirname(file), name: path.stem(path.dirname(file)), version: "0.1.0", edition: "2026", license: "", deps: List.new(), deny: List.new(), require_least_authority: false, features: List.new(), foreigns: List.new(), manifest_hash: "", profile_debug: false, profile_contracts: "public" };
     var section = "";
+    var name_set = false;
     for (raw_line in manifest_logical_lines(source)) {
         let line = trim_comment(raw_line);
         if (line == "" || line.starts_with("#")) {
             continue;
         }
         if (line.starts_with("[[")) {
-            section = "";
-            continue;
+            return Err(err("E0806", "invalid manifest: array tables are not supported"));
         }
         if (line.starts_with("[")) {
-            let inner = text.trim(slice_text_bytes(line, 1, line.len() - 1));
+            let trimmed_section = text.trim(line);
+            if (!trimmed_section.ends_with("]") || trimmed_section.len() < 3) {
+                return Err(err("E0806", f"invalid manifest: malformed section `{line}`"));
+            }
+            let inner = text.trim(slice_text_bytes(trimmed_section, 1, trimmed_section.len() - 1));
+            if (inner == "" || inner.contains("[") || inner.contains("]")) {
+                return Err(err("E0806", f"invalid manifest: malformed section `{line}`"));
+            }
             let dot = find_byte(inner, 46);
             if (dot >= inner.len()) {
+                if (inner != "package" && inner != "dependencies" && inner != "policy" && inner != "features") {
+                    return Err(err("E0806", f"invalid manifest: unknown section `{inner}`"));
+                }
                 section = inner;
             } else {
                 let head = slice_text_bytes(inner, 0, dot);
                 let tail = slice_text_bytes(inner, dot + 1, inner.len());
-                section = head.clone();
                 if (head == "foreign") {
+                    if (!valid_package_name(tail)) {
+                        return Err(err("E0806", f"invalid manifest: malformed foreign section `{inner}`"));
+                    }
+                    section = "foreign";
                     let spec = foreign_empty(tail);
                     m.foreigns.push(spec);
+                } else if (head == "profile") {
+                    if (!valid_field_key(tail)) {
+                        return Err(err("E0806", f"invalid manifest: malformed profile section `{inner}`"));
+                    }
+                    section = "profile";
+                } else {
+                    return Err(err("E0806", f"invalid manifest: unknown section `{inner}`"));
                 }
             }
             continue;
+        }
+        if (section == "") {
+            return Err(err("E0806", f"invalid manifest: key outside a section `{line}`"));
         }
         let key_name = key_part(line);
         let value = value_part(line);
@@ -415,23 +826,65 @@ pub fn parse(source: Text, file: Text) -> Result[Manifest, LoadError] {
         }
         if (section == "package") {
             if (key_name == "name") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", "invalid manifest: package name must be a quoted string"));
+                }
                 m.name = parse_quoted(value);
+                name_set = true;
             } else if (key_name == "version") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", "invalid manifest: package version must be a quoted string"));
+                }
                 m.version = parse_quoted(value);
             } else if (key_name == "edition") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", "invalid manifest: package edition must be a quoted string"));
+                }
                 m.edition = parse_quoted(value);
             } else if (key_name == "license") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", "invalid manifest: package license must be a quoted string"));
+                }
                 m.license = parse_quoted(value);
+            } else {
+                return Err(err("E0806", f"invalid manifest: unknown package key `{key_name}`"));
             }
         } else if (section == "dependencies") {
-            m.deps.push(dep_line(key_name, line));
+            if (!valid_package_name(key_name)) {
+                return Err(err("E0806", f"invalid manifest: invalid dependency name `{key_name}`"));
+            }
+            if (!dep_table_valid(value)) {
+                return Err(err("E0806", f"invalid manifest: malformed dependency declaration for `{key_name}`"));
+            }
+            let dep = dep_line(key_name, line);
+            if (dep.version == "" || dep.hash == "") {
+                return Err(err("E0806", f"invalid manifest: dependency `{key_name}` requires version and hash"));
+            }
+            if (!safe_dep_path(dep.path)) {
+                return Err(err("E0806", f"invalid manifest: unsafe dependency path `{dep.path}`"));
+            }
+            m.deps.push(dep);
         } else if (section == "policy") {
             if (key_name == "deny") {
+                if (!array_syntax_valid(value, false)) {
+                    return Err(err("E0806", "invalid manifest: policy deny must be an array of quoted strings"));
+                }
                 m.deny = parse_string_array(value);
             } else if (key_name == "require_least_authority") {
+                if (text.trim(value) != "true" && text.trim(value) != "false") {
+                    return Err(err("E0806", "invalid manifest: require_least_authority must be a boolean"));
+                }
                 m.require_least_authority = parse_bool(value);
+            } else {
+                return Err(err("E0806", f"invalid manifest: unknown policy key `{key_name}`"));
             }
         } else if (section == "features") {
+            if (!valid_field_key(key_name)) {
+                return Err(err("E0806", f"invalid manifest: invalid feature key `{key_name}`"));
+            }
+            if (!array_syntax_valid(value, false)) {
+                return Err(err("E0806", f"invalid manifest: feature `{key_name}` must be an array"));
+            }
             if (!list_has(m.features, key_name)) {
                 m.features.push(key_name);
             }
@@ -443,69 +896,141 @@ pub fn parse(source: Text, file: Text) -> Result[Manifest, LoadError] {
         } else if (section == "foreign" && !m.foreigns.is_empty()) {
             var fi = m.foreigns.len() - 1;
             var spec = m.foreigns.get(fi) ?? foreign_empty("");
-            if (key_name == "lang") {
-                spec.lang = parse_quoted(value);
-            } else if (key_name == "sources") {
-                spec.sources = parse_string_array(value);
-            } else if (key_name == "headers") {
-                spec.headers = parse_string_array(value);
-            } else if (key_name == "include") {
-                spec.include = parse_string_array(value);
-            } else if (key_name == "link") {
-                spec.link = parse_string_array(value);
-            } else if (key_name == "target") {
-                spec.target = parse_quoted(value);
-            } else if (key_name == "abi") {
-                spec.abi = parse_quoted(value);
-            } else if (key_name == "runtime") {
-                spec.runtime = parse_quoted(value);
-            } else if (key_name == "dynamic") {
-                spec.dynamic = parse_bool(value);
-            } else if (key_name == "optional") {
-                spec.optional = parse_bool(value);
-            } else if (key_name == "soname") {
-                spec.soname = parse_quoted(value);
-            } else if (key_name == "trust") {
-                spec.trust = parse_quoted(value);
-            } else if (key_name == "symbols") {
-                spec.symbols = parse_string_array(value);
+            if (key_name == "lang" || key_name == "target" || key_name == "abi" || key_name == "runtime" || key_name == "soname" || key_name == "trust") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", f"invalid manifest: foreign key `{key_name}` must be a quoted string"));
+                }
+                if (key_name == "lang") {
+                    spec.lang = parse_quoted(value);
+                } else if (key_name == "target") {
+                    spec.target = parse_quoted(value);
+                } else if (key_name == "abi") {
+                    spec.abi = parse_quoted(value);
+                } else if (key_name == "runtime") {
+                    spec.runtime = parse_quoted(value);
+                } else if (key_name == "soname") {
+                    spec.soname = parse_quoted(value);
+                } else {
+                    spec.trust = parse_quoted(value);
+                }
+            } else if (key_name == "dynamic" || key_name == "optional") {
+                if (text.trim(value) != "true" && text.trim(value) != "false") {
+                    return Err(err("E0806", f"invalid manifest: foreign key `{key_name}` must be a boolean"));
+                }
+                if (key_name == "dynamic") {
+                    spec.dynamic = parse_bool(value);
+                } else {
+                    spec.optional = parse_bool(value);
+                }
+            } else if (key_name == "sources" || key_name == "headers" || key_name == "include" || key_name == "link" || key_name == "symbols") {
+                if (key_name == "symbols") {
+                    if (!array_syntax_valid(value, true)) {
+                        return Err(err("E0806", "invalid manifest: symbols must be an array of names or inline tables"));
+                    }
+                    for (raw_item in raw_array_items(value)) {
+                        let item = text.trim(raw_item);
+                        if (item.starts_with("{")) {
+                            if (!symbol_table_valid(item) || inline_field(item, "name") == "") {
+                                return Err(err("E0806", "invalid manifest: malformed symbol table entry"));
+                            }
+                            let version_value = inline_field(item, "version");
+                            if (version_value.contains(",") || version_value.contains("|")) {
+                                return Err(err("E0806", "invalid manifest: symbol version contains a reserved delimiter"));
+                            }
+                        } else if (!quoted_valid(item)) {
+                            return Err(err("E0806", "invalid manifest: symbol entries must be quoted strings or tables"));
+                        }
+                    }
+                    spec.symbols = parse_string_array(value);
+                } else {
+                    if (!array_syntax_valid(value, false)) {
+                        return Err(err("E0806", f"invalid manifest: foreign key `{key_name}` must be an array of quoted strings"));
+                    }
+                    if (key_name == "sources") {
+                        spec.sources = parse_string_array(value);
+                    } else if (key_name == "headers") {
+                        spec.headers = parse_string_array(value);
+                    } else if (key_name == "include") {
+                        spec.include = parse_string_array(value);
+                    } else {
+                        spec.link = parse_string_array(value);
+                    }
+                }
+            } else {
+                return Err(err("E0806", f"invalid manifest: unknown foreign key `{key_name}`"));
             }
             m.foreigns.set(fi, spec);
-        } else if (section.starts_with("profile")) {
+        } else if (section == "profile") {
             if (key_name == "debug") {
+                if (text.trim(value) != "true" && text.trim(value) != "false") {
+                    return Err(err("E0806", "invalid manifest: profile debug must be a boolean"));
+                }
                 m.profile_debug = parse_bool(value);
             } else if (key_name == "contracts") {
+                if (!quoted_valid(value)) {
+                    return Err(err("E0806", "invalid manifest: profile contracts must be a quoted string"));
+                }
                 m.profile_contracts = parse_quoted(value);
+            } else if (key_name == "opt") {
+                let opt_text = text.trim(value);
+                var digits = opt_text.len() > 0;
+                var oi: usize = 0;
+                while (oi < opt_text.len()) {
+                    let oc = opt_text.bytes().get(oi) ?? 0;
+                    if (oc < 48 || oc > 57) {
+                        digits = false;
+                    }
+                    oi += 1;
+                }
+                if (!digits) {
+                    return Err(err("E0806", "invalid manifest: profile opt must be an integer"));
+                }
+            } else {
+                return Err(err("E0806", f"invalid manifest: unknown profile key `{key_name}`"));
             }
+        } else {
+            return Err(err("E0806", f"invalid manifest: unknown manifest section `{section}`"));
         }
     }
+    if (name_set && !valid_package_name(m.name)) {
+        return Err(err("E0806", f"invalid manifest: invalid package name `{m.name}`"));
+    }
     for (dep in m.deps) {
-        if (dep.path.starts_with("/")) {
-            return Err(err("E0806", f"invalid manifest: absolute dependency path `{dep.path}`"));
+        if (!valid_package_name(dep.name)) {
+            return Err(err("E0806", f"invalid manifest: invalid dependency name `{dep.name}`"));
+        }
+        if (!safe_dep_path(dep.path)) {
+            return Err(err("E0806", f"invalid manifest: unsafe dependency path `{dep.path}`"));
+        }
+        if (dep.version == "" || dep.hash == "") {
+            return Err(err("E0806", f"invalid manifest: dependency `{dep.name}` requires version and hash"));
         }
     }
     for (spec in m.foreigns) {
+        if (spec.lang != "" && spec.lang != "c" && spec.lang != "C" && spec.lang != "c++" && spec.lang != "C++" && spec.lang != "rust" && spec.lang != "Rust" && spec.lang != "asm" && spec.lang != "Asm" && spec.lang != "abi" && spec.lang != "intrinsic") {
+            return Err(err("E0806", f"invalid manifest: unsupported foreign language `{spec.lang}`"));
+        }
         for (link in spec.link) {
-            if (link.starts_with("/") || link.starts_with("~") || link.contains("/") || link.contains("\\")) {
+            if (link == "" || link.starts_with("-") || link.starts_with("/") || link.starts_with("~") || link.contains("/") || link.contains("\\") || link.contains(" ") || link.contains("\t")) {
                 return Err(err("E0806", f"invalid manifest: absolute or path-like link entry `{link}`"));
             }
         }
-        if (spec.soname.starts_with("/") || spec.soname.starts_with("~") || spec.soname.contains("/") || spec.soname.contains("\\")) {
+        if (spec.soname.starts_with("-") || spec.soname.starts_with("/") || spec.soname.starts_with("~") || spec.soname.contains("/") || spec.soname.contains("\\") || spec.soname.contains(" ") || spec.soname.contains("\t")) {
             return Err(err("E0806", f"invalid manifest: absolute or path-like soname `{spec.soname}`"));
         }
         for (item in spec.sources) {
-            if (item.starts_with("/") || item.starts_with("~")) {
-                return Err(err("E0806", f"invalid manifest: absolute source path `{item}`"));
+            if (!safe_asset_path(item)) {
+                return Err(err("E0806", f"invalid manifest: unsafe source path `{item}`"));
             }
         }
         for (item in spec.headers) {
-            if (item.starts_with("/") || item.starts_with("~")) {
-                return Err(err("E0806", f"invalid manifest: absolute header path `{item}`"));
+            if (!safe_asset_path(item)) {
+                return Err(err("E0806", f"invalid manifest: unsafe header path `{item}`"));
             }
         }
         for (item in spec.include) {
-            if (item.starts_with("/") || item.starts_with("~")) {
-                return Err(err("E0806", f"invalid manifest: absolute include path `{item}`"));
+            if (!safe_asset_path(item)) {
+                return Err(err("E0806", f"invalid manifest: unsafe include path `{item}`"));
             }
         }
         if (spec.trust != "" && spec.trust != "native" && spec.trust != "sandbox") {
@@ -572,6 +1097,20 @@ pub fn find_for_entry(caps: Caps, entry: Text) -> Text {
 }
 
 pub fn package_hash(caps: Caps, root: Text) -> Result[Text, LoadError] {
+    let links = match (caps.proc.run("find", [root, "-type", "l"])) {
+        Ok(value) => value,
+        Err(error) => {
+            return Err(err("E0802", f"cannot scan package `{root}`: {error.message}"));
+        },
+    };
+    if (links.status != 0) {
+        return Err(err("E0802", f"cannot scan package `{root}`: {links.stderr}"));
+    }
+    for (link_line in links.stdout.split("\n")) {
+        if (text.trim(link_line) != "") {
+            return Err(err("E0802", f"package `{root}` contains a symlink: {link_line}"));
+        }
+    }
     let scan = match (caps.proc.run("find", [root, "-type", "f"])) {
         Ok(value) => value,
         Err(error) => {
@@ -592,7 +1131,7 @@ pub fn package_hash(caps: Caps, root: Text) -> Result[Text, LoadError] {
         if (line.starts_with(prefix)) {
             rel = slice_text_bytes(line, prefix.len(), line.len());
         }
-        if (rel == "cerulean.toml" || rel.starts_with("src/") || rel.starts_with("foreign/")) {
+        if (package_hash_rel_included(rel)) {
             var at = paths.len();
             var i: usize = 0;
             while (i < rels.len()) {
@@ -611,14 +1150,31 @@ pub fn package_hash(caps: Caps, root: Text) -> Result[Text, LoadError] {
     while (pi < paths.len()) {
         let file = paths.get(pi) ?? "";
         let rel = rels.get(pi) ?? "";
-        let data = match (caps.fs.read_text(file)) {
-            Ok(value) => value,
-            Err(error) => {
-                return Err(err("E0802", f"cannot read package file `{file}`: {error.message}"));
+        var data_text = "";
+        var binary_hash = "";
+        match (caps.fs.read_text(file)) {
+            Ok(value) => {
+                data_text = value;
             },
-        };
+            Err(_read_error) => {
+                let digest = match (caps.proc.run("sha256sum", [file])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Err(err("E0802", f"cannot read package file `{file}`: {error.message}"));
+                    },
+                };
+                if (digest.status != 0) {
+                    return Err(err("E0802", f"cannot read package file `{file}`: {digest.stderr}"));
+                }
+                let first = text.trim(digest.stdout.split(" ").get(0) ?? "");
+                if (first.len() != 64) {
+                    return Err(err("E0802", f"cannot hash binary package file `{file}`"));
+                }
+                binary_hash = f"binary:{first}";
+            },
+        }
         let rel_bytes = rel.bytes();
-        let data_bytes = data.bytes();
+        let data_bytes = if (binary_hash != "") { binary_hash.bytes() } else { data_text.bytes() };
         var len_bytes: u64 = rel_bytes.len() as u64;
         var shift: usize = 7;
         while (shift > 0) {
@@ -700,6 +1256,157 @@ fn sorted_strings(items: List[Text]) -> List[Text] {
         out.insert(at, item);
     }
     return out;
+}
+
+fn lock_block_error(has_name: bool, has_version: bool, has_source: bool, has_hash: bool) -> Text {
+    if (!has_name) {
+        return "lockfile package is missing name";
+    }
+    if (!has_version) {
+        return "lockfile package is missing version";
+    }
+    if (!has_source) {
+        return "lockfile package is missing source";
+    }
+    if (!has_hash) {
+        return "lockfile package is missing hash";
+    }
+    return "";
+}
+
+fn validate_lock_text(source: Text) -> Text {
+    var saw_header = false;
+    var in_pkg = false;
+    var saw_pkg = false;
+    var has_name = false;
+    var has_version = false;
+    var has_source = false;
+    var has_hash = false;
+    var has_deps = false;
+    for (raw_line in source.split("\n")) {
+        let line = trim_comment(raw_line);
+        if (line == "") {
+            continue;
+        }
+        if (!saw_header) {
+            if (line != "version = 1") {
+                return "lockfile must begin with `version = 1`";
+            }
+            saw_header = true;
+            continue;
+        }
+        if (line == "[[package]]") {
+            if (in_pkg) {
+                let missing = lock_block_error(has_name, has_version, has_source, has_hash);
+                if (missing != "") {
+                    return missing;
+                }
+            }
+            in_pkg = true;
+            saw_pkg = true;
+            has_name = false;
+            has_version = false;
+            has_source = false;
+            has_hash = false;
+            has_deps = false;
+            continue;
+        }
+        if (!in_pkg) {
+            return "lockfile contains data outside a package block";
+        }
+        let key_name = key_part(line);
+        let value = value_part(line);
+        if (key_name == "" || value == "" || find_byte(line, 61) >= line.len()) {
+            return "lockfile contains a malformed line";
+        }
+        if (key_name == "name") {
+            if (has_name || !quoted_valid(value)) {
+                return "lockfile has invalid or duplicate package name";
+            }
+            let pkg_name = parse_quoted(value);
+            if (!valid_package_name(pkg_name)) {
+                return "lockfile package name is invalid";
+            }
+            has_name = true;
+        } else if (key_name == "version") {
+            if (has_version || !quoted_valid(value)) {
+                return "lockfile has invalid or duplicate package version";
+            }
+            has_version = true;
+        } else if (key_name == "source") {
+            if (has_source || !quoted_valid(value)) {
+                return "lockfile has invalid or duplicate package source";
+            }
+            let src = parse_quoted(value);
+            if (src.starts_with("/") || src.starts_with("~") || src.contains("\\")) {
+                return "lockfile package source is not relative";
+            }
+            has_source = true;
+        } else if (key_name == "hash") {
+            if (has_hash || !quoted_valid(value)) {
+                return "lockfile has invalid or duplicate package hash";
+            }
+            let digest = parse_quoted(value);
+            if (!digest.starts_with("sha256:") || digest.len() <= 7) {
+                return "lockfile package hash is invalid";
+            }
+            has_hash = true;
+        } else if (key_name == "dependencies") {
+            if (has_deps || !array_syntax_valid(value, false)) {
+                return "lockfile dependencies are invalid";
+            }
+            for (raw_dep in raw_array_items(value)) {
+                if (!quoted_valid(raw_dep)) {
+                    return "lockfile dependency must be a quoted string";
+                }
+                let dep_name = parse_quoted(raw_dep);
+                if (!valid_package_name(dep_name)) {
+                    return "lockfile dependency name is invalid";
+                }
+            }
+            has_deps = true;
+        } else {
+            return f"lockfile contains unknown key `{key_name}`";
+        }
+    }
+    if (!saw_header) {
+        return "lockfile is missing `version = 1`";
+    }
+    if (!saw_pkg) {
+        return "lockfile has no package blocks";
+    }
+    if (in_pkg) {
+        let missing = lock_block_error(has_name, has_version, has_source, has_hash);
+        if (missing != "") {
+            return missing;
+        }
+    }
+    return "";
+}
+
+fn manifest_atomic_write(caps: Caps, path: Text, value: Text) -> Result[(), LoadError] {
+    let stamp = caps.clock.now().nanos;
+    let nonce = caps.rng.next_u64();
+    let tmp = f"{path}.tmp-{stamp}-{nonce}";
+    match (caps.fs.write_text(tmp, value)) {
+        Ok(_) => {
+        },
+        Err(error) => {
+            return Err(err("E0806", f"cannot write `{path}`: {error.message}"));
+        },
+    }
+    let moved = match (caps.proc.run("mv", ["-f", tmp, path])) {
+        Ok(result_value) => result_value,
+        Err(error) => {
+            let _cleanup = caps.proc.run("rm", ["-f", tmp]);
+            return Err(err("E0806", f"cannot replace `{path}`: {error.message}"));
+        },
+    };
+    if (moved.status != 0) {
+        let _cleanup = caps.proc.run("rm", ["-f", tmp]);
+        return Err(err("E0806", f"cannot replace `{path}`: {moved.stderr}"));
+    }
+    return Ok(());
 }
 
 pub fn lock_text(packages: List[LockPkg]) -> Text {
@@ -789,6 +1496,12 @@ fn resolve_dep(caps: Caps, parent: Manifest, dep: DepSpec, inout state: ResolveS
     if (state.failed) {
         return;
     }
+    if (!valid_package_name(dep.name)) {
+        state.failed = true;
+        state.code = "E0806";
+        state.message = f"invalid dependency name `{dep.name}`";
+        return;
+    }
     let declared_root = dep_root(parent, dep);
     let vendor_root = path.join(path.join(parent.root, "vendor"), dep.name);
     var root = declared_root.clone();
@@ -806,7 +1519,7 @@ fn resolve_dep(caps: Caps, parent: Manifest, dep: DepSpec, inout state: ResolveS
         using_vendor = true;
     }
     let child_manifest_path = path.join(root, "cerulean.toml");
-    var child = match (load(caps, child_manifest_path)) {
+    let child = match (load(caps, child_manifest_path)) {
         Ok(value) => value,
         Err(error) => {
             state.failed = true;
@@ -815,14 +1528,17 @@ fn resolve_dep(caps: Caps, parent: Manifest, dep: DepSpec, inout state: ResolveS
             return;
         },
     };
-    let name = if (child.name != "") { child.name } else { dep.name };
+    let name = dep.name.clone();
+    if (child.name != "" && child.name != name) {
+        state.failed = true;
+        state.code = "E0802";
+        state.message = f"dependency `{name}` manifest declares package name `{child.name}`";
+        return;
+    }
     if (list_has(state.stack, name)) {
         state.failed = true;
         state.code = "E0804";
         state.message = f"cyclic package dependency involving `{name}`";
-        return;
-    }
-    if (list_has(state.seen, name)) {
         return;
     }
     let actual = match (package_hash(caps, root)) {
@@ -834,13 +1550,33 @@ fn resolve_dep(caps: Caps, parent: Manifest, dep: DepSpec, inout state: ResolveS
             return;
         },
     };
-    if (dep.hash != "" && dep.hash != actual) {
+    if (dep.hash == "" || dep.hash != actual) {
         state.failed = true;
         state.code = "E0802";
         state.message = f"dependency `{name}` hash mismatch: expected {dep.hash}, got {actual}";
         return;
     }
+    if (dep.version != "" && dep.version != child.version) {
+        state.failed = true;
+        state.code = "E0802";
+        state.message = f"dependency `{name}` version mismatch: expected {dep.version}, got {child.version}";
+        return;
+    }
     let source = if (using_vendor) { path.join("vendor", dep.name) } else { dep.path };
+    if (list_has(state.seen, name)) {
+        for (existing in state.packages) {
+            if (existing.name == name) {
+                if (existing.hash != actual || existing.version != child.version) {
+                    state.failed = true;
+                    state.code = "E0804";
+                    state.message = f"conflicting duplicate package `{name}` in dependency graph";
+                    return;
+                }
+                return;
+            }
+        }
+        return;
+    }
     var dep_names: List[Text] = List.new();
     for (child_dep in child.deps) {
         dep_names.push(child_dep.name);
@@ -884,41 +1620,67 @@ pub fn resolve(caps: Caps, m: Manifest, validate_lock: bool) -> Result[Resolutio
     let canonical_lock = lock_text(state.packages);
     let lock_hash = f"sha256:{sha256.sha256_text(canonical_lock)}";
     let lock_path = path.join(m.root, "cerulean.lock");
+    var recorded_lock_hash = "";
     if (validate_lock) {
-        match (caps.fs.read_text(lock_path)) {
-            Ok(existing) => {
-                let parsed = parse_lock(existing);
-                for (pkg in parsed) {
-                    if (pkg.source.starts_with("/") || pkg.source.starts_with("~")) {
-                        return Err(err("E0806", f"invalid manifest: absolute lockfile source `{pkg.source}`"));
-                    }
-                }
-                let existing_canonical = lock_text(parsed);
-                if (existing_canonical != lock_text(state.packages)) {
-                    return Err(err("E0806", "lockfile is stale; run `ceru lock`"));
-                }
+        var lock_exists = false;
+        match (caps.proc.run("test", ["-e", lock_path])) {
+            Ok(value) => {
+                lock_exists = value.status == 0;
             },
-            Err(_) => {
+            Err(error) => {
+                return Err(err("E0806", f"cannot check lockfile `{lock_path}`: {error.message}"));
             },
         }
+        if (lock_exists) {
+            let existing = match (caps.fs.read_text(lock_path)) {
+                Ok(value) => value,
+                Err(error) => {
+                    return Err(err("E0806", f"cannot read lockfile `{lock_path}`: {error.message}"));
+                },
+            };
+            let validation = validate_lock_text(existing);
+            if (validation != "") {
+                return Err(err("E0806", f"invalid lockfile: {validation}"));
+            }
+            let parsed = parse_lock(existing);
+            let existing_canonical = lock_text(parsed);
+            if (existing_canonical != lock_text(state.packages)) {
+                return Err(err("E0806", "lockfile is stale; run `ceru lock`"));
+            }
+            recorded_lock_hash = lock_hash.clone();
+        }
     }
-    return Ok(Resolution { manifest: m, packages: state.packages, roots: state.roots, lock_text: canonical_lock, lock_hash: lock_hash, manifest_hash: m.manifest_hash, lockfile_hash: lock_hash });
+    return Ok(Resolution { manifest: m, packages: state.packages, roots: state.roots, lock_text: canonical_lock, lock_hash: lock_hash, manifest_hash: m.manifest_hash, lockfile_hash: recorded_lock_hash });
 }
 
 pub fn write_lock(caps: Caps, res: Resolution, out: Text) -> Result[(), LoadError] {
-    match (caps.fs.write_text(out, res.lock_text)) {
-        Ok(_) => {
-            return Ok(());
+    return manifest_atomic_write(caps, out, res.lock_text);
+}
+
+fn vendor_remove_tree(caps: Caps, path_value: Text) -> bool {
+    let _unlock = caps.proc.run("chmod", ["-R", "u+w", path_value]);
+    let removed = match (caps.proc.run("rm", ["-rf", path_value])) {
+        Ok(value) => value,
+        Err(_error) => {
+            return false;
         },
-        Err(error) => {
-            return Err(err("E0806", f"cannot write lockfile `{out}`: {error.message}"));
-        },
-    }
+    };
+    return removed.status == 0;
 }
 
 pub fn vendor(caps: Caps, m: Manifest) -> Result[Text, LoadError] {
     var roots: List[Text] = List.new();
     let vendor_root = path.join(m.root, "vendor");
+    match (caps.proc.run("readlink", [vendor_root])) {
+        Ok(value) => {
+            if (value.status == 0) {
+                return Err(err("E0806", "vendor directory must not be a symlink"));
+            }
+        },
+        Err(error) => {
+            return Err(err("E0806", f"cannot inspect vendor directory: {error.message}"));
+        },
+    }
     let mk = match (caps.proc.run("mkdir", ["-p", vendor_root])) {
         Ok(value) => value,
         Err(error) => {
@@ -929,6 +1691,9 @@ pub fn vendor(caps: Caps, m: Manifest) -> Result[Text, LoadError] {
         return Err(err("E0806", "cannot create vendor directory"));
     }
     for (dep in m.deps) {
+        if (!valid_package_name(dep.name)) {
+            return Err(err("E0806", f"vendor failed: invalid dependency name `{dep.name}`"));
+        }
         let target = path.join(vendor_root, dep.name);
         let src = if (dep.path != "") { path.join(m.root, dep.path) } else { target };
         if (src != target) {
@@ -941,17 +1706,99 @@ pub fn vendor(caps: Caps, m: Manifest) -> Result[Text, LoadError] {
                 },
             }
             if (src_available) {
-                let _clean = caps.proc.run("rm", ["-rf", target]);
-                let cp = match (caps.proc.run("cp", ["-R", src, target])) {
+                let links = match (caps.proc.run("find", [src, "-type", "l"])) {
                     Ok(value) => value,
                     Err(error) => {
-                        return Err(err("E0806", f"vendor failed: {error.message}"));
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: {error.message}"));
+                    },
+                };
+                if (links.status != 0) {
+                    return Err(err("E0806", f"vendor failed for `{dep.name}`: {links.stderr}"));
+                }
+                for (link_line in links.stdout.split("\n")) {
+                    if (text.trim(link_line) != "") {
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: source contains symlink `{link_line}`"));
+                    }
+                }
+                let stamp = caps.clock.now().nanos;
+                let nonce = caps.rng.next_u64();
+                let stage = path.join(vendor_root, f".stage-{dep.name}-{stamp}-{nonce}");
+                let backup = path.join(vendor_root, f".backup-{dep.name}-{stamp}-{nonce}");
+                let cp = match (caps.proc.run("cp", ["-R", src, stage])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _clean = vendor_remove_tree(caps, stage);
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: {error.message}"));
                     },
                 };
                 if (cp.status != 0) {
+                    let _clean = vendor_remove_tree(caps, stage);
                     return Err(err("E0806", f"vendor failed for `{dep.name}`: {cp.stderr}"));
                 }
-                let _ro = caps.proc.run("chmod", ["-R", "a-w", target]);
+                var moved_existing = false;
+                let moved = match (caps.proc.run("mv", ["-f", target, backup])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _clean = vendor_remove_tree(caps, stage);
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: {error.message}"));
+                    },
+                };
+                if (moved.status == 0) {
+                    moved_existing = true;
+                } else {
+                    var target_exists = false;
+                    match (caps.proc.run("readlink", [target])) {
+                        Ok(value) => {
+                            target_exists = value.status == 0;
+                        },
+                        Err(_error) => {
+                        },
+                    }
+                    if (!target_exists) {
+                        match (caps.proc.run("test", ["-e", target])) {
+                            Ok(value) => {
+                                target_exists = value.status == 0;
+                            },
+                            Err(_error) => {
+                            },
+                        }
+                    }
+                    if (target_exists) {
+                        let _clean = vendor_remove_tree(caps, stage);
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: cannot replace existing vendor entry"));
+                    }
+                }
+                let placed = match (caps.proc.run("mv", ["-f", stage, target])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        if (moved_existing) {
+                            let _restored = caps.proc.run("mv", ["-f", backup, target]);
+                        }
+                        let _clean = vendor_remove_tree(caps, stage);
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: {error.message}"));
+                    },
+                };
+                if (placed.status != 0) {
+                    if (moved_existing) {
+                        let _restored = caps.proc.run("mv", ["-f", backup, target]);
+                    }
+                    let _clean = vendor_remove_tree(caps, stage);
+                    return Err(err("E0806", f"vendor failed for `{dep.name}`: {placed.stderr}"));
+                }
+                let ro = match (caps.proc.run("chmod", ["-R", "a-w", target])) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: {error.message}"));
+                    },
+                };
+                if (ro.status != 0) {
+                    return Err(err("E0806", f"vendor failed for `{dep.name}`: {ro.stderr}"));
+                }
+                if (moved_existing) {
+                    if (!vendor_remove_tree(caps, backup)) {
+                        return Err(err("E0806", f"vendor failed for `{dep.name}`: cannot remove backup"));
+                    }
+                }
             } else {
                 var target_available = false;
                 match (caps.fs.read_text(path.join(target, "cerulean.toml"))) {
@@ -1011,8 +1858,17 @@ fn replace_dep_lines(source: Text, name: Text, replacement: Text) -> Text {
 }
 
 pub fn add_dependency(caps: Caps, manifest_path: Text, name: Text, dep_path: Text, version_in: Text, hash_in: Text) -> Result[Manifest, LoadError] {
-    if (dep_path.starts_with("/")) {
-        return Err(err("E0806", "dependency path must be relative"));
+    if (!valid_package_name(name)) {
+        return Err(err("E0806", f"invalid dependency name `{name}`"));
+    }
+    if (dep_path == "" || !safe_dep_path(dep_path)) {
+        return Err(err("E0806", "dependency path must be a safe relative path"));
+    }
+    if (version_in != "" && (version_in.contains("\"") || version_in.contains("\\") || version_in.contains("\n"))) {
+        return Err(err("E0806", "dependency version contains invalid characters"));
+    }
+    if (hash_in != "" && (!hash_in.starts_with("sha256:") || hash_in.contains(",") || hash_in.contains("}"))) {
+        return Err(err("E0806", "dependency hash must be a sha256 digest"));
     }
     let root = path.join(path.dirname(manifest_path), dep_path);
     var version = version_in;
@@ -1043,17 +1899,28 @@ pub fn add_dependency(caps: Caps, manifest_path: Text, name: Text, dep_path: Tex
     };
     let line = f"{name} = {{ path = \"{escape_toml(dep_path)}\", version = \"{escape_toml(version)}\", hash = \"{escape_toml(digest)}\" }}";
     let updated = replace_dep_lines(source, name, line);
-    match (caps.fs.write_text(manifest_path, updated)) {
+    match (manifest_atomic_write(caps, manifest_path, updated)) {
         Ok(_) => {
         },
         Err(error) => {
-            return Err(err("E0806", f"cannot write manifest: {error.message}"));
+            return Err(error);
         },
     }
-    return load(caps, manifest_path);
+    match (load(caps, manifest_path)) {
+        Ok(manifest_value) => {
+            return Ok(manifest_value);
+        },
+        Err(error) => {
+            let _restored = manifest_atomic_write(caps, manifest_path, source);
+            return Err(error);
+        },
+    }
 }
 
 pub fn remove_dependency(caps: Caps, manifest_path: Text, name: Text) -> Result[Manifest, LoadError] {
+    if (!valid_package_name(name)) {
+        return Err(err("E0806", f"invalid dependency name `{name}`"));
+    }
     let source = match (caps.fs.read_text(manifest_path)) {
         Ok(value) => value,
         Err(error) => {
@@ -1061,12 +1928,20 @@ pub fn remove_dependency(caps: Caps, manifest_path: Text, name: Text) -> Result[
         },
     };
     let updated = replace_dep_lines(source, name, "");
-    match (caps.fs.write_text(manifest_path, updated)) {
+    match (manifest_atomic_write(caps, manifest_path, updated)) {
         Ok(_) => {
         },
         Err(error) => {
-            return Err(err("E0806", f"cannot write manifest: {error.message}"));
+            return Err(error);
         },
     }
-    return load(caps, manifest_path);
+    match (load(caps, manifest_path)) {
+        Ok(manifest_value) => {
+            return Ok(manifest_value);
+        },
+        Err(error) => {
+            let _restored = manifest_atomic_write(caps, manifest_path, source);
+            return Err(error);
+        },
+    }
 }

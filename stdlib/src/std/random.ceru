@@ -3,7 +3,20 @@ module std.random;
 pub fn next_bounded(rng: Rng, bound: u64) -> u64
   requires bound > 0
 {
-    return rng.next_u64() % bound;
+    if (bound == 0u64) {
+        return 0u64;
+    }
+    if (bound == 1u64) {
+        return 0u64;
+    }
+    let threshold = (18446744073709551615u64 % bound + 1u64) % bound;
+    while (true) {
+        let value = rng.next_u64();
+        if (value >= threshold) {
+            return value % bound;
+        }
+    }
+    return 0u64;
 }
 
 pub fn shuffle_i64(rng: Rng, values: inout List[i64]) {

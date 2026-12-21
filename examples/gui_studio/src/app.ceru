@@ -4,17 +4,11 @@ import gui_canvas;
 import model;
 
 fn usize_f(value: usize) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 fn i32_f(value: i32) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 fn f64_i32(value: f64) -> i32 {

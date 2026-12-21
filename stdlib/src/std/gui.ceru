@@ -78,10 +78,7 @@ fn to_u8_u32(value: u32) -> u8 {
 }
 
 fn usize_f64(value: usize) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 pub fn new_canvas(width: usize, height: usize, background: u32) -> Canvas {
@@ -1414,10 +1411,7 @@ fn i64_to_u64(value: i64) -> u64 {
 }
 
 fn i64_to_f64(value: i64) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 fn f64_to_i64(value: f64) -> i64 {
@@ -1984,13 +1978,13 @@ pub fn load_font(fs: Fs, handle: u64, path: Text) -> bool {
     if (!state_ok(h)) {
         return false;
     }
-    let content = match (fs.read_text(path)) {
+    let content = match (fs.read_bytes(path)) {
         Ok(value) => value,
         Err(_) => {
             return false;
         },
     };
-    let content_len = content.byte_len();
+    let content_len = content.len();
     if (content_len < 12 || content_len > 67108864) {
         return false;
     }
@@ -1999,7 +1993,7 @@ pub fn load_font(fs: Fs, handle: u64, path: Text) -> bool {
     if (addr <= 0) {
         return false;
     }
-    let bytes = content.bytes();
+    let bytes = content;
     var i: usize = 0;
     while (i < content_len) {
         platform.store_host_u8(addr + usize_to_i64(i), (bytes.get(i) ?? 0u8) as i64);

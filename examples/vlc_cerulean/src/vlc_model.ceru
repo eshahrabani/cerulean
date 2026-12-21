@@ -350,10 +350,7 @@ pub fn state_label(state: AppState) -> Text {
 }
 
 fn i64_f(value: i64) -> f64 {
-    return match (value as? f64) {
-        Some(converted) => converted,
-        None => 0.0,
-    };
+    return value.to_f64();
 }
 
 pub fn progress(state: AppState) -> f64 {

@@ -1,23 +1,33 @@
 module std.time;
 
+fn saturating_mul(value: u64, factor: u64) -> u64 {
+    if (value == 0 || factor == 0) {
+        return 0u64;
+    }
+    if (value > 18446744073709551615u64 / factor) {
+        return 18446744073709551615u64;
+    }
+    return value * factor;
+}
+
 pub fn nanos(value: u64) -> Duration {
     return Duration { nanos: value };
 }
 
 pub fn micros(value: u64) -> Duration {
-    return Duration { nanos: value * 1000 };
+    return Duration { nanos: saturating_mul(value, 1000u64) };
 }
 
 pub fn millis(value: u64) -> Duration {
-    return Duration { nanos: value * 1000000 };
+    return Duration { nanos: saturating_mul(value, 1000000u64) };
 }
 
 pub fn seconds(value: u64) -> Duration {
-    return Duration { nanos: value * 1000000000 };
+    return Duration { nanos: saturating_mul(value, 1000000000u64) };
 }
 
 pub fn minutes(value: u64) -> Duration {
-    return seconds(value * 60);
+    return Duration { nanos: saturating_mul(saturating_mul(value, 60u64), 1000000000u64) };
 }
 
 pub fn now(clock: Clock) -> Instant {

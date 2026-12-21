@@ -4,7 +4,7 @@ import gguf;
 import gpu;
 import ops;
 import qwen4_model;
-import std.raw;
+import rawsafe;
 import tok;
 
 const DEFAULT_MODEL: Text = "/home/elan/Strata-models/Qwen4-35B-A3B-Atomic-Uncensored-AD-Q4_K_M/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf";
@@ -84,22 +84,22 @@ fn usage() {
 
 fn open_cstr(path: Text, flags: i64) -> i64 {
     let bytes = path.bytes();
-    let p = raw.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
+    let p = rawsafe.alloc((((bytes.len() + 1)) as? i64 ?? 0i64));
     var i: usize = 0;
     while (i < bytes.len()) {
-        raw.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
+        rawsafe.store_u8((((p + (((i) as? i64 ?? 0i64)))) as? usize ?? 0usize), (bytes.get(i) ?? 0) as i64);
         i += 1;
     }
-    raw.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
-    let fd = raw.open(p, flags);
-    raw.free(p, (((bytes.len() + 1)) as? i64 ?? 0i64));
+    rawsafe.store_u8((((p + (((bytes.len()) as? i64 ?? 0i64)))) as? usize ?? 0usize), 0);
+    let fd = rawsafe.open(p, flags);
+    rawsafe.free(p, (((bytes.len() + 1)) as? i64 ?? 0i64));
     return fd;
 }
 
 fn write_all(fd: i64, ptr: i64, count: i64) -> bool {
     var done: i64 = 0;
     while (done < count) {
-        let n = raw.write(fd, ptr + done, count - done);
+        let n = rawsafe.write(fd, ptr + done, count - done);
         if (n <= 0) {
             return false;
         }
@@ -143,7 +143,7 @@ fn parse_ids(text: Text, out: i64, cap: i64) -> i64 {
         } else {
             if (have) {
                 if (n < cap) {
-                    raw.store_i64((((out + n * 8)) as? usize ?? 0usize), if (neg) {
+                    rawsafe.store_i64((((out + n * 8)) as? usize ?? 0usize), if (neg) {
                         -cur
                     } else {
                         cur
@@ -161,7 +161,7 @@ fn parse_ids(text: Text, out: i64, cap: i64) -> i64 {
     }
     if (have) {
         if (n < cap) {
-            raw.store_i64((((out + n * 8)) as? usize ?? 0usize), if (neg) {
+            rawsafe.store_i64((((out + n * 8)) as? usize ?? 0usize), if (neg) {
                 -cur
             } else {
                 cur
@@ -230,7 +230,7 @@ fn main(caps: Caps) {
         } else {
             eprint(f"qwen4_infer: unknown argument {arg}");
             usage();
-            raw.exit(2);
+            rawsafe.exit(2);
         }
         ai += 1;
     }
@@ -246,7 +246,7 @@ fn main(caps: Caps) {
     if (opt.tokenize_only) {
         if (!opt.has_prompt) {
             eprint("qwen4_infer: --tokenize needs --prompt");
-            raw.exit(2);
+            rawsafe.exit(2);
         }
         var tokenize_text = opt.prompt.clone();
         if (opt.chat) {
@@ -259,14 +259,14 @@ fn main(caps: Caps) {
             if (i > 0) {
                 line = f"{line} ";
             }
-            line = f"{line}{raw.load_i64((((encoded.ptr + i * 8)) as? usize ?? 0usize))}";
+            line = f"{line}{rawsafe.load_i64((((encoded.ptr + i * 8)) as? usize ?? 0usize))}";
             i += 1;
         }
         print(line);
         return;
     }
     let id_cap: i64 = 1 << 20;
-    let ids_ptr = raw.alloc(id_cap * 8);
+    let ids_ptr = rawsafe.alloc(id_cap * 8);
     var n_ids: i64 = 0;
     if (opt.has_ids) {
         n_ids = parse_ids(opt.ids_text, ids_ptr, id_cap);
@@ -285,20 +285,20 @@ fn main(caps: Caps) {
         }
         var i: i64 = 0;
         while (i < n_ids) {
-            raw.store_i64((((ids_ptr + i * 8)) as? usize ?? 0usize), raw.load_i64((((encoded.ptr + i * 8)) as? usize ?? 0usize)));
+            rawsafe.store_i64((((ids_ptr + i * 8)) as? usize ?? 0usize), rawsafe.load_i64((((encoded.ptr + i * 8)) as? usize ?? 0usize)));
             i += 1;
         }
     }
     if (n_ids < 1) {
         eprint("qwen4_infer: prompt encoded to zero tokens");
-        raw.exit(2);
+        rawsafe.exit(2);
     }
     var vi: i64 = 0;
     while (vi < n_ids) {
-        let check_id = raw.load_i64((((ids_ptr + vi * 8)) as? usize ?? 0usize));
+        let check_id = rawsafe.load_i64((((ids_ptr + vi * 8)) as? usize ?? 0usize));
         if (check_id < 0 || check_id >= mm.vocab_size) {
             eprint(f"qwen4_infer: token id {check_id} is outside the vocabulary");
-            raw.exit(2);
+            rawsafe.exit(2);
         }
         vi += 1;
     }
@@ -311,7 +311,7 @@ fn main(caps: Caps) {
     }
     if (need_seq > 32768) {
         eprint("qwen4_infer: requested context exceeds the 32768-token runtime capacity");
-        raw.exit(2);
+        rawsafe.exit(2);
     }
     if (opt.max_seq > 32768) {
         opt.max_seq = 32768;
@@ -327,7 +327,7 @@ fn main(caps: Caps) {
     var st = qwen4_model.init(mm, opt.max_seq, caps.spawn, gpu_h);
     var i: i64 = 0;
     while (i < n_ids) {
-        let token = raw.load_i64((((ids_ptr + i * 8)) as? usize ?? 0usize));
+        let token = rawsafe.load_i64((((ids_ptr + i * 8)) as? usize ?? 0usize));
         qwen4_model.forward_token(inout st, token, i == n_ids - 1);
         i += 1;
     }
@@ -335,17 +335,17 @@ fn main(caps: Caps) {
         let fd = open_cstr(opt.logits_path, 577);
         if (fd < 0) {
             eprint(f"qwen4_infer: cannot write {opt.logits_path}");
-            raw.exit(1);
+            rawsafe.exit(1);
         }
         let bytes = mm.vocab_size * 4;
         if (!write_all(fd, st.logits, bytes)) {
             eprint("qwen4_infer: failed writing logits");
-            raw.exit(1);
+            rawsafe.exit(1);
         }
-        raw.close(fd);
+        rawsafe.close(fd);
     }
-    let sample_ids = raw.alloc(256 * 8);
-    let sample_vals = raw.alloc(256 * 4);
+    let sample_ids = rawsafe.alloc(256 * 8);
+    let sample_vals = rawsafe.alloc(256 * 4);
     var rng_state: i64 = opt.seed;
     var generated: i64 = 0;
     while (generated < opt.max_tokens) {
@@ -354,7 +354,7 @@ fn main(caps: Caps) {
             next = ops.argmax_f32(st.logits, mm.vocab_size);
         } else {
             rng_state = rng_state * 6364136223846793005 + 1442695040888963407;
-            let rnd = ((((rng_state & 4503599627370495)) as? f64 ?? 0.0f64)) / 4503599627370496.0;
+            let rnd = (((rng_state & 4503599627370495)).to_f64()) / 4503599627370496.0;
             next = ops.sample_token(st.logits, mm.vocab_size, opt.temp, opt.top_k, opt.top_p, rnd, sample_ids, sample_vals);
         }
         if (opt.verbose) {
