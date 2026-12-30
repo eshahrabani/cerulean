@@ -246,6 +246,15 @@ MUST NOT be substituted for the §13.10.3 reference LLVM target.
 - Declaring a new backend profile, host dynamic-library support, TLS/thread
   support, or accelerator/GPU support requires publishing its support matrix
   and conformance evidence; it does not implicitly expand the B0 claim.
+- Level 8 is separate from Lean verification (Level 9 in
+  [`CONFORMANCE.md`](CONFORMANCE.md) and Chapter
+  [`19-lean-verification.md`](19-lean-verification.md)). A self-hosting
+  fixpoint does not imply that the compiler, backends, or runtime are
+  Lean-verified, and a Level 8 claim MUST NOT be cited as evidence for Level 9
+  or “100% formally verified”. A self-hosted implementation claiming Level 9
+  MUST carry the Lean refinement proofs and checked program certificates for
+  its claimed compiler stages, backend, and runtime; the checked-in B0
+  compiler does not yet carry them and does not claim Level 9.
 
 ## 17.7 Falsification
 
@@ -262,4 +271,6 @@ The profile is falsified by any of the following:
 - an unsupported intrinsic, `f32` width requirement, or runtime-profile/ABI mismatch is accepted or silently lowered instead of producing `E0613`/`E0809`/`E0810`;
 - a foreign or intrinsic operation outside `unsafe` is accepted and reported as conforming safe code;
 - the published backend/profile support matrix disagrees with observable compilation results.
-- a malformed input causes unbounded diagnostics or a non-terminating parser.
+- a malformed input causes unbounded diagnostics or a non-terminating parser;
+- a Level 8 claim is represented as Level 9 or “100% formally verified” without
+  the Lean proofs and certificates required by Chapter 19.

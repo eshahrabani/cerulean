@@ -183,7 +183,13 @@ The standard-library profile additionally requires:
   and still pass the CPU path;
 - negative tests showing that raw OS/device operations cannot be reached
   through an ambient intrinsic namespace or without the required capability
-  and unsafe wrapper.
+  and unsafe wrapper;
+- for a Level 9/verified claim, every safe Cerulean standard-library module
+  and safe media/application code claimed as verified MUST carry the
+  Lean-checked `AllProperties` certificate and be covered by the compiler/
+  backend/runtime refinement proofs; platform/foreign/intrinsic unsafe
+  wrappers remain declared trust boundaries and MUST NOT be reported as
+  formally verified safe code (Chapter [`19-lean-verification.md`](19-lean-verification.md)).
 
 ## 16.6 Trust and non-guarantees
 

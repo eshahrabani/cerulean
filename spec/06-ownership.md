@@ -234,6 +234,8 @@ For safe Cerulean—no `unsafe` blocks, no foreign or intrinsic calls, no inline
 
 The theorem is conditional on unsafe code satisfying its stated contracts and on foreign code satisfying the ABI and safety manifest. Those are trust boundaries, not proofs.
 
+**Lean formalization.** The ownership state machine (`OwnState`, `PlaceState`, `WF`, `applyOp`, `runOps`, `ValidTrace`), invariant preservation (`applyOp_wf`, `runOps_wf`), use-after-move/drop exclusion (`no_use_after_move`, `no_use_after_drop`, `moved_blocks_use`), exclusive/shared borrow invariants (`exclusive_borrow_blocks_all`, `shared_borrow_blocks_mutation`), drop-once (`dropStep_once`), view extent containment (`returned_view_rejected`, `stored_view_rejected`, `within_trans`), drop ordering, parameter modes, and `Copy`/`Drop` exclusion are proved in `spec/lean/Cerulean/Ownership.lean`. The theorem above is the human-readable summary of these machine-checked theorems.
+
 ## 6.9 Implementation notes
 
 - Represent places with a `PlaceId` and a projection path (`local`, `field`, `index`, `slice`), not just spans. The borrow checker needs place identity.

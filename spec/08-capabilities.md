@@ -190,6 +190,8 @@ For safe Cerulean with no `unsafe`, no foreign or intrinsic calls:
 
 The theorem is enforced by the type checker and the absence of ambient I/O primitives. It is not a theorem about native foreign code.
 
+**Lean formalization.** Authority confinement is proved in `spec/lean/Cerulean/Capabilities.lean`: `capTyped_uses_mem` and `no_authority_without_caps` (all free capability uses are in context; empty context permits none), `attenuate_le_parent`/`attenuate_chain_no_widen`/`authLe_trans` (attenuation and composition never widen), `capsBundle_complete` (the sole runtime source is the `Caps` bundle), policy/sandbox grants (`denied_cap_not_granted`, `runtimeGrant_not_denied`, `sandbox_allows_iff`, `deny_foreign_blocks`), and no user capability constructor. `CapTyped` and `UsesCap` formalize the capability judgment \(\Gamma; K \vdash e : T\).
+
 ## 8.6 Ambient exceptions
 
 The following are intentionally ambient and documented:

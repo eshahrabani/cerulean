@@ -1,6 +1,6 @@
 # Conformance
 
-An implementation may implement a subset of Cerulean, but it may claim only the conformance levels it passes. Conformance is defined by observable behavior and normative artifacts, not by sharing the reference implementation’s code.
+An implementation may implement a subset of Cerulean, but it may claim only the conformance levels it passes. Conformance is defined by observable behavior and normative artifacts, not by sharing the reference implementation’s code. Safety guarantees and claims of formal verification are governed by the normative Lean formalization in [`lean/`](lean/) and Level 9; an implementation without the required Lean proofs **MUST NOT** claim that safe Cerulean code is formally verified or claim Level 9.
 
 ## Conformance levels
 
@@ -301,9 +301,70 @@ fixpoint) but retains declared reference-profile gaps in
 `bootstrap/README.md`: partial alias/lifetime inference beyond last-use extents,
 no indirect/dynamic-dispatch least-authority check, no sandboxed foreign/WASM
 import allowlist, fast-math lowering only on the machine backend, and raw-loader
-limits (no symbol versioning, glibc init skipped, hash-only SONAME dedup). It
-MUST NOT be cited as satisfying the corresponding parts of §17.3 until those
+limits (no symbol versioning, glibc init skipped, hash-only SONAME dedup). It MUST NOT be cited as satisfying the corresponding parts of §17.3 until those
 gaps are closed.
+
+### Level 9 — Lean-verified implementation (profile)
+
+Level 9 is the formal-verification implementation profile. It is not implied by
+Levels 0–8, and a Level 9 claim does not by itself assert them; an
+implementation MUST publish the lower levels it actually passes alongside a
+Level 9 claim. A claim of full “100% formally verified Cerulean” or “all safe
+Cerulean code formally verified using Lean” MUST satisfy Level 9 for the full
+language and every claimed compiler backend and runtime path.
+
+Required:
+
+- the normative Lean project (`spec/lean/`) builds with
+  `cd spec/lean && lake build`, exits 0, and satisfies Chapter
+  [`12-formal-core.md`](12-formal-core.md) §12.2 and Chapter
+  [`19-lean-verification.md`](19-lean-verification.md) §19.2: no `sorry`,
+  `admit`, or project-declared `axiom`; the master theorem
+  `Cerulean.cerulean_safe_code_verified` axiom audit reports no `sorryAx` and
+  no axiom outside the Lean kernel's standard set; every normative language
+  feature has a formalization entry;
+- every program the implementation accepts and reports as safe is accompanied
+  by a Lean-checked proof of `AllProperties` (via the
+  `VerifiedProgramCertificate` interface or an equivalent theorem importing
+  the normative Lean modules); `ceru verify` fails when the proof is missing,
+  stale, or not Lean-checkable;
+- every compiler phase in §9.5, every claimed backend, and every claimed
+  runtime behavior path carries a Lean refinement proof connecting it to the
+  verified semantics and preserving ownership modes, capability requirements,
+  contracts, unsafe/foreign/asm boundaries, and spans; unproved paths are
+  declared trust gaps and are not covered by verified certificates;
+- verification, build, and attestation outputs record the Lean proof digest,
+  formalization version (`Cerulean.Basics.formalizationVersion`), and Lean
+  toolchain version; attestation hashes bind the proof digest; an independent
+  recheck with the pinned Lean toolchain (`lake build`/Lean kernel recheck or
+  `leanchecker`) succeeds; `ceru attest --verify` rechecks the digest;
+- `ceru patch` refuses changes whose post-patch certificate is missing or not
+  Lean-checkable, and the patch authority/obligation rules remain enforced;
+- the implementation publishes the verified feature/backend/target/runtime
+  profile/fast-math subset, Lean version, formalization version, proof
+  digests, and every declared trust boundary;
+- the implementation MUST NOT claim Level 9 for a backend/runtime/feature path
+  whose Lean proof is absent or declared incomplete.
+
+Tests:
+
+- the Lean build gate (`lake build` exit 0, source audit for
+  `sorry`/`admit`/project `axiom`, axiom audit for `cerulean_safe_code_verified`
+  showing no `sorryAx`/non-kernel axiom);
+- positive corpus certificates whose `AllProperties` proof is checked by Lean;
+- negative fixtures rejecting a missing certificate, forged/mismatched proof
+  digest, `sorryAx`, or an extra axiom;
+- compiler-phase, backend, and runtime refinement proof checks, including
+  typed-IR annotation preservation and end-to-end behavior agreement;
+- build/verify/attest proof-digest binding and tamper checks;
+- support-matrix agreement between declared verified paths and actual proof
+  coverage.
+
+The checked-in B0 self-hosted compiler and retained legacy compiler do not yet
+carry the Lean refinement proofs or verified-program certificates required by
+Level 9; they MUST declare that gap and MUST NOT claim Level 9, “100%
+formally verified”, or that safe code is formally verified until those proofs
+and certificates are supplied and checked.
 
 ## Required artifacts
 
@@ -318,7 +379,10 @@ A conforming distribution must ship:
 - the applied target ABI/runtime profile support matrix and intrinsic registry for every claimed profile;
 - the test runner;
 - the build system;
-- the agent CLI/JSON-RPC.
+- the agent CLI/JSON-RPC;
+- for a Level 9 claim, the normative Lean formalization proofs, the
+  verified-program certificate checker, compiler/backend/runtime refinement
+  proofs, and their proof digests.
 
 A partial implementation may ship a subset, but must declare the level and the unsupported features.
 
@@ -379,12 +443,20 @@ A distribution must publish:
 
 - supported levels;
 - unsupported features;
-- toolchain versions;
+- toolchain versions (including the pinned Lean toolchain and formalization
+  version when claiming Lean-verified features or Level 9);
 - target triples;
 - conformance test results;
-- known deviations.
+- Lean proof digests and the verified feature/backend/runtime subset for any
+  formal-verification claim;
+- known deviations and declared trust gaps.
 
-It may not claim “Cerulean conformant” without listing levels and deviations. The reference implementation is not privileged; any implementation that passes the tests is conformant.
+It may not claim “Cerulean conformant” without listing levels and deviations,
+and it may not claim “100% formally verified”, “all safe code formally
+verified”, or Level 9 without the checked proofs required by Chapter
+[`19-lean-verification.md`](19-lean-verification.md) §19.5. The reference
+implementation is not privileged; any implementation that passes the tests is
+conformant.
 
 ## Versioning
 

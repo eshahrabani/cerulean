@@ -24,13 +24,14 @@ This directory is the normative specification of Cerulean. It is written to be i
 | [09 — Modules and builds](09-modules-and-builds.md) | One file = one module, imports, manifest, determinism, backends |
 | [10 — Foreign code and assembly](10-foreign-and-asm.md) | C/C++/Rust/asm islands, C ABI, inline asm, trust boundaries |
 | [11 — Agent interface](11-agent-interface.md) | CLI and 12-method agent RPC, diagnostics, fixes, context, impact, valid-next, checkpoints/restore |
-| [12 — Formal core](12-formal-core.md) | Judgments, theorems, proof strategy, non-guarantees |
+| [12 — Formal core](12-formal-core.md) | Full-language Lean 4 formalization, judgments, theorems T1–T12, certificate/master theorem, non-guarantees |
 | [13 — Evaluation](13-evaluation.md) | Dominance contract, benchmarks, baselines, ablations, statistics |
 | [14 — Comparison](14-comparison.md) | Cerulean versus Rust, TypeScript, C/C++, Go, Python, Hylo |
 | [15 — Risks and roadmap](15-risks-and-roadmap.md) | Risks, open questions, phased plan, kill criteria |
 | [16 — Ecosystem, interop, and media](16-ecosystem-and-media.md) | Source-first standard library, cross-language process interop, media application profile |
 | [17 — Self-hosting bootstrap](17-self-hosting.md) | A compiler written in Cerulean, bootstrap subset, fixpoint evidence, declared deviations |
 | [18 — Agent trust protocol](18-agent-trust.md) | Semantic identity, proven-complete slices, semantic patches, attestations, trust diagnostics |
+| [19 — Lean verification](19-lean-verification.md) | Verified-program certificates, compiler/backend/runtime refinement obligations, Level 9 Lean-verified profile |
 | [Appendix A — Grammar](appendix-a-grammar.md) | How to read the normative grammar and precedence |
 | [Appendix B — Diagnostics](appendix-b-diagnostics.md) | Diagnostic schema, code ranges, fixes |
 | [Appendix C — References](appendix-c-references.md) | Research and prior art |
@@ -40,6 +41,7 @@ This directory is the normative specification of Cerulean. It is written to be i
 
 These files are part of the specification, not generated documentation:
 
+- [`lean/`](lean/) — the normative Lean 4 formalization of the full language. It builds with `cd spec/lean && lake build` and contains no `sorry`, `admit`, or project-declared `axiom`; its master theorem `Cerulean.cerulean_safe_code_verified` is the machine-checked form of §12.7. The formalization is required through compiler and runtime refinement as specified in Chapter [19](19-lean-verification.md).
 - [`grammar.ebnf`](grammar.ebnf) — the normative grammar. Expression grammar is Pratt-parsed with the precedence table in Appendix A.
 - [`diagnostics.schema.json`](diagnostics.schema.json) — the normative JSON Schema for `ceru check --json` and diagnostics in `ceru verify --json`.
 - [`verify.schema.json`](verify.schema.json) — the normative outer schema for `ceru verify --json`, `ceru run --json`, and `ceru test --json`.
@@ -122,3 +124,73 @@ The default is to reject features that add hidden context, non-local inference, 
 **Compatibility.** Before v0.1 freeze this is a normative tightening: `Raw.*` is no longer portable or ambient; old code must import a declared intrinsic wrapper and use `unsafe`; absolute host paths, lossy `as` conversions, implicit `f32` widening, and unprofiled host/dynamic foreign dependencies become errors or declared-profile requirements. `Caps` gains `gpu`; runtime profiles and ABI declarations are additive manifest metadata with target-profile defaults. Multiline `r"..."` is additive to the existing raw-string token; `@fastmath` is opt-in and never implied by `--release`.
 
 **Falsification.** These rules are falsified if any safe program can open/map files, load native code, access a device, call a foreign/intrinsic operation, dereference a raw pointer, or perform an unchecked numeric conversion without the required capability/`unsafe` boundary; if a backend silently widens `f32`, substitutes a symbol alias, accepts an unsupported intrinsic/runtime profile, or reports such code as conforming safe code; if `freestanding` silently relies on host libc/TLS/threads; if default floating-point arithmetic violates §5.9.2; or if a fixture/catalog entry or conformance test in the updated artifacts fails.
+
+## Normative change record — Lean-verified full-language formalization (2026-12)
+
+**Problem statement.** The v0.1 mechanical guarantees were stated as proof
+obligations for a smaller formal core, with mechanization left as a proof
+strategy (“Lean or Coq”) and implementations trusted for compilation and
+runtime behavior. That left room for an implementation to disagree with the
+model, omit features from the proof core, erase checks in intermediate/backend
+code, or report safe code as verified without a machine-checked proof. The
+project requires 100% formal, mathematical verification of all safe Cerulean
+code using Lean, from specification through compiler to runtime behavior.
+
+**Decision.** Make the Lean 4 project under `spec/lean/` the normative
+full-language formalization: all grammar productions and language features,
+lexer/parser/formatter determinism, typing/judgments, progress and preservation
+(type soundness), ownership, capabilities, contracts, effects, numerics,
+concurrency, modules/builds, foreign/ABI/intrinsics/asm boundaries, diagnostics
+and trust protocol, and the compositional master theorem
+`Cerulean.cerulean_safe_code_verified`. Require `lake build` to exit 0 with no
+`sorry`/`admit`/project `axiom` and no `sorryAx`/non-kernel axioms in the
+master theorem. Tighten the conformance contract: every accepted safe program
+must carry a Lean-checked `AllProperties` certificate, every compiler phase,
+backend, and runtime path claimed must carry a Lean refinement proof, and
+verification/build/attestation certificates must bind the Lean proof digest.
+Add Chapter 19 (Lean verification profile) and Level 9 in
+`CONFORMANCE.md`; implementations lacking these proofs (including the current
+B0 and legacy compilers) MUST declare the gap and MUST NOT claim Level 9 or
+that safe code is formally verified.
+
+**Evidence.** The Lean project in `spec/lean/` builds offline with the pinned
+toolchain (Lean 4.37.1) and `lake build` exits 0; sources contain no `sorry`,
+`admit`, or project-declared `axiom`; `#print axioms
+Cerulean.cerulean_safe_code_verified` reports only the Lean kernel's standard
+axioms (`propext`, `Classical.choice`, `Quot.sound`), no `sorryAx`. The
+project is a 17-module machine-checked development covering the
+feature map in §12.4, including concrete proofs of progress/preservation for
+the typed evaluation core, ownership invariant preservation, capability
+confinement, contract enforcement, effect bounds, race freedom/scope join,
+numeric safety, deterministic builds, FFI isolation, audit completeness, and
+the trust-protocol rejection/atomicity rules. The specification fixture gate
+(`python3 -m unittest tests.test_spec_fixtures -v`) and `git diff --check`
+remain green.
+
+**Artifact updates.** Rewrote `12-formal-core.md`; added
+`19-lean-verification.md` and the normative Lean project under `lean/`;
+updated `README.md`, `00-scope-and-claims.md`, `02-principles.md`,
+`CONFORMANCE.md`, `05-types.md`, `06-ownership.md`, `07-errors-contracts.md`,
+`08-capabilities.md`, `09-modules-and-builds.md`, `10-foreign-and-asm.md`,
+`11-agent-interface.md`, `15-risks-and-roadmap.md`, `16-ecosystem-and-media.md`,
+`17-self-hosting.md`, and `18-agent-trust.md` to point to the Lean theorems and
+the Level 9 obligations. No schema, grammar, diagnostic catalog, or fixture
+shape was changed.
+
+**Compatibility.** This is a normative tightening of verification claims, not
+a source-language break: existing Cerulean programs keep their syntax and
+diagnostic meanings. Unsafe/native/foreign/asm code and `@unchecked`
+contracts remain declared trust boundaries outside the memory-safety theorems.
+Implementations that cannot yet carry Lean proofs or certificates remain
+usable as partial conformance implementations of Levels 0–8, must declare the
+verification gap, and MUST NOT claim Level 9, "100% formally verified", or
+"all safe code formally verified".
+
+**Falsification.** Falsified if `lake build` in `spec/lean/` fails; if any Lean
+source contains `sorry`, `admit`, or a project-declared `axiom`; if the master
+theorem depends on `sorryAx` or a non-kernel axiom; if a normative language
+feature lacks a Lean formalization entry; if an accepted safe program has no
+Lean-checked certificate or the certificate does not imply `AllProperties`;
+if a compiler phase, backend, or runtime path claimed as verified lacks a Lean
+refinement proof; or if an implementation claims Level 9/100% formal
+verification without satisfying Chapter 19 §19.5.

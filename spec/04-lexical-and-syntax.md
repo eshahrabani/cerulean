@@ -294,3 +294,5 @@ Rules:
 - The block is not a string literal. It cannot be interpolated.
 
 This mode is intentionally narrow. There is no general heredoc or embedded language. Multiline raw string literals (§4.4) are tokens rather than raw lexical modes; `code LANG` remains restricted to foreign code blocks.
+
+**Lean formalization.** The deterministic token classifier/scanner, raw-string LF normalization, one-token disambiguation rules, concrete type parser, and canonical formatter are machine-checked in `spec/lean/Cerulean/Lexer.lean`, `Parser.lean`, and `Formatter.lean` (`lexStep_unique`, `lexRun_unique`, `parseType_unique`, `disambiguate`, `formatLayout_idempotent`, `formatLayout_preserves_tokens`). The Lean project is normative (Chapter [`12-formal-core.md`](12-formal-core.md)).

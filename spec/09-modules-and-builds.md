@@ -160,7 +160,7 @@ hash = "sha256:..."
 A build is a pure function of:
 
 ```
-(source files, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, policy)
+(source files, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, policy, Lean toolchain and formalization version, Lean proof digests for verified builds)
 ```
 
 There is no network access, wall-clock time, random seed, locale, hostname, or absolute path in the output. The compiler:
@@ -171,7 +171,8 @@ There is no network access, wall-clock time, random seed, locale, hostname, or a
 - pins foreign compiler versions and flags;
 - records `SOURCE_DATE_EPOCH` for archive metadata;
 - caches by content hash, not timestamps;
-- includes capability and foreign trust decisions, runtime profile, declared ABI/symbol/SONAME requirements, intrinsic inventory, and active fast-math mode in the build certificate.
+- includes capability and foreign trust decisions, runtime profile, declared ABI/symbol/SONAME requirements, intrinsic inventory, and active fast-math mode in the build certificate;
+- for a Level 9/verified claim, records the Lean proof digest, Lean toolchain version, formalization version, and the compiler/backend/runtime refinement proof identities whose proofs were checked, so the build certificate cannot claim unproved verification.
 
 Runtime-loaded system libraries and JIT compilers are outside the build artifact's byte identity. Their declared SONAME/ABI requirements are in the build certificate; execution, verification, and benchmark reports record the actually loaded runtime/driver version when available (§13.11).
 
@@ -198,7 +199,13 @@ The IR must not erase:
 - unsafe/foreign/asm boundaries;
 - source spans for diagnostics and debug info.
 
-A backend that silently drops a safety check is non-conforming.
+A backend that silently drops a safety check is non-conforming. For a Level 9
+claim, every compilation phase in this section MUST carry a Lean refinement
+proof connecting it to the formal model in [`12-formal-core.md`](12-formal-core.md)
+and [`19-lean-verification.md`](19-lean-verification.md) §19.3; lowering is
+proved to preserve annotations (`lower_preserves_annotations`), and a phase or
+backend without its refinement proof is a declared unverified path that MUST
+NOT be reported as verified.
 
 ## 9.6 Backends and targets
 
@@ -210,6 +217,7 @@ A backend that silently drops a safety check is non-conforming.
 - Reference-profile status (B0): the self-hosted compiler's default machine backend targets x86-64 Linux; LLVM, C, and WASM are selected explicitly with `--backend`, and `ceru run --backend wasm` requires Node.js. See [`../bootstrap/README.md`](../bootstrap/README.md) for the current backend support matrix.
 - Cross-compilation uses the target triple and target-specific `@cfg`. Foreign toolchains must be pinned per target.
 - Every backend/profile MUST publish a support matrix covering target ABI profile, supported runtime profiles (`freestanding`/`host`), intrinsics and target predicates, floating-point width and fast-math support, foreign/dynamic loading, TLS/threads, SIMD, and accelerator/GPU support. Unsupported constructs MUST fail with catalogued diagnostics (`E0809`, `E0613`, or `E0810` as applicable); a backend MUST NOT silently widen `f32`, omit an unsafe check, or ignore an unsupported foreign runtime requirement.
+- A backend claimed as Lean-verified MUST carry a Lean proof refining its emitted artifact behavior to the verified runtime semantics (`BackendVerification`/`runtimeBehaviorPreserved` in `spec/lean/Cerulean/Verification.lean`); missing or stale proofs are trust gaps and MUST NOT be covered by Level 9 or formal-verification claims.
 - Debug info maps Cerulean source and foreign `code` blocks. Foreign diagnostics map to the raw block’s file/line offsets.
 
 ### 9.6.1 WASM profile
@@ -262,6 +270,8 @@ These are design targets, not current claims.
 - contracts;
 - tests;
 - policy;
+- Lean proof-certificate check for Level 9/verified claims (missing, stale,
+  forged, or non-Lean-checkable proof digests fail verification);
 - reproducibility check where requested.
 
 It returns one exit code and one JSON report. `ceru run` and `ceru test` run the same checks first. See [`11-agent-interface.md`](11-agent-interface.md) for the command and schema details.

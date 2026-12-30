@@ -8,8 +8,14 @@ instead of the agent:
 
 - The agent has read/write access to source files.
 - The agent may be mistaken or adversarial.
-- The compiler is trusted. A compromised compiler can forge every guarantee in
-  this chapter; that is out of scope.
+- The compiler implementation is in the trusted computing base unless its
+  Lean refinement proofs are supplied and independently checked. A conforming
+  Level 9 implementation carries Lean-checked proofs of compiler/backend/runtime
+  refinement and emits a Lean-checked `AllProperties` certificate for accepted
+  safe programs ([`12-formal-core.md`](12-formal-core.md),
+  [`19-lean-verification.md`](19-lean-verification.md)). A forged certificate,
+  an unproved compiler path, or a compromised proof outside the Lean kernel
+  remains out of scope and MUST NOT be accepted as verified.
 - Edits that bypass `ceru patch` are outside the protocol's guarantee. The
   protocol covers changes it applies; it does not detect a bypass after the
   fact, and no field in these documents claims otherwise.
@@ -162,6 +168,9 @@ A conforming checker MUST reject, with the codes in §18.6:
 6. a removed or changed contract, public signature, public type, or test, or a
    newly added public function or type, unless declared;
 7. a declaration that names a change that did not occur.
+8. a resulting tree whose Lean proof certificate is missing, stale, mismatched
+   to the resulting proof digest, or not Lean-checkable (Level 9; Chapter
+   [`19-lean-verification.md`](19-lean-verification.md)).
 
 Delta definitions are exact:
 
@@ -226,7 +235,12 @@ hash, the `symbol_hash` of every public function, public type, public constant,
 and test, the sorted
 capability map, the policy status, the `unsafe` and foreign inventories, the
 contract proof results, the test results with seeds and hashes, the per-check
-booleans, and a canonical `attestation_hash`.
+booleans, and a canonical `attestation_hash`. For a Level 9/verified claim it
+MUST also include the Lean proof digest, the Lean toolchain version, and the
+formalization version (`Cerulean.Basics.formalizationVersion`); the
+`attestation_hash` binds them, and `ceru attest --verify` MUST recheck the Lean
+proof digest with the pinned toolchain. A red tree or an uncheckable proof MUST
+report `ok: false` and `attestation_hash: null`.
 
 `attestation_hash` is the canonical hash of the record excluding
 `attestation_hash` and excluding `verify`.
@@ -282,8 +296,11 @@ It does not guarantee:
 - functional correctness;
 - anything about edits applied without `ceru patch`, including edits made by a
   different tool;
-- anything about a malicious or compromised compiler, or about a foreign or
-  `unsafe` block behaving as declared;
+- anything about a malicious or compromised compiler or proof outside the Lean
+  kernel, or about a foreign or `unsafe` block behaving as declared (Lean
+  refinement proofs and certificates bound by proof digests are the mechanism
+  that makes compiler/runtime behavior checkable; recheck with the pinned
+  toolchain is required for verified claims);
 - native binary reproducibility. `artifact_hash` is the semantic typed-IR hash,
   not a hash of an executable;
 - that a slice exposing a symbol is complete for *behavioral* reasoning about
@@ -309,6 +326,36 @@ The chapter is falsified if:
 - a patch applies on a stale base, or applies partially;
 - a slice reports `complete: true` while failing to recompile standalone;
 - a modified attestation verifies;
-- output is not byte-identical across two runs on the same tree.
+- output is not byte-identical across two runs on the same tree;
+- a patch or attestation accepts a missing, stale, forged, or non-Lean-checkable
+  proof digest, or claims verified/Level 9 status for an unproved compiler,
+  backend, or runtime path.
 
 Falsification is a defect in this chapter, not in the tests.
+
+## 18.9 Lean verification receipts
+
+A Level 9 implementation attaches a **Lean verification receipt** to every
+accepted safe program, verification report, build certificate, and attestation:
+
+- the proof term or proof artifact digest of the Lean-checked
+  `AllProperties` certificate (`Cerulean.cerulean_safe_code_verified` or an
+  equivalent theorem importing the normative modules);
+- the Lean toolchain version, formalization version, target triple, runtime
+  profile, ABI profile, fast-math mode, and the list of verified
+  compiler/backend/runtime paths whose refinement proofs were used;
+- the content-addressed certificate fields (core typing, ownership trace,
+  capability context, contract/invariant evidence, effects, concurrency,
+  modules/build, trust/registry, numeric profile, protocol gate, compiler
+  refinement) summarized by their digests.
+
+An independent reviewer with the pinned Lean toolchain MUST be able to
+recompute each digest and recheck the proof (`lake build`/Lean kernel recheck
+or `leanchecker`). Receipts MUST NOT contain timestamps, durations, absolute
+paths, or unordered collections. A receipt that cannot be rechecked, or whose
+digest differs from the tree/toolchain/profile it claims, invalidates the
+verified claim and any dependent attestation (`E0906` for attestation
+mismatches; a verification/build failure otherwise, without introducing a new
+diagnostic code). A patch that changes source, policy, profiles, proof
+artifacts, or tests MUST regenerate the receipt and rebind its digest before
+the tree can be reported as verified.

@@ -337,6 +337,8 @@ The safe core satisfies progress and preservation:
 
 The type system does not prove functional correctness, termination, or absence of logic bugs. Contracts and tests address those separately.
 
+**Lean formalization.** Progress and preservation for the typed evaluation core are proved in `spec/lean/Cerulean/Runtime.lean` (`evalFuel_sound`, plus canonical-form lemmas and environment-matching preservation). Surface type constraints — type categories and optional-type well-formedness, absence of `any`, allowed coercions (including `no_implicit_numeric_conversion`), nominal typing, generic invariance, literal defaults/ranges, `unknown` narrowing (`narrowDyn_typed`), exhaustive matching, indexing checks, derives/attributes, option chains, and visibility/lints — are formalized in `spec/lean/Cerulean/Types.lean`. Every accepted safe program must carry the Lean-checked `AllProperties` certificate (Chapters 12 and [`19-lean-verification.md`](19-lean-verification.md)).
+
 ## 5.13 Type-system implementation notes
 
 - Use stable `TypeId`s and a canonical type interner.

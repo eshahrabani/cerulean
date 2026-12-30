@@ -6,6 +6,8 @@ This is the v0.1 specification of Cerulean. It is normative for syntax, static s
 
 The specification is intentionally implementation-oriented. Where a design choice is not yet proved, it is stated as a target or an open question in [`15-risks-and-roadmap.md`](15-risks-and-roadmap.md), not hidden as a guarantee.
 
+The formal core and safety guarantees are mechanized in Lean 4 under [`lean/`](lean/) and are normative ([`12-formal-core.md`](12-formal-core.md), [`19-lean-verification.md`](19-lean-verification.md)). Every language feature in Chapters 04–11 and 16–18 has a formalization entry; the master theorem `Cerulean.cerulean_safe_code_verified` composes the component proofs. An implementation claiming that safe Cerulean code is formally verified **MUST** satisfy the Lean-verified profile (Level 9 in [`CONFORMANCE.md`](CONFORMANCE.md)): accepted safe programs carry Lean-checked certificates, and every compiler phase, backend, and runtime path claimed carries Lean refinement proofs. The checked-in B0 and legacy compilers do not yet carry those proofs and therefore do not claim Level 9 or formal verification of safe code.
+
 ## 0.2 Scope
 
 Cerulean is a compiled systems language for programs that need:
@@ -26,7 +28,7 @@ Cerulean v0.1 is not:
 
 - a drop-in replacement for C++ or a full C++ ABI interop layer;
 - a dynamically typed scripting language;
-- a proof assistant or a dependently typed language;
+- a proof assistant or a dependently typed surface language for users (Lean verification is internal to the language's definition and implementation, not a surface proof syntax);
 - a replacement for an operating system sandbox;
 - a guarantee that AI-written programs are functionally correct;
 - a universal “best language” for every task;
@@ -45,8 +47,9 @@ Safe Cerulean is specified to have all of the following:
 5. **FFI isolation.** Foreign functions, compiler/runtime intrinsics, inline assembly, and unsafe functions are callable only through `unsafe "reason"` blocks. Foreign declarations use checked ABI types, target ABI/runtime profiles, and an intrinsic registry, and are recorded in the audit manifest. Native foreign code remains a trust boundary.
 6. **Deterministic build.** The build output and diagnostics are a pure function of source, lockfile, toolchain versions, target triple, runtime profile, ABI manifest, fast-math mode, profile, and policy. No network, clock, randomness, locale, hostname, or absolute path affects the result. Deterministic builds do not imply bit-identical execution across different runtime libraries or accelerators; such reports must name their runtime environment and tolerance under [`13-evaluation.md`](13-evaluation.md) §13.11.
 7. **Canonical form.** `ceru fmt` is deterministic, semantics-preserving, and idempotent. `ceru verify` requires canonical form, a single exit code, and one JSON report.
+8. **Lean formal verification of all safe code.** All properties 1–7 — and the language features on which they depend — are machine-checked theorems in the Lean 4 project under [`spec/lean/`](lean/), including the full surface syntax, typing judgments, progress and preservation, ownership, capability confinement, contract enforcement, effect/resource analyses, numeric semantics, concurrency, modules/build determinism, foreign/ABI/intrinsic/asm boundaries, and the agent/trust protocol. Every accepted safe program **MUST** be covered by a Lean-checked `AllProperties` certificate; every compiler phase, backend, and runtime behavior claimed **MUST** carry a Lean refinement proof. The master theorem is `Cerulean.cerulean_safe_code_verified` ([`12-formal-core.md`](12-formal-core.md) §12.7–§12.8). Implementations without these proofs **MUST NOT** claim Level 9, “100% formally verified”, or that safe code is formally verified.
 
-These are proof obligations for the core calculus in [`12-formal-core.md`](12-formal-core.md), not claims about functional correctness or agent intelligence.
+These properties are verified in the full-language Lean formalization in [`12-formal-core.md`](12-formal-core.md) and [`19-lean-verification.md`](19-lean-verification.md). They are claims about safety, authority, contracts, determinism, and compiler/runtime refinement, not claims about functional correctness or agent intelligence.
 
 ## 0.5 Claim B — agent dominance contract
 
@@ -88,6 +91,8 @@ The claim fails if any of the following occurs:
 3. The observed advantage disappears when the agent-first features are ablated, indicating the result was caused by novelty, a stronger standard library, or benchmark bias rather than the language design.
 4. Native foreign code or `unsafe` use accounts for most of the measured success, meaning the safe language did not carry the result.
 5. The implementation cannot meet the compile-latency targets, so agents pay more in build loops than they save in tokens or repairs.
+6. The Lean formalization fails to build, contains `sorry`/`admit`/project-declared axioms or `sorryAx`, omits a normative language feature, or a claimed theorem is false/unproved.
+7. An accepted safe program lacks a Lean-checked `AllProperties` certificate, or a claimed compiler phase, backend, or runtime path lacks its Lean refinement proof (including an implementation claiming Level 9/100% formal verification without satisfying Chapter 19 §19.5).
 
 Falsification is a feature. It prevents the project from becoming a slogan.
 
@@ -117,7 +122,7 @@ This specification is successful when:
 
 1. An independent implementer can build a lexer, parser, formatter, type checker, ownership checker, capability checker, diagnostic engine, and CLI from the normative artifacts without asking design questions that the spec leaves unanswered.
 2. A conformance suite can be generated from the grammar, diagnostic catalog, schema, and examples.
-3. The safe-core theorems can be mechanized or convincingly argued.
+3. The safe-language theorems are mechanized in Lean 4 (`spec/lean/`), build with `lake build` with no `sorry`/`admit`/project axiom/`sorryAx`, cover all language features, and connect compiler and runtime behavior to the verified semantics through Lean-checked refinement proofs and program certificates.
 4. The evaluation protocol can be run without changing the language after seeing results.
 5. A reasonable implementer can explain why each major feature exists and what failure mode it addresses.
 

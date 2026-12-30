@@ -346,3 +346,20 @@ reject a module whose ABI, runtime profile, symbol version, optional dynamic
 library requirement, or TLS/thread requirement is incompatible with the selected
 target with `E0810`, `E0613`, or `E0809` as applicable; intrinsic declaration
 and placement errors use `E0609` and `E0613` (§10.14).
+
+**Lean formalization.** Foreign boundaries and trust isolation are mechanized
+in `spec/lean/Cerulean/Foreign.lean`: ABI-safe type checks (`text_not_abi`,
+`bytes_not_abi`, `list_not_abi`, `option_not_abi`, `result_not_abi`,
+`reprC_struct_is_abi`), intrinsic block well-formedness and registry closure
+(`intrinsic_block_rejects_code`, `intrinsic_registry_closed`,
+`intrinsic_call_requires_unsafe`, `intrinsic_call_requires_registry`),
+`SafeTrustExpr`/`TrustSafeRun` isolation (`safe_program_no_trust_steps`,
+`safe_run_false_no_trust`), audit completeness (`audit_complete`,
+`safe_program_audit_empty`), runtime profiles and symbol versions
+(`freestanding_rejects_host`, `exact_symbol_match`,
+`legacy_alias_not_substituted`), optional dynamic libraries
+(`optional_missing_typed`), C++/Rust shims (`cpp_requires_c_linkage`,
+`rust_panic_boundary_required`), callbacks/foreign threads, sandbox imports,
+and closed inline-asm options (`asm_option_in_closed_set`,
+`asm_unknown_option_rejected`). Native foreign/asm code remains a trust
+boundary outside the memory-safety theorem.

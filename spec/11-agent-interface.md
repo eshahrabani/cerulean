@@ -170,7 +170,10 @@ Normative rules:
 
 - `program_hash` binds the packet to the exact tree it was generated from;
   `symbol_hash` is the target's semantic identity and `test_hashes` binds each
-  selected test. Chapter [18](18-agent-trust.md) defines all three.
+  selected test. Chapter [18](18-agent-trust.md) defines all three. For a
+  Level 9/verified claim, the packet also carries the Lean proof digest and
+  formalization/Lean versions so an agent can see exactly which verified
+  certificate backs the context.
 - `--budget 800` limits tokens; the tool prioritizes signature, contracts,
   capabilities, callers, and tests. Under budget pressure it trims
   `test_hashes` before `tests`.
@@ -242,7 +245,7 @@ Checkpoints record:
 - verification report;
 - capability/unsafe/foreign inventory.
 
-A checkpoint with a failed verification cannot be created. `ceru restore` refuses to overwrite a dirty worktree unless `--force` is explicit.
+- A checkpoint with a failed verification cannot be created. `ceru restore` refuses to overwrite a dirty worktree unless `--force` is explicit. For a Level 9/verified claim, a green verification includes the Lean proof-certificate check; checkpoints record the Lean proof digest, formalization version, and Lean toolchain version, and restoring a checkpoint with an uncheckable/stale proof digest MUST be refused.
 
 ## 11.8 Verification report
 
@@ -270,10 +273,14 @@ A checkpoint with a failed verification cannot be created. `ceru restore` refuse
 }
 ```
 
-- `ok` is true only if every required check and test passes.
+- `ok` is true only if every required check and test passes; for a Level 9/verified claim this includes the Lean proof-certificate and refinement-proof checks. A report MUST NOT claim verified safety while the Lean proof digest is missing, stale, or not Lean-checkable.
 - Diagnostics are deduplicated across phases.
 - Tests include name, status, duration, seed, and minimized counterexample where applicable.
-- `certificate` is present when `--certificate` is requested.
+- `certificate` is present when `--certificate` is requested; for a Level 9/
+  verified claim it carries the Lean proof digest, Lean toolchain version,
+  formalization version, and refinement proof identities, and verification
+  fails if the certificate is missing, stale, forged, or not Lean-checkable
+  (Chapter [`19-lean-verification.md`](19-lean-verification.md)).
 - `ceru run` and `ceru test` use the same report so an agent sees one failure model.
 
 ## 11.9 LSP and MCP

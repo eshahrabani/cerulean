@@ -25,6 +25,17 @@
     provenance, add machine-backend measurements, and close the gap with
     typed/native code generation and measured fast paths before claiming
     systems readiness.
+15. **Verification-proof gap and cost.** The normative Lean formalization
+    (`spec/lean/`) and the Level 9 obligations make verification machinery
+    mandatory, but the current B0 and legacy compilers do not yet emit
+    Lean-checked program certificates or carry refinement proofs for every
+    compiler phase, backend, and runtime path. Proof engineering for code
+    generation, runtime behavior, and all target profiles is substantial.
+    Mitigation: keep the spec formalization green (`lake build`, no
+    `sorry`/`admit`/project axioms/`sorryAx`), require certificate/refinement
+    proofs per claimed profile, publish declared trust gaps, and never claim
+    Level 9 or “100% formally verified” until the proofs are supplied and
+    checked.
 
 ## 15.2 Open questions
 
@@ -48,7 +59,9 @@ Deliverables:
 - complete normative grammar;
 - diagnostics schema and catalog;
 - ownership/capability/foreign rules;
-- mechanized or reviewed core calculus;
+- full-language Lean 4 formalization (`spec/lean/`) building with `lake build`
+  and no `sorry`/`admit`/project axiom/`sorryAx`, including the master theorem
+  `Cerulean.cerulean_safe_code_verified`;
 - pre-registered CADS protocol;
 - examples and conformance fixtures.
 
@@ -56,7 +69,9 @@ Exit criteria:
 
 - grammar plus disambiguation rules have no unresolved ambiguity; parser golden tests and an ambiguity checker agree;
 - schema and fixtures validate;
-- core theorems are stated and proof strategy is reviewed;
+- the Lean project builds green; master theorem axiom audit shows no
+  `sorryAx`/non-kernel axiom; every normative language feature has a
+  formalization entry;
 - an independent implementer can answer syntax/type/ownership questions from the spec.
 
 ### Phase 1 — Bootstrap compiler
@@ -83,7 +98,9 @@ Exit criteria:
 - safe-code examples pass;
 - diagnostics have stable codes and machine fixes;
 - `ceru verify` is one command with one result;
-- formatter is idempotent on the example corpus.
+- formatter is idempotent on the example corpus;
+- compiler phases, backends, and runtime paths claimed for verification carry
+  Lean refinement proofs as required by Level 9.
 
 ### Phase 2 — Safety and authority
 
@@ -158,7 +175,8 @@ A kill criterion is a successful experiment, not a failure of the project.
 3. Keep the replacement-deviations count at 0 (`bootstrap/DEVIATIONS.md`): self-hosted WASM, manifest/lockfile/vendor/package commands, and the additional agent JSON-RPC methods are implemented; cover them in product and differential tests.
 4. Complete the Level 7 media/profile work: decoded audio/video frames with a host codec engine beyond the current header/state/screenshot example; `std.simd` and `std.gpu` now exist.
 5. Close the remaining B0 gaps listed in `bootstrap/README.md` and §17.4 — partial alias/lifetime inference beyond last-use extents, least-authority analysis for indirect/dynamic dispatch, the documented raw-loader limits, and fast-math lowering beyond the machine backend — while keeping unsupported constructs explicitly declared.
-6. Run the first CADS pilot, publish the failures, and revise.
-7. Regenerate benchmark reports with exact current-compiler provenance, including default-machine comparative and native records, and keep the Level 8 fixpoint evidence green (`bootstrap/fixpoint.md`, `docs/BENCHMARKS.md`).
+6. Implement the Level 9 Lean verification path: emit Lean-checked `AllProperties` certificates for accepted safe programs, discharge compiler phase/backend/runtime refinement proofs, bind proof digests into verify/build/attest outputs, and add negative certificate/proof tests; until then keep B0/legacy claims explicitly below Level 9.
+7. Run the first CADS pilot, publish the failures, and revise.
+8. Regenerate benchmark reports with exact current-compiler provenance, including default-machine comparative and native records, and keep the Level 8 fixpoint evidence green (`bootstrap/fixpoint.md`, `docs/BENCHMARKS.md`).
 
 See [`../docs/IMPLEMENTATION.md`](../docs/IMPLEMENTATION.md) for a concrete compiler/toolchain plan.

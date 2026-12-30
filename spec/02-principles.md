@@ -54,8 +54,10 @@ Safety properties must be enforced by a tool, not by review convention.
 - Contracts are checked or statically proved; unchecked contracts are audited.
 - `unsafe` and foreign calls are explicitly marked and audited.
 - `ceru run` and `ceru test` refuse to execute ill-typed safe code.
+- Every safety rule and language feature is formalized and machine-checked in Lean 4 (`spec/lean/`), with `lake build` passing and no `sorry`/`admit`/project-declared axioms; accepted safe programs carry a Lean-checked `AllProperties` certificate and claimed compiler/backend/runtime paths carry Lean refinement proofs (Chapter [`19-lean-verification.md`](19-lean-verification.md), Level 9).
+- `ceru verify` refuses to report safe code as formally verified without a valid Lean proof certificate.
 
-Rationale: human review does not scale to agent-generated volume, and agents are poor at catching subtle state and aliasing bugs without tooling.
+Rationale: human review does not scale to agent-generated volume, and agents are poor at catching subtle state and aliasing bugs without tooling. A checker is only as trustworthy as its correspondence to the language model; the Lean formalization makes that correspondence machine-checked from syntax through runtime behavior, while unsafe/native/foreign boundaries remain explicit trust assumptions.
 
 ## P5 — Authority is a value
 

@@ -128,6 +128,8 @@ Rules:
 - Violations report the full call path, not just the immediate call site.
 - These are static analyses over the typed IR, not annotations that trust the programmer.
 
+**Lean formalization.** Contract evaluation and enforcement (`requires_failure_yields_violation`, `checked_success_implies_ensures`, `checked_ensures_failure_violation`, `unchecked_skips_checks`, `unchecked_has_reason`), invariant checks (`checkInvariant_sound`), `@unchecked` auditing, pure evaluation, the `ceru prove` result interface (`solver_result_sound`), deterministic property runs, and shrinking are proved in `spec/lean/Cerulean/Contracts.lean`. The effect analyses (`@pure`, `@no_alloc`, `@no_panic`, call-graph bounds, ambient exceptions) are proved in `spec/lean/Cerulean/Effects.lean` (`traceEffects_subset`, `noAlloc_forbids_alloc`, `noPanic_forbids_panic`, `pure_field_false`, `pure_excludes_ambient`).
+
 ## 7.5 One verification result
 
 `ceru verify` is the single gate:
@@ -153,7 +155,7 @@ It returns one exit code and one JSON document. `ceru run` and `ceru test` perfo
 
 The report separately records contract check status and test results and seeds in its `checks` and `tests` fields. The build certificate emitted by `ceru build` additionally records the runtime and declared ABI profile, `manifest_hash`, `lockfile_hash`, resolved package list, intrinsic/asm/library and foreign symbol/SONAME inventory, and active fast-math mode (see [`09-modules-and-builds.md`](09-modules-and-builds.md) §9.4).
 
-Agents can attach the certificate to a pull request; reviewers can verify it without rerunning every tool. The certificate is evidence, not a proof of functional correctness.
+Agents can attach the certificate to a pull request; reviewers can verify it without rerunning every tool. For a Level 9/verified claim, the `certificate` also records the Lean proof digest of the program's `AllProperties` certificate, the Lean toolchain version, the formalization version, and the compiler/backend/runtime refinement proof identities; `ceru verify` fails when the proof is missing, stale, forged, or not Lean-checkable (Chapter [`19-lean-verification.md`](19-lean-verification.md)). The certificate is evidence about one tree/toolchain, not a proof of functional correctness.
 
 ## 7.6 Error and panic policy
 
